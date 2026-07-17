@@ -1,3 +1,5 @@
+# to set env prefix from .env at makefile commands:
+# set -a && source .env && set +a && ...
 APP_NAME=agentic-smm-bot
 MIGRATIONS_DIR=database/migrations
 SEEDS_DIR=database/seeds

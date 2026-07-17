@@ -11,4 +11,3 @@ CREATE TABLE IF NOT EXISTS users (
     deleted_at TIMESTAMPTZ
 );
 
-CREATE INDEX IF NOT EXISTS idx_users_telegram_id ON users (telegram_id);

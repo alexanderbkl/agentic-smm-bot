@@ -37,14 +37,16 @@ func main() {
 
 		if strings.EqualFold(update.Message.Text, "/start") {
 			from := update.Message.From
-			tgUser := application.TelegramUser{}
-			if from != nil {
-				tgUser = application.TelegramUser{
-					TelegramID:   from.ID,
-					Username:     from.UserName,
-					FirstName:    from.FirstName,
-					LanguageCode: from.LanguageCode,
-				}
+			if from == nil {
+				log.Printf("handle /start failed: missing sender info")
+				continue
+			}
+
+			tgUser := application.TelegramUser{
+				TelegramID:   from.ID,
+				Username:     from.UserName,
+				FirstName:    from.FirstName,
+				LanguageCode: from.LanguageCode,
 			}
 
 			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, tgUser); err != nil {

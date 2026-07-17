@@ -69,7 +69,7 @@ func (r *ClientRepository) ListByUserID(ctx context.Context, userID int64) ([]do
 
 func (r *ClientRepository) Update(ctx context.Context, client *domain.Client) error {
 	c := r.q.Client
-	_, err := c.WithContext(ctx).Where(c.ID.Eq(client.ID)).UpdateSimple(
+	result, err := c.WithContext(ctx).Where(c.ID.Eq(client.ID)).UpdateSimple(
 		c.Name.Value(client.Name),
 		c.Material.Value(client.Material),
 		c.Goals.Value(client.Goals),
@@ -78,6 +78,9 @@ func (r *ClientRepository) Update(ctx context.Context, client *domain.Client) er
 	)
 	if err != nil {
 		return fmt.Errorf("update client: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrClientNotFound
 	}
 
 	return nil

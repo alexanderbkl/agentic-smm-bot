@@ -46,7 +46,11 @@ type BotUseCase struct {
 	clients  ports.ClientRepository
 
 	wizardsMu sync.Mutex
-	wizards   map[int64]*clientWizardState
+	// wizards holds in-progress "New Client"/"Edit Client" conversations
+	// keyed by chat ID. This state is intentionally ephemeral (in-memory
+	// only): it is lost on process restart, at which point the user would
+	// need to restart the wizard from the "New Client"/"Edit" button.
+	wizards map[int64]*clientWizardState
 }
 
 func NewBotUseCase(tg ports.TelegramSender, health ports.HealthRepository, users ports.UserRepository, messages ports.UserMessageRepository, clients ports.ClientRepository) *BotUseCase {

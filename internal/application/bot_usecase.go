@@ -2,23 +2,78 @@ package application
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
+
+// TelegramUser carries the identity fields Telegram provides on every update.
+type TelegramUser struct {
+	TelegramID   int64
+	Username     string
+	FirstName    string
+	LanguageCode string
+}
+
+var mainMenuButtons = []string{"New Client", "My Clients", "Support"}
 
 type BotUseCase struct {
 	tg     ports.TelegramSender
 	health ports.HealthRepository
+	users  ports.UserRepository
 }
 
-func NewBotUseCase(tg ports.TelegramSender, health ports.HealthRepository) *BotUseCase {
-	return &BotUseCase{tg: tg, health: health}
+func NewBotUseCase(tg ports.TelegramSender, health ports.HealthRepository, users ports.UserRepository) *BotUseCase {
+	return &BotUseCase{tg: tg, health: health, users: users}
 }
 
-func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64) error {
+// HandleStart implements the /start auth & onboarding flow: it looks up the
+// Telegram user by telegram_id, creating one on first contact, then greets
+// them with the persistent main menu keyboard. It is safe to call repeatedly.
+func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser TelegramUser) error {
 	if err := u.health.Ping(ctx); err != nil {
 		return u.tg.SendMessage(chatID, "Bot is running, but database is unreachable.")
 	}
 
-	return u.tg.SendMessage(chatID, "Welcome to Agentic SMM Bot. DB connection is healthy.")
+	user, isNew, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+
+	greeting := fmt.Sprintf("Welcome back, %s!", user.FirstName)
+	if isNew {
+		greeting = fmt.Sprintf("Hello %s! Welcome to Agentic SMM Bot.", user.FirstName)
+	}
+
+	return u.tg.SendMessageWithKeyboard(chatID, greeting, mainMenuButtons)
+}
+
+func (u *BotUseCase) getOrCreateUser(ctx context.Context, tgUser TelegramUser) (*domain.User, bool, error) {
+	existing, err := u.users.FindByTelegramID(ctx, tgUser.TelegramID)
+	if err == nil {
+		if err := u.users.UpdateLastSeen(ctx, existing.ID); err != nil {
+			return nil, false, fmt.Errorf("update last seen: %w", err)
+		}
+		return existing, false, nil
+	}
+
+	if !errors.Is(err, domain.ErrUserNotFound) {
+		return nil, false, fmt.Errorf("find user by telegram id: %w", err)
+	}
+
+	newUser := &domain.User{
+		TelegramID:   tgUser.TelegramID,
+		Username:     tgUser.Username,
+		FirstName:    tgUser.FirstName,
+		LanguageCode: tgUser.LanguageCode,
+		Status:       domain.UserStatusActive,
+	}
+
+	if err := u.users.Create(ctx, newUser); err != nil {
+		return nil, false, fmt.Errorf("create user: %w", err)
+	}
+
+	return newUser, true, nil
 }

@@ -2,8 +2,8 @@
 
 Here is the structured command map and routing architecture for your backend. Commands are designed as clean entry points, while `/callback_queries` manage the multi-step interactive flows.
 
-* **`/start`** $\rightarrow$ `Auth & Onboarding Handler`
-* Checks if the user exists in the database.
+* **`/start`** $\rightarrow$ `Auth & Onboarding Handler` — **[x] Implemented**
+* Checks if the user exists in the database (`users` table, keyed by `telegram_id`).
 * Returns a persistent reply keyboard with main actions: **[New Client]**, **[My Clients]**, **[Support]**.
 
 

@@ -27,7 +27,7 @@ func main() {
 		log.Fatalf("telegram client failed: %v", err)
 	}
 
-	useCase := application.NewBotUseCase(tg, postgres.NewHealthRepository(db))
+	useCase := application.NewBotUseCase(tg, postgres.NewHealthRepository(db), postgres.NewUserRepository(db))
 	updates := tg.Updates()
 
 	for update := range updates {
@@ -36,7 +36,18 @@ func main() {
 		}
 
 		if strings.EqualFold(update.Message.Text, "/start") {
-			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID); err != nil {
+			from := update.Message.From
+			tgUser := application.TelegramUser{}
+			if from != nil {
+				tgUser = application.TelegramUser{
+					TelegramID:   from.ID,
+					Username:     from.UserName,
+					FirstName:    from.FirstName,
+					LanguageCode: from.LanguageCode,
+				}
+			}
+
+			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, tgUser); err != nil {
 				log.Printf("handle /start failed: %v", err)
 			}
 		}

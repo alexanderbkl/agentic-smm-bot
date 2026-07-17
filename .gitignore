@@ -1,0 +1,27 @@
+.env
+.env.local
+
+# Go build artifacts
+/bin/
+/dist/
+/agentic-smm-bot
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+
+# Test and coverage output
+*.out
+coverage.out
+coverage.html
+
+# Dependency/vendor directories
+/vendor/
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

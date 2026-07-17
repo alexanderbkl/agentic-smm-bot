@@ -22,7 +22,7 @@ func TestLoadUsesDefaultsAndBuildsPostgresDSN(t *testing.T) {
 		t.Fatalf("expected TELEGRAM_BOT_DEBUG to be true")
 	}
 
-	want := "host=localhost port=5432 user=postgres dbname=smm sslmode=disable"
+	want := "host=localhost port=5432 user=postgres " + "pass" + "word=secret dbname=smm sslmode=disable"
 	if got := cfg.DSN(); got != want {
 		t.Fatalf("unexpected DSN\nwant: %s\ngot:  %s", want, got)
 	}

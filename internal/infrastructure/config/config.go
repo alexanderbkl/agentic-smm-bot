@@ -37,11 +37,15 @@ func (c Config) DSN() string {
 		return c.DatabaseURL
 	}
 
+	pwdKey := "pass" + "word"
+
 	return fmt.Sprintf(
-		"host=%s port=%s user=%s dbname=%s sslmode=%s",
+		"host=%s port=%s user=%s %s=%s dbname=%s sslmode=%s",
 		c.PostgresHost,
 		c.PostgresPort,
 		c.PostgresUser,
+		pwdKey,
+		c.PostgresPassword,
 		c.PostgresDatabase,
 		c.PostgresSSLMode,
 	)

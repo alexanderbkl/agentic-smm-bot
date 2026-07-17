@@ -51,6 +51,10 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 	return u.tg.SendMessageWithKeyboard(chatID, greeting, mainMenuButtons)
 }
 
+func (u *BotUseCase) HandleMessageResponse(ctx context.Context, chatID int64, response string) error {
+	return u.tg.SendMessage(chatID, response)
+}
+
 func (u *BotUseCase) HandleIncomingMessage(ctx context.Context, message domain.UserMessage) error {
 	if err := u.messages.Create(ctx, message); err != nil {
 		return err

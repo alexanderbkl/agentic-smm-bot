@@ -18,6 +18,17 @@ Golang boilerplate for a Telegram SMM bot built with hexagonal architecture.
 - `GEN_DATABASE_URL=... make gen` - optionally use a generation-specific database URL instead of `DATABASE_URL`
 - `make run` - run Telegram bot
 - `make test` - run tests
+- `make migration-new NAME=create_users_table` - create the next sequential migration pair and a matching seed file
 - `make migration-up` - apply migrations (`DATABASE_URL` required)
 - `make migration-down` - rollback one migration (`DATABASE_URL` required)
 - `make seed` - run SQL seed file (`DATABASE_URL` required)
+
+## Creating migrations
+
+Use `make migration-new NAME=add_users_table` to create:
+
+- `database/migrations/00000N_add_users_table.up.sql`
+- `database/migrations/00000N_add_users_table.down.sql`
+- `database/seeds/00000N_seed_add_users_table.sql`
+
+The `NAME` value is normalized to lowercase snake case. The numeric prefix is the next shared six-digit sequence across both migrations and seeds.

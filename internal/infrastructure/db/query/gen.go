@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"gorm.io/gen"
+
 )
 
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {

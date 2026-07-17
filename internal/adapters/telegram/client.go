@@ -28,6 +28,29 @@ func (c *Client) SendMessage(chatID int64, text string) error {
 	return nil
 }
 
+// SendMessageWithKeyboard sends text along with a persistent reply keyboard
+// built from the given button labels, one button per row.
+func (c *Client) SendMessageWithKeyboard(chatID int64, text string, buttons []string) error {
+	msg := tgbotapi.NewMessage(chatID, text)
+	msg.ReplyMarkup = mainMenuKeyboard(buttons)
+
+	if _, err := c.bot.Send(msg); err != nil {
+		return fmt.Errorf("send telegram message with keyboard: %w", err)
+	}
+	return nil
+}
+
+func mainMenuKeyboard(buttons []string) tgbotapi.ReplyKeyboardMarkup {
+	rows := make([][]tgbotapi.KeyboardButton, 0, len(buttons))
+	for _, label := range buttons {
+		rows = append(rows, tgbotapi.NewKeyboardButtonRow(tgbotapi.NewKeyboardButton(label)))
+	}
+
+	keyboard := tgbotapi.NewReplyKeyboard(rows...)
+	keyboard.ResizeKeyboard = true
+	return keyboard
+}
+
 func (c *Client) Updates() tgbotapi.UpdatesChannel {
 	updateConfig := tgbotapi.NewUpdate(0)
 	updateConfig.Timeout = 60

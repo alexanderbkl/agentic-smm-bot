@@ -18,10 +18,10 @@ test:
 	go test ./...
 
 migration-up:
-	migrate -path $(MIGRATIONS_DIR) -database "$$DATABASE_URL" up
+	migrate -path $(MIGRATIONS_DIR) -database ${DATABASE_URL} up
 
 migration-down:
-	migrate -path $(MIGRATIONS_DIR) -database "$$DATABASE_URL" down 1
+	migrate -path $(MIGRATIONS_DIR) -database ${DATABASE_URL} down 1
 
 seed:
 	psql "$$DATABASE_URL" -f $(SEEDS_DIR)/000001_seed_campaigns.sql

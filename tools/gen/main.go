@@ -1,0 +1,98 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"gorm.io/driver/postgres"
+	"gorm.io/gen"
+	"gorm.io/gorm"
+)
+
+const queryOutPath = "../../internal/infrastructure/db/query"
+
+var queryDBResolverMethods = regexp.MustCompile(`func \(q \*Query\) ReadDB\(\) \*Query {
+	return q\.clone\(q\.db\.Clauses\(dbresolver\.Read\)\)
+}
+
+func \(q \*Query\) WriteDB\(\) \*Query {
+	return q\.clone\(q\.db\.Clauses\(dbresolver\.Write\)\)
+}`)
+
+var doReadDBMethod = regexp.MustCompile(`func \((\w+) ([A-Za-z0-9_]+Do)\) ReadDB\(\) \*[A-Za-z0-9_]+Do {
+	return \w+\.Clauses\(dbresolver\.Read\)
+}`)
+
+var doWriteDBMethod = regexp.MustCompile(`func \((\w+) ([A-Za-z0-9_]+Do)\) WriteDB\(\) \*[A-Za-z0-9_]+Do {
+	return \w+\.Clauses\(dbresolver\.Write\)
+}`)
+
+func main() {
+	dsn := os.Getenv("GEN_DATABASE_URL")
+	if dsn == "" {
+		dsn = os.Getenv("DATABASE_URL")
+	}
+	if dsn == "" {
+		fail("GEN_DATABASE_URL or DATABASE_URL is required")
+	}
+
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	if err != nil {
+		fail("open database: %v", err)
+	}
+
+	g := gen.NewGenerator(gen.Config{
+		OutPath:      queryOutPath,
+		ModelPkgPath: "model",
+	})
+
+	g.UseDB(db)
+	g.ApplyBasic(g.GenerateAllTable()...)
+	g.Execute()
+
+	if err := sanitizeGeneratedQuery(queryOutPath); err != nil {
+		fail("sanitize generated query: %v", err)
+	}
+}
+
+func fail(format string, args ...interface{}) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	os.Exit(1)
+}
+
+func sanitizeGeneratedQuery(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+			continue
+		}
+
+		path := filepath.Join(dir, entry.Name())
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+
+		updated := strings.ReplaceAll(string(content), "\n\t\"gorm.io/plugin/dbresolver\"\n", "\n")
+		updated = queryDBResolverMethods.ReplaceAllString(updated, "func (q *Query) ReadDB() *Query {\n\treturn q\n}\n\nfunc (q *Query) WriteDB() *Query {\n\treturn q\n}")
+		updated = doReadDBMethod.ReplaceAllString(updated, "func ($1 $2) ReadDB() *$2 {\n\treturn &$1\n}")
+		updated = doWriteDBMethod.ReplaceAllString(updated, "func ($1 $2) WriteDB() *$2 {\n\treturn &$1\n}")
+
+		if updated == string(content) {
+			continue
+		}
+
+		if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}

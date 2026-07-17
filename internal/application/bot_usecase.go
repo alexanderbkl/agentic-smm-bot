@@ -20,13 +20,14 @@ type TelegramUser struct {
 var mainMenuButtons = []string{"New Client", "My Clients", "Support"}
 
 type BotUseCase struct {
-	tg     ports.TelegramSender
-	health ports.HealthRepository
-	users  ports.UserRepository
+	tg       ports.TelegramSender
+	health   ports.HealthRepository
+	users    ports.UserRepository
+	messages ports.UserMessageRepository
 }
 
-func NewBotUseCase(tg ports.TelegramSender, health ports.HealthRepository, users ports.UserRepository) *BotUseCase {
-	return &BotUseCase{tg: tg, health: health, users: users}
+func NewBotUseCase(tg ports.TelegramSender, health ports.HealthRepository, users ports.UserRepository, messages ports.UserMessageRepository) *BotUseCase {
+	return &BotUseCase{tg: tg, health: health, users: users, messages: messages}
 }
 
 // HandleStart implements the /start auth & onboarding flow: it looks up the
@@ -48,6 +49,14 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 	}
 
 	return u.tg.SendMessageWithKeyboard(chatID, greeting, mainMenuButtons)
+}
+
+func (u *BotUseCase) HandleIncomingMessage(ctx context.Context, message domain.UserMessage) error {
+	if err := u.messages.Create(ctx, message); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func (u *BotUseCase) getOrCreateUser(ctx context.Context, tgUser TelegramUser) (*domain.User, bool, error) {

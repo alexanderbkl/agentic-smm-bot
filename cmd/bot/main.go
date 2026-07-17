@@ -31,13 +31,20 @@ func main() {
 		log.Fatalf("telegram client failed: %v", err)
 	}
 
-	useCase := application.NewBotUseCase(tg, postgres.NewHealthRepository(db), postgres.NewUserRepository(db))
+	useCase := application.NewBotUseCase(
+		tg,
+		postgres.NewHealthRepository(db),
+		postgres.NewUserRepository(db),
+		postgres.NewUserMessageRepository(db),
+	)
 	updates := tg.Updates()
 
 	for update := range updates {
 		if update.Message == nil {
 			continue
 		}
+
+		storeMessage(useCase, update)
 
 		if strings.EqualFold(update.Message.Text, "/start") {
 			from := update.Message.From
@@ -60,6 +67,12 @@ func main() {
 	}
 }
 
+func storeMessage(useCase *application.BotUseCase, update tgbotapi.Update) {
+	message := toDomainMessage(update)
+	if err := useCase.HandleIncomingMessage(context.Background(), message); err != nil {
+		log.Printf("store message failed: %v", err)
+	}
+}
 func toDomainMessage(update tgbotapi.Update) domain.UserMessage {
 	msg := update.Message
 	text := msg.Text

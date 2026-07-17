@@ -31,6 +31,7 @@ func newCampaign(db *gorm.DB, opts ...gen.DOOption) campaign {
 	_campaign.State = field.NewString(tableName, "state")
 	_campaign.CreatedAt = field.NewTime(tableName, "created_at")
 	_campaign.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_campaign.DeletedAt = field.NewField(tableName, "deleted_at")
 
 	_campaign.fillFieldMap()
 
@@ -46,6 +47,7 @@ type campaign struct {
 	State     field.String
 	CreatedAt field.Time
 	UpdatedAt field.Time
+	DeletedAt field.Field
 
 	fieldMap map[string]field.Expr
 }
@@ -67,6 +69,7 @@ func (c *campaign) updateTableName(table string) *campaign {
 	c.State = field.NewString(table, "state")
 	c.CreatedAt = field.NewTime(table, "created_at")
 	c.UpdatedAt = field.NewTime(table, "updated_at")
+	c.DeletedAt = field.NewField(table, "deleted_at")
 
 	c.fillFieldMap()
 
@@ -91,12 +94,13 @@ func (c *campaign) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (c *campaign) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 5)
+	c.fieldMap = make(map[string]field.Expr, 6)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["name"] = c.Name
 	c.fieldMap["state"] = c.State
 	c.fieldMap["created_at"] = c.CreatedAt
 	c.fieldMap["updated_at"] = c.UpdatedAt
+	c.fieldMap["deleted_at"] = c.DeletedAt
 }
 
 func (c campaign) clone(db *gorm.DB) campaign {

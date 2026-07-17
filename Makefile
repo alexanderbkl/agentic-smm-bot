@@ -1,6 +1,7 @@
 APP_NAME=agentic-smm-bot
 MIGRATIONS_DIR=database/migrations
 SEEDS_DIR=database/seeds
+GEN_DATABASE_URL ?= $(DATABASE_URL)
 
 .PHONY: deps gen run test migration-up migration-down seed
 
@@ -8,8 +9,8 @@ deps:
 	go mod tidy
 
 gen:
-	@test -n ${DATABASE_URL} || (echo "DATABASE_URL is required for database-first gorm gen"; exit 1)
-	go run gorm.io/gen/tools/gentool -dsn ${DATABASE_URL} -outPath internal/infrastructure/db/query -modelPkgName model
+	@test -n "$(GEN_DATABASE_URL)" || (echo "GEN_DATABASE_URL or DATABASE_URL is required for database-first gorm gen"; exit 1)
+	cd tools/gen && GOWORK=off GEN_DATABASE_URL="$(GEN_DATABASE_URL)" go run .
 
 run:
 	go run ./cmd/bot

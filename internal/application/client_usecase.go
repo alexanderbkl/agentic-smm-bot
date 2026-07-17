@@ -97,7 +97,7 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 	}
 
 	field := wizardFieldOrder[state.fieldIndex]
-	if !(state.mode == wizardModeEdit && trimmed == "-") {
+	if state.mode != wizardModeEdit || trimmed != "-" {
 		applyClientField(&state.draft, field, trimmed)
 	}
 	state.fieldIndex++
@@ -127,6 +127,9 @@ func (u *BotUseCase) finishWizard(ctx context.Context, chatID int64, state *clie
 	}
 
 	if err := u.clients.Update(ctx, &state.draft); err != nil {
+		if errors.Is(err, domain.ErrClientNotFound) {
+			return u.tg.SendMessage(chatID, "That client could not be found; it may have been removed.")
+		}
 		return fmt.Errorf("update client: %w", err)
 	}
 	if err := u.tg.SendMessage(chatID, "✅ Client updated."); err != nil {

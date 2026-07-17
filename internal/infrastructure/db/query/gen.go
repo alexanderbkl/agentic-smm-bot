@@ -19,6 +19,7 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		db:              db,
 		Campaign:        newCampaign(db, opts...),
 		SchemaMigration: newSchemaMigration(db, opts...),
+		User:            newUser(db, opts...),
 		UserMessage:     newUserMessage(db, opts...),
 	}
 }
@@ -28,6 +29,7 @@ type Query struct {
 
 	Campaign        campaign
 	SchemaMigration schemaMigration
+	User            user
 	UserMessage     userMessage
 }
 
@@ -40,6 +42,7 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		db:              db,
 		Campaign:        q.Campaign.clone(db),
 		SchemaMigration: q.SchemaMigration.clone(db),
+		User:            q.User.clone(db),
 		UserMessage:     q.UserMessage.clone(db),
 	}
 }
@@ -57,6 +60,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		db:              db,
 		Campaign:        q.Campaign.replaceDB(db),
 		SchemaMigration: q.SchemaMigration.replaceDB(db),
+		User:            q.User.replaceDB(db),
 		UserMessage:     q.UserMessage.replaceDB(db),
 	}
 }
@@ -64,6 +68,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 type queryCtx struct {
 	Campaign        *campaignDo
 	SchemaMigration *schemaMigrationDo
+	User            *userDo
 	UserMessage     *userMessageDo
 }
 
@@ -71,6 +76,7 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 	return &queryCtx{
 		Campaign:        q.Campaign.WithContext(ctx),
 		SchemaMigration: q.SchemaMigration.WithContext(ctx),
+		User:            q.User.WithContext(ctx),
 		UserMessage:     q.UserMessage.WithContext(ctx),
 	}
 }

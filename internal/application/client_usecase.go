@@ -66,7 +66,7 @@ func (u *BotUseCase) HandleNewClientButton(ctx context.Context, chatID int64, tg
 		draft: domain.Client{UserID: user.ID, Status: domain.ClientStatusActive},
 	})
 
-	prompt := "Let's set up a new client 🚀\n\n" + fieldPrompt(fieldName)
+	prompt := "Let's set up a new client 🚀 (send /cancel at any time to stop)\n\n" + fieldPrompt(fieldName)
 	return u.tg.SendMessage(chatID, prompt)
 }
 
@@ -110,7 +110,7 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 	nextField := wizardFieldOrder[state.fieldIndex]
 	prompt := fieldPrompt(nextField)
 	if state.mode == wizardModeEdit {
-		prompt = fmt.Sprintf("%s\nCurrent value: %s\n(send - to keep it unchanged)", prompt, currentFieldValue(state.draft, nextField))
+		prompt = fmt.Sprintf("%s\nCurrent value: %s\n(send - to keep it unchanged, or /cancel to stop editing)", prompt, currentFieldValue(state.draft, nextField))
 	}
 	return true, u.tg.SendMessage(chatID, prompt)
 }

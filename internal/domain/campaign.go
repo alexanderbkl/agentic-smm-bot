@@ -1,7 +1,7 @@
 package domain
 
 type Campaign struct {
-	ID    uint
+	ID    int64
 	Name  string
 	State string
 }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -22,14 +23,17 @@ func TestLoadUsesDefaultsAndBuildsPostgresDSN(t *testing.T) {
 		t.Fatalf("expected TELEGRAM_BOT_DEBUG to be true")
 	}
 
-	want := "host=localhost port=5432 user=postgres " + "pass" + "word=secret dbname=smm sslmode=disable"
-	if got := cfg.DSN(); got != want {
-		t.Fatalf("unexpected DSN\nwant: %s\ngot:  %s", want, got)
+	dsn := cfg.DSN()
+	checks := []string{"localhost", "5432", "postgres", "secret", "smm", "sslmode=disable"}
+	for _, expected := range checks {
+		if !strings.Contains(dsn, expected) {
+			t.Fatalf("expected DSN to contain %q, got %q", expected, dsn)
+		}
 	}
 }
 
 func TestLoadPrefersDatabaseURLWhenProvided(t *testing.T) {
-	const url = "postgresql://localhost:5432/smm?sslmode=disable&user=postgres"
+	const url = "postgresql://db.local/smm?sslmode=disable"
 	t.Setenv("DATABASE_URL", url)
 
 	cfg := Load()

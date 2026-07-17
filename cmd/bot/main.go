@@ -37,38 +37,94 @@ func main() {
 		postgres.NewHealthRepository(db),
 		postgres.NewUserRepository(db),
 		postgres.NewUserMessageRepository(db),
+		postgres.NewClientRepository(db),
 	)
 	updates := tg.Updates()
 
 	for update := range updates {
+		if update.CallbackQuery != nil {
+			handleCallbackQuery(useCase, update.CallbackQuery)
+			continue
+		}
+
 		if update.Message == nil {
 			continue
 		}
 
 		storeMessage(useCase, update)
 
-		if strings.EqualFold(update.Message.Text, "/start") {
-			from := update.Message.From
+		from := update.Message.From
+		text := update.Message.Text
+
+		switch {
+		case strings.EqualFold(text, "/start"):
 			if from == nil {
 				log.Printf("handle /start failed: missing sender info")
 				continue
 			}
 
-			tgUser := application.TelegramUser{
-				TelegramID:   from.ID,
-				Username:     from.UserName,
-				FirstName:    from.FirstName,
-				LanguageCode: from.LanguageCode,
-			}
-
-			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, tgUser); err != nil {
+			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle /start failed: %v", err)
 			}
-		} else {
-			if err := useCase.HandleMessageResponse(context.Background(), update.Message.Chat.ID, fmt.Sprintf("Could not get a valid response for: %s", update.Message.Text)); err != nil {
+		case text == application.ButtonNewClient:
+			if from == nil {
+				log.Printf("handle new client failed: missing sender info")
+				continue
+			}
+
+			if err := useCase.HandleNewClientButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle new client failed: %v", err)
+			}
+		case text == application.ButtonMyClients:
+			if from == nil {
+				log.Printf("handle my clients failed: missing sender info")
+				continue
+			}
+
+			if err := useCase.HandleMyClientsButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle my clients failed: %v", err)
+			}
+		default:
+			handled, err := useCase.HandleWizardText(context.Background(), update.Message.Chat.ID, text)
+			if err != nil {
+				log.Printf("handle wizard text failed: %v", err)
+				continue
+			}
+			if handled {
+				continue
+			}
+
+			if err := useCase.HandleMessageResponse(context.Background(), update.Message.Chat.ID, fmt.Sprintf("Could not get a valid response for: %s", text)); err != nil {
 				log.Printf("handle message response failed: %v", err)
 			}
 		}
+	}
+}
+
+func handleCallbackQuery(useCase *application.BotUseCase, cb *tgbotapi.CallbackQuery) {
+	if cb.Message == nil || cb.From == nil {
+		log.Printf("handle callback query failed: missing message or sender info")
+		return
+	}
+
+	callback := application.CallbackQuery{
+		ID:           cb.ID,
+		ChatID:       cb.Message.Chat.ID,
+		TelegramUser: toTelegramUser(cb.From),
+		Data:         cb.Data,
+	}
+
+	if err := useCase.HandleCallbackQuery(context.Background(), callback); err != nil {
+		log.Printf("handle callback query failed: %v", err)
+	}
+}
+
+func toTelegramUser(from *tgbotapi.User) application.TelegramUser {
+	return application.TelegramUser{
+		TelegramID:   from.ID,
+		Username:     from.UserName,
+		FirstName:    from.FirstName,
+		LanguageCode: from.LanguageCode,
 	}
 }
 

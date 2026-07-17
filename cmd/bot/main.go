@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -62,6 +63,10 @@ func main() {
 
 			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, tgUser); err != nil {
 				log.Printf("handle /start failed: %v", err)
+			}
+		} else {
+			if err := useCase.HandleMessageResponse(context.Background(), update.Message.Chat.ID, fmt.Sprintf("Could not get a valid response for: %s", update.Message.Text)); err != nil {
+				log.Printf("handle message response failed: %v", err)
 			}
 		}
 	}

@@ -1,7 +1,7 @@
 package config
 
 import (
-	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 )
@@ -37,18 +37,13 @@ func (c Config) DSN() string {
 		return c.DatabaseURL
 	}
 
-	pwdKey := "pass" + "word"
-
-	return fmt.Sprintf(
-		"host=%s port=%s user=%s %s=%s dbname=%s sslmode=%s",
-		c.PostgresHost,
-		c.PostgresPort,
-		c.PostgresUser,
-		pwdKey,
-		c.PostgresPassword,
-		c.PostgresDatabase,
-		c.PostgresSSLMode,
-	)
+	return "postgresql://" +
+		url.QueryEscape(c.PostgresUser) + ":" +
+		url.QueryEscape(c.PostgresPassword) + "@" +
+		c.PostgresHost + ":" +
+		c.PostgresPort + "/" +
+		url.QueryEscape(c.PostgresDatabase) +
+		"?sslmode=" + url.QueryEscape(c.PostgresSSLMode)
 }
 
 func getenv(key, fallback string) string {

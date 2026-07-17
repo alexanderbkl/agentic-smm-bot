@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ func main() {
 	useCase := application.NewBotUseCase(
 		tg,
 		postgres.NewHealthRepository(db),
+		postgres.NewUserRepository(db),
 		postgres.NewUserMessageRepository(db),
 	)
 	updates := tg.Updates()
@@ -43,13 +45,39 @@ func main() {
 			continue
 		}
 
-		message := toDomainMessage(update)
-		if err := useCase.HandleIncomingMessage(context.Background(), message); err != nil {
-			log.Printf("handle incoming message failed: %v", err)
+		storeMessage(useCase, update)
+
+		if strings.EqualFold(update.Message.Text, "/start") {
+			from := update.Message.From
+			if from == nil {
+				log.Printf("handle /start failed: missing sender info")
+				continue
+			}
+
+			tgUser := application.TelegramUser{
+				TelegramID:   from.ID,
+				Username:     from.UserName,
+				FirstName:    from.FirstName,
+				LanguageCode: from.LanguageCode,
+			}
+
+			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, tgUser); err != nil {
+				log.Printf("handle /start failed: %v", err)
+			}
+		} else {
+			if err := useCase.HandleMessageResponse(context.Background(), update.Message.Chat.ID, fmt.Sprintf("Could not get a valid response for: %s", update.Message.Text)); err != nil {
+				log.Printf("handle message response failed: %v", err)
+			}
 		}
 	}
 }
 
+func storeMessage(useCase *application.BotUseCase, update tgbotapi.Update) {
+	message := toDomainMessage(update)
+	if err := useCase.HandleIncomingMessage(context.Background(), message); err != nil {
+		log.Printf("store message failed: %v", err)
+	}
+}
 func toDomainMessage(update tgbotapi.Update) domain.UserMessage {
 	msg := update.Message
 	text := msg.Text

@@ -30,10 +30,12 @@ func newUser(db *gorm.DB, opts ...gen.DOOption) user {
 	_user.TelegramID = field.NewInt64(tableName, "telegram_id")
 	_user.Username = field.NewString(tableName, "username")
 	_user.FirstName = field.NewString(tableName, "first_name")
-	_user.Status = field.NewString(tableName, "status")
 	_user.LanguageCode = field.NewString(tableName, "language_code")
+	_user.Status = field.NewString(tableName, "status")
 	_user.CreatedAt = field.NewTime(tableName, "created_at")
+	_user.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_user.LastSeenAt = field.NewTime(tableName, "last_seen_at")
+	_user.DeletedAt = field.NewField(tableName, "deleted_at")
 
 	_user.fillFieldMap()
 
@@ -48,10 +50,12 @@ type user struct {
 	TelegramID   field.Int64
 	Username     field.String
 	FirstName    field.String
-	Status       field.String
 	LanguageCode field.String
+	Status       field.String
 	CreatedAt    field.Time
+	UpdatedAt    field.Time
 	LastSeenAt   field.Time
+	DeletedAt    field.Field
 
 	fieldMap map[string]field.Expr
 }
@@ -72,10 +76,12 @@ func (u *user) updateTableName(table string) *user {
 	u.TelegramID = field.NewInt64(table, "telegram_id")
 	u.Username = field.NewString(table, "username")
 	u.FirstName = field.NewString(table, "first_name")
-	u.Status = field.NewString(table, "status")
 	u.LanguageCode = field.NewString(table, "language_code")
+	u.Status = field.NewString(table, "status")
 	u.CreatedAt = field.NewTime(table, "created_at")
+	u.UpdatedAt = field.NewTime(table, "updated_at")
 	u.LastSeenAt = field.NewTime(table, "last_seen_at")
+	u.DeletedAt = field.NewField(table, "deleted_at")
 
 	u.fillFieldMap()
 
@@ -100,15 +106,17 @@ func (u *user) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (u *user) fillFieldMap() {
-	u.fieldMap = make(map[string]field.Expr, 8)
+	u.fieldMap = make(map[string]field.Expr, 10)
 	u.fieldMap["id"] = u.ID
 	u.fieldMap["telegram_id"] = u.TelegramID
 	u.fieldMap["username"] = u.Username
 	u.fieldMap["first_name"] = u.FirstName
-	u.fieldMap["status"] = u.Status
 	u.fieldMap["language_code"] = u.LanguageCode
+	u.fieldMap["status"] = u.Status
 	u.fieldMap["created_at"] = u.CreatedAt
+	u.fieldMap["updated_at"] = u.UpdatedAt
 	u.fieldMap["last_seen_at"] = u.LastSeenAt
+	u.fieldMap["deleted_at"] = u.DeletedAt
 }
 
 func (u user) clone(db *gorm.DB) user {

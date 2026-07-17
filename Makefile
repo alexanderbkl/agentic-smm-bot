@@ -58,4 +58,7 @@ migration-new:
 	echo "Created $$seed_file"
 
 seed:
-	psql "${DATABASE_URL}" -f $(SEEDS_DIR)/000001_seed_campaigns.sql
+	@for f in $(SEEDS_DIR)/*.sql; do \
+		echo "applying seed $$f"; \
+		psql "${DATABASE_URL}" -f $$f || exit 1; \
+	done

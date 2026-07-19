@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
 
@@ -27,16 +29,40 @@ type CallbackQuery struct {
 	Data         string
 }
 
-var mainMenuButtons = []string{"New Client", "My Clients", "Support"}
-
+// Menu button message keys (see internal/infrastructure/i18n). Buttons are
+// rendered in the user's preferred language, so callers should match
+// incoming reply-keyboard text against these keys with MatchesMenuButton
+// rather than comparing literal strings.
 const (
-	// ButtonNewClient is the persistent reply-keyboard label that starts the
-	// new client onboarding wizard.
-	ButtonNewClient = "New Client"
-	// ButtonMyClients is the persistent reply-keyboard label that lists the
-	// requesting user's clients.
-	ButtonMyClients = "My Clients"
+	MenuKeyNewClient = "menu.new_client"
+	MenuKeyMyClients = "menu.my_clients"
+	MenuKeySupport   = "menu.support"
+	MenuKeyLanguage  = "menu.language"
 )
+
+var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeySupport, MenuKeyLanguage}
+
+// mainMenuButtons renders the persistent reply keyboard labels in lang.
+func mainMenuButtons(lang i18n.Language) []string {
+	buttons := make([]string, 0, len(mainMenuKeys))
+	for _, key := range mainMenuKeys {
+		buttons = append(buttons, i18n.T(lang, key))
+	}
+	return buttons
+}
+
+// MatchesMenuButton reports whether text matches the rendering of key in
+// any supported language, so a button tap is recognized even if it was
+// rendered before the user last switched language.
+func MatchesMenuButton(text string, key string) bool {
+	trimmed := strings.TrimSpace(text)
+	for _, lang := range i18n.Supported {
+		if strings.EqualFold(trimmed, i18n.T(lang, key)) {
+			return true
+		}
+	}
+	return false
+}
 
 type BotUseCase struct {
 	tg       ports.TelegramSender
@@ -69,7 +95,7 @@ func NewBotUseCase(tg ports.TelegramSender, health ports.HealthRepository, users
 // them with the persistent main menu keyboard. It is safe to call repeatedly.
 func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser TelegramUser) error {
 	if err := u.health.Ping(ctx); err != nil {
-		return u.tg.SendMessage(chatID, "Bot is running, but database is unreachable.")
+		return u.tg.SendMessage(chatID, i18n.T(i18n.Default, "start.db_unreachable"))
 	}
 
 	user, isNew, err := u.getOrCreateUser(ctx, tgUser)
@@ -77,16 +103,70 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 		return fmt.Errorf("get or create user: %w", err)
 	}
 
-	greeting := fmt.Sprintf("Welcome back, %s!", user.FirstName)
+	lang := i18n.Normalize(user.PreferredLanguage)
+	greeting := i18n.T(lang, "start.welcome_back", user.FirstName)
 	if isNew {
-		greeting = fmt.Sprintf("Hello %s! Welcome to Agentic SMM Bot.", user.FirstName)
+		greeting = i18n.T(lang, "start.hello", user.FirstName)
 	}
 
-	return u.tg.SendMessageWithKeyboard(chatID, greeting, mainMenuButtons)
+	return u.tg.SendMessageWithKeyboard(chatID, greeting, mainMenuButtons(lang))
+}
+
+// HandleLanguageButton shows the language picker inline keyboard, letting
+// the user switch their stored preferred language at any time.
+func (u *BotUseCase) HandleLanguageButton(ctx context.Context, chatID int64, tgUser TelegramUser) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+
+	lang := i18n.Normalize(user.PreferredLanguage)
+	rows := make([][]ports.InlineButton, 0, len(i18n.Supported))
+	for _, l := range i18n.Supported {
+		rows = append(rows, []ports.InlineButton{
+			{Text: i18n.DisplayName(l), CallbackData: fmt.Sprintf("%s:%s", cbSetLanguage, l)},
+		})
+	}
+
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "language.choose"), rows)
+}
+
+// setLanguage persists the user's chosen language and confirms the change,
+// re-sending the main menu keyboard translated into the new language.
+func (u *BotUseCase) setLanguage(ctx context.Context, chatID int64, tgUser TelegramUser, code string) error {
+	lang := i18n.Normalize(code)
+
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+
+	if err := u.users.UpdateLanguage(ctx, user.ID, string(lang)); err != nil {
+		return fmt.Errorf("update user language: %w", err)
+	}
+
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "language.updated", i18n.DisplayName(lang))); err != nil {
+		return err
+	}
+
+	return u.tg.SendMessageWithKeyboard(chatID, i18n.T(lang, "start.welcome_back", user.FirstName), mainMenuButtons(lang))
 }
 
 func (u *BotUseCase) HandleMessageResponse(ctx context.Context, chatID int64, response string) error {
 	return u.tg.SendMessage(chatID, response)
+}
+
+// HandleUnrecognizedText replies to free-text input that didn't match any
+// known command, button, or in-progress wizard, in the user's preferred
+// language.
+func (u *BotUseCase) HandleUnrecognizedText(ctx context.Context, chatID int64, tgUser TelegramUser, text string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+
+	lang := i18n.Normalize(user.PreferredLanguage)
+	return u.tg.SendMessage(chatID, i18n.T(lang, "message.no_valid_response", text))
 }
 
 func (u *BotUseCase) HandleIncomingMessage(ctx context.Context, message domain.UserMessage) error {
@@ -111,11 +191,12 @@ func (u *BotUseCase) getOrCreateUser(ctx context.Context, tgUser TelegramUser) (
 	}
 
 	newUser := &domain.User{
-		TelegramID:   tgUser.TelegramID,
-		Username:     tgUser.Username,
-		FirstName:    tgUser.FirstName,
-		LanguageCode: tgUser.LanguageCode,
-		Status:       domain.UserStatusActive,
+		TelegramID:        tgUser.TelegramID,
+		Username:          tgUser.Username,
+		FirstName:         tgUser.FirstName,
+		LanguageCode:      tgUser.LanguageCode,
+		PreferredLanguage: string(i18n.Normalize(tgUser.LanguageCode)),
+		Status:            domain.UserStatusActive,
 	}
 
 	if err := u.users.Create(ctx, newUser); err != nil {

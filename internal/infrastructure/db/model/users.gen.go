@@ -14,16 +14,17 @@ const TableNameUser = "users"
 
 // User mapped from table <users>
 type User struct {
-	ID           int64          `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
-	TelegramID   int64          `gorm:"column:telegram_id;not null" json:"telegram_id"`
-	Username     string         `gorm:"column:username" json:"username"`
-	FirstName    string         `gorm:"column:first_name" json:"first_name"`
-	LanguageCode string         `gorm:"column:language_code" json:"language_code"`
-	Status       string         `gorm:"column:status;not null;default:active" json:"status"`
-	CreatedAt    time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
-	UpdatedAt    time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
-	LastSeenAt   time.Time      `gorm:"column:last_seen_at;not null;default:now()" json:"last_seen_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
+	ID                int64          `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
+	TelegramID        int64          `gorm:"column:telegram_id;not null" json:"telegram_id"`
+	Username          string         `gorm:"column:username" json:"username"`
+	FirstName         string         `gorm:"column:first_name" json:"first_name"`
+	LanguageCode      string         `gorm:"column:language_code" json:"language_code"`
+	Status            string         `gorm:"column:status;not null;default:active" json:"status"`
+	CreatedAt         time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	UpdatedAt         time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	LastSeenAt        time.Time      `gorm:"column:last_seen_at;not null;default:now()" json:"last_seen_at"`
+	DeletedAt         gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
+	PreferredLanguage string         `gorm:"column:preferred_language;not null;default:en" json:"preferred_language"`
 }
 
 // TableName User's table name

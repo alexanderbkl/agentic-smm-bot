@@ -8,22 +8,12 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
 
-const promptJSONContract = `Generate exactly 3 distinct post variations as a JSON object.
-Schema:
-{
-  "variations": [
-    { "caption": "...", "hashtags": ["...", "..."], "image_prompt": "..." },
-    ...
-  ]
-}
-Return ONLY valid JSON. No markdown fences, no extra text.`
-
 func buildUserPrompt(req ports.PostIdeasRequest) string {
 	topic := strings.TrimSpace(req.UserTopic)
 	if topic == "" {
 		topic = "AI decides the topic."
 	}
-	return fmt.Sprintf("Language: %s\nTopic: %s\n\n%s", req.Lang, topic, promptJSONContract)
+	return fmt.Sprintf("Language: %s\nTopic: %s\n\n%s", req.Lang, topic, ports.PostIdeasJSONContract)
 }
 
 func parsePostIdeasResponse(raw string) (*ports.PostIdeasResponse, error) {

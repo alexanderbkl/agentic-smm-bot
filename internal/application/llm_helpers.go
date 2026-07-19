@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
 
 func buildClientSystemPrompt(c domain.Client) string {
@@ -12,14 +13,6 @@ Platform: %s. Content language: %s.
 Brand material/description: %s.
 Campaign goals: %s.
 
-Generate exactly 3 distinct post variations as a JSON object.
-Schema:
-{
-  "variations": [
-    { "caption": "...", "hashtags": ["...", "..."], "image_prompt": "..." },
-    ...
-  ]
-}
-Return ONLY valid JSON. No markdown fences, no extra text.`,
-		c.Name, c.Platform, c.Language, c.Material, c.Goals)
+%s`,
+		c.Name, c.Platform, c.Language, c.Material, c.Goals, ports.PostIdeasJSONContract)
 }

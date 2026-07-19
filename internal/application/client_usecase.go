@@ -47,6 +47,21 @@ type clientWizardState struct {
 	lang i18n.Language
 }
 
+type postWizardState struct {
+	clientID   int64
+	clientName string
+	sysprompt  string
+	lang       i18n.Language
+}
+
+type generatedPostIdeasState struct {
+	clientID   int64
+	sysprompt  string
+	lang       i18n.Language
+	topic      string
+	variations [3]ports.PostVariation
+}
+
 const (
 	cbClientList          = "client_list"
 	cbClientMenu          = "client_menu"
@@ -55,6 +70,8 @@ const (
 	cbClientEdit          = "client_edit"
 	cbClientRemove        = "client_remove"
 	cbClientRemoveConfirm = "client_remove_confirm"
+	cbPostSave            = "post_save"
+	cbPostRegen           = "post_regen"
 	// cbSetLanguage is the callback action used by the /language picker;
 	// unlike the other actions above its payload is a language code, not a
 	// numeric client ID.
@@ -91,40 +108,48 @@ func (u *BotUseCase) HandleMyClientsButton(ctx context.Context, chatID int64, tg
 	return u.sendClientList(ctx, chatID, user.ID, i18n.Normalize(user.PreferredLanguage))
 }
 
+func (u *BotUseCase) HandleCreatePostCommand(ctx context.Context, chatID int64, tgUser TelegramUser) error {
+	return u.HandleMyClientsButton(ctx, chatID, tgUser)
+}
+
 // HandleWizardText feeds free-text input into an in-progress client wizard,
 // if one is active for the chat. It returns handled=false when there is no
 // active wizard so callers can fall back to default message handling.
 func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text string) (handled bool, err error) {
 	state, ok := u.getWizard(chatID)
+	if ok {
+		trimmed := strings.TrimSpace(text)
+		if strings.EqualFold(trimmed, "/cancel") {
+			u.clearWizard(chatID)
+			return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
+		}
+
+		field := wizardFieldOrder[state.fieldIndex]
+		if state.mode != wizardModeEdit || trimmed != "-" {
+			applyClientField(&state.draft, field, trimmed)
+		}
+		state.fieldIndex++
+
+		if state.fieldIndex >= len(wizardFieldOrder) {
+			u.clearWizard(chatID)
+			return true, u.finishWizard(ctx, chatID, state)
+		}
+
+		nextField := wizardFieldOrder[state.fieldIndex]
+		prompt := fieldPrompt(state.lang, nextField)
+		if state.mode == wizardModeEdit {
+			prompt = fmt.Sprintf("%s\n%s\n%s", prompt,
+				i18n.T(state.lang, "wizard.current_value", currentFieldValue(state.draft, nextField)),
+				i18n.T(state.lang, "wizard.edit_hint"))
+		}
+		return true, u.tg.SendMessage(chatID, prompt)
+	}
+
+	postState, ok := u.getPostWizard(chatID)
 	if !ok {
 		return false, nil
 	}
-
-	trimmed := strings.TrimSpace(text)
-	if strings.EqualFold(trimmed, "/cancel") {
-		u.clearWizard(chatID)
-		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
-	}
-
-	field := wizardFieldOrder[state.fieldIndex]
-	if state.mode != wizardModeEdit || trimmed != "-" {
-		applyClientField(&state.draft, field, trimmed)
-	}
-	state.fieldIndex++
-
-	if state.fieldIndex >= len(wizardFieldOrder) {
-		u.clearWizard(chatID)
-		return true, u.finishWizard(ctx, chatID, state)
-	}
-
-	nextField := wizardFieldOrder[state.fieldIndex]
-	prompt := fieldPrompt(state.lang, nextField)
-	if state.mode == wizardModeEdit {
-		prompt = fmt.Sprintf("%s\n%s\n%s", prompt,
-			i18n.T(state.lang, "wizard.current_value", currentFieldValue(state.draft, nextField)),
-			i18n.T(state.lang, "wizard.edit_hint"))
-	}
-	return true, u.tg.SendMessage(chatID, prompt)
+	return true, u.handlePostWizardText(ctx, chatID, strings.TrimSpace(text), postState)
 }
 
 func (u *BotUseCase) finishWizard(ctx context.Context, chatID int64, state *clientWizardState) error {
@@ -165,15 +190,6 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		return errors.Join(ackErr, u.setLanguage(ctx, cb.ChatID, cb.TelegramUser, payload))
 	}
 
-	var id int64
-	if hasPayload {
-		parsed, err := strconv.ParseInt(payload, 10, 64)
-		if err != nil {
-			return errors.Join(ackErr, fmt.Errorf("parse client id from callback data %q: %w", cb.Data, err))
-		}
-		id = parsed
-	}
-
 	var err error
 	switch action {
 	case cbClientList:
@@ -183,17 +199,51 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			err = u.sendClientList(ctx, cb.ChatID, user.ID, i18n.Normalize(user.PreferredLanguage))
 		}
 	case cbClientMenu:
+		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		if parseErr != nil {
+			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			break
+		}
 		err = u.sendClientMenu(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientGenerate:
-		err = u.sendClientGeneratePlaceholder(ctx, cb.ChatID, cb.TelegramUser, id)
+		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		if parseErr != nil {
+			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			break
+		}
+		err = u.sendClientGenerate(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientProfile:
+		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		if parseErr != nil {
+			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			break
+		}
 		err = u.sendClientProfileFor(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientEdit:
+		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		if parseErr != nil {
+			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			break
+		}
 		err = u.startEditWizard(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientRemove:
+		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		if parseErr != nil {
+			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			break
+		}
 		err = u.sendClientRemoveConfirmation(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientRemoveConfirm:
+		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		if parseErr != nil {
+			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			break
+		}
 		err = u.removeClient(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbPostSave:
+		err = u.savePostDraft(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbPostRegen:
+		err = u.regeneratePostIdeas(ctx, cb.ChatID, payload)
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -259,15 +309,19 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "client.menu_prompt", client.Name), rows)
 }
 
-// sendClientGeneratePlaceholder is a boilerplate stand-in for the future
-// content generation flow described in the roadmap.
-func (u *BotUseCase) sendClientGeneratePlaceholder(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
 	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
 	if err != nil {
 		return u.replyClientNotFound(chatID, lang, err)
 	}
 
-	return u.tg.SendMessage(chatID, i18n.T(lang, "client.generate_placeholder", client.Name))
+	u.setPostWizard(chatID, &postWizardState{
+		clientID:   client.ID,
+		clientName: client.Name,
+		sysprompt:  buildClientSystemPrompt(*client),
+		lang:       lang,
+	})
+	return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.ask_topic"))
 }
 
 // sendClientProfileFor loads the client (verifying ownership) before
@@ -375,6 +429,168 @@ func (u *BotUseCase) clearWizard(chatID int64) {
 	u.wizardsMu.Lock()
 	defer u.wizardsMu.Unlock()
 	delete(u.wizards, chatID)
+}
+
+func (u *BotUseCase) setPostWizard(chatID int64, state *postWizardState) {
+	u.postWizardsMu.Lock()
+	defer u.postWizardsMu.Unlock()
+	u.postWizards[chatID] = state
+}
+
+func (u *BotUseCase) getPostWizard(chatID int64) (*postWizardState, bool) {
+	u.postWizardsMu.Lock()
+	defer u.postWizardsMu.Unlock()
+	state, ok := u.postWizards[chatID]
+	return state, ok
+}
+
+func (u *BotUseCase) clearPostWizard(chatID int64) {
+	u.postWizardsMu.Lock()
+	defer u.postWizardsMu.Unlock()
+	delete(u.postWizards, chatID)
+}
+
+func (u *BotUseCase) setGeneratedPostIdeas(chatID int64, state *generatedPostIdeasState) {
+	u.postIdeasMu.Lock()
+	defer u.postIdeasMu.Unlock()
+	u.postIdeas[chatID] = state
+}
+
+func (u *BotUseCase) getGeneratedPostIdeas(chatID int64) (*generatedPostIdeasState, bool) {
+	u.postIdeasMu.Lock()
+	defer u.postIdeasMu.Unlock()
+	state, ok := u.postIdeas[chatID]
+	return state, ok
+}
+
+func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, topic string, state *postWizardState) error {
+	u.clearPostWizard(chatID)
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "create_post.generating")); err != nil {
+		return err
+	}
+
+	if strings.EqualFold(topic, "/skip") {
+		topic = ""
+	}
+
+	ideas, err := u.llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
+		ClientSystemPrompt: state.sysprompt,
+		UserTopic:          topic,
+		Lang:               string(state.lang),
+	})
+	if err != nil {
+		return fmt.Errorf("generate post ideas: %w", err)
+	}
+
+	cache := &generatedPostIdeasState{
+		clientID:   state.clientID,
+		sysprompt:  state.sysprompt,
+		lang:       state.lang,
+		topic:      topic,
+		variations: ideas.Variations,
+	}
+	u.setGeneratedPostIdeas(chatID, cache)
+
+	return u.sendPostVariations(chatID, state.lang, state.clientID, ideas.Variations)
+}
+
+func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, clientID int64, variations [3]ports.PostVariation) error {
+	for i, variation := range variations {
+		header := i18n.T(lang, "create_post.variation_header", i+1)
+		text := fmt.Sprintf("%s\n\n%s\n\n🏷 %s\n\n🎨 Image prompt: %s",
+			header,
+			variation.Caption,
+			strings.TrimSpace(strings.Join(variation.Hashtags, " ")),
+			variation.ImagePrompt,
+		)
+		rows := [][]ports.InlineButton{
+			{
+				{
+					Text:         i18n.T(lang, "button.save_draft"),
+					CallbackData: fmt.Sprintf("%s:%d:%d", cbPostSave, i, clientID),
+				},
+				{
+					Text:         i18n.T(lang, "button.regenerate"),
+					CallbackData: fmt.Sprintf("%s:%d", cbPostRegen, clientID),
+				},
+			},
+		}
+		if err := u.tg.SendMessageWithInlineKeyboard(chatID, text, rows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (u *BotUseCase) savePostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	parts := strings.Split(payload, ":")
+	if len(parts) != 2 {
+		return fmt.Errorf("invalid post save payload: %q", payload)
+	}
+	variationIndex, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return fmt.Errorf("parse variation index from %q: %w", payload, err)
+	}
+	clientID, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse client id from %q: %w", payload, err)
+	}
+	if variationIndex < 0 || variationIndex > 2 {
+		return fmt.Errorf("invalid variation index: %d", variationIndex)
+	}
+
+	cache, ok := u.getGeneratedPostIdeas(chatID)
+	if !ok || cache.clientID != clientID {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "client.not_found"))
+	}
+	variation := cache.variations[variationIndex]
+	draft := &domain.PostDraft{
+		ClientID:    clientID,
+		UserID:      user.ID,
+		Variation:   variationIndex,
+		Caption:     variation.Caption,
+		Hashtags:    strings.Join(variation.Hashtags, " "),
+		ImagePrompt: variation.ImagePrompt,
+		Status:      "draft",
+	}
+	if err := u.postDrafts.Create(ctx, draft); err != nil {
+		return fmt.Errorf("create draft: %w", err)
+	}
+	return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.saved"))
+}
+
+func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payload string) error {
+	clientID, err := strconv.ParseInt(payload, 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse client id from %q: %w", payload, err)
+	}
+
+	cache, ok := u.getGeneratedPostIdeas(chatID)
+	if !ok || cache.clientID != clientID {
+		return fmt.Errorf("no generated ideas found for client %d", clientID)
+	}
+
+	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "create_post.regenerating")); err != nil {
+		return err
+	}
+	ideas, err := u.llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
+		ClientSystemPrompt: cache.sysprompt,
+		UserTopic:          cache.topic,
+		Lang:               string(cache.lang),
+	})
+	if err != nil {
+		return fmt.Errorf("regenerate post ideas: %w", err)
+	}
+
+	cache.variations = ideas.Variations
+	u.setGeneratedPostIdeas(chatID, cache)
+	return u.sendPostVariations(chatID, cache.lang, clientID, ideas.Variations)
 }
 
 func fieldPrompt(lang i18n.Language, field clientWizardField) string {

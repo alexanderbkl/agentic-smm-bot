@@ -16,6 +16,15 @@ type Config struct {
 	PostgresDatabase string
 	PostgresSSLMode  string
 	DatabaseURL      string
+	LLMProvider      string
+	OpenAIKey        string
+	OpenAIModel      string
+	AnthropicKey     string
+	AnthropicModel   string
+	GeminiKey        string
+	GeminiModel      string
+	XAIKey           string
+	XAIModel         string
 }
 
 func Load() Config {
@@ -29,6 +38,15 @@ func Load() Config {
 		PostgresDatabase: getenv("POSTGRES_DB", "agentic_smm_bot"),
 		PostgresSSLMode:  getenv("POSTGRES_SSLMODE", "disable"),
 		DatabaseURL:      getenv("DATABASE_URL", ""),
+		LLMProvider:      getenv("LLM_PROVIDER", "openai"),
+		OpenAIKey:        getenv("OPENAI_API_KEY", ""),
+		OpenAIModel:      getenv("OPENAI_MODEL", "gpt-4o"),
+		AnthropicKey:     getenv("ANTHROPIC_API_KEY", ""),
+		AnthropicModel:   getenv("ANTHROPIC_MODEL", "claude-opus-4-5"),
+		GeminiKey:        getenv("GEMINI_API_KEY", ""),
+		GeminiModel:      getenv("GEMINI_MODEL", "gemini-2.5-pro"),
+		XAIKey:           getenv("XAI_API_KEY", ""),
+		XAIModel:         getenv("XAI_MODEL", "grok-3"),
 	}
 }
 

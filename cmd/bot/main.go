@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/llm"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/telegram"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
@@ -38,6 +39,8 @@ func main() {
 		postgres.NewUserRepository(db),
 		postgres.NewUserMessageRepository(db),
 		postgres.NewClientRepository(db),
+		llm.NewLLMProvider(cfg.LLMProvider),
+		postgres.NewPostDraftRepository(db),
 	)
 	updates := tg.Updates()
 
@@ -92,6 +95,15 @@ func main() {
 
 			if err := useCase.HandleMyClientsButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle my clients failed: %v", err)
+			}
+		case strings.EqualFold(text, "/create_post"), application.MatchesMenuButton(text, application.MenuKeyCreatePost):
+			if from == nil {
+				log.Printf("handle create post failed: missing sender info")
+				continue
+			}
+
+			if err := useCase.HandleCreatePostCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle create post failed: %v", err)
 			}
 		default:
 			handled, err := useCase.HandleWizardText(context.Background(), update.Message.Chat.ID, text)

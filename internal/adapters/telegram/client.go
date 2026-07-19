@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
 
 type Client struct {
@@ -38,6 +40,41 @@ func (c *Client) SendMessageWithKeyboard(chatID int64, text string, buttons []st
 		return fmt.Errorf("send telegram message with keyboard: %w", err)
 	}
 	return nil
+}
+
+// SendMessageWithInlineKeyboard sends text along with an inline keyboard
+// built from the given rows of buttons.
+func (c *Client) SendMessageWithInlineKeyboard(chatID int64, text string, rows [][]ports.InlineButton) error {
+	msg := tgbotapi.NewMessage(chatID, text)
+	msg.ReplyMarkup = inlineKeyboard(rows)
+
+	if _, err := c.bot.Send(msg); err != nil {
+		return fmt.Errorf("send telegram message with inline keyboard: %w", err)
+	}
+	return nil
+}
+
+// AnswerCallbackQuery acknowledges a callback query so Telegram stops
+// showing the loading spinner on the tapped button.
+func (c *Client) AnswerCallbackQuery(callbackID string, text string) error {
+	callback := tgbotapi.NewCallback(callbackID, text)
+	if _, err := c.bot.Request(callback); err != nil {
+		return fmt.Errorf("answer telegram callback query: %w", err)
+	}
+	return nil
+}
+
+func inlineKeyboard(rows [][]ports.InlineButton) tgbotapi.InlineKeyboardMarkup {
+	keyboardRows := make([][]tgbotapi.InlineKeyboardButton, 0, len(rows))
+	for _, row := range rows {
+		buttons := make([]tgbotapi.InlineKeyboardButton, 0, len(row))
+		for _, btn := range row {
+			buttons = append(buttons, tgbotapi.NewInlineKeyboardButtonData(btn.Text, btn.CallbackData))
+		}
+		keyboardRows = append(keyboardRows, buttons)
+	}
+
+	return tgbotapi.NewInlineKeyboardMarkup(keyboardRows...)
 }
 
 func mainMenuKeyboard(buttons []string) tgbotapi.ReplyKeyboardMarkup {

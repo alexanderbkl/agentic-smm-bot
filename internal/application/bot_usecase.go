@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
@@ -17,17 +18,50 @@ type TelegramUser struct {
 	LanguageCode string
 }
 
+// CallbackQuery carries the data needed to route an inline keyboard button
+// tap back to a use case handler.
+type CallbackQuery struct {
+	ID           string
+	ChatID       int64
+	TelegramUser TelegramUser
+	Data         string
+}
+
 var mainMenuButtons = []string{"New Client", "My Clients", "Support"}
+
+const (
+	// ButtonNewClient is the persistent reply-keyboard label that starts the
+	// new client onboarding wizard.
+	ButtonNewClient = "New Client"
+	// ButtonMyClients is the persistent reply-keyboard label that lists the
+	// requesting user's clients.
+	ButtonMyClients = "My Clients"
+)
 
 type BotUseCase struct {
 	tg       ports.TelegramSender
 	health   ports.HealthRepository
 	users    ports.UserRepository
 	messages ports.UserMessageRepository
+	clients  ports.ClientRepository
+
+	wizardsMu sync.Mutex
+	// wizards holds in-progress "New Client"/"Edit Client" conversations
+	// keyed by chat ID. This state is intentionally ephemeral (in-memory
+	// only): it is lost on process restart, at which point the user would
+	// need to restart the wizard from the "New Client"/"Edit" button.
+	wizards map[int64]*clientWizardState
 }
 
-func NewBotUseCase(tg ports.TelegramSender, health ports.HealthRepository, users ports.UserRepository, messages ports.UserMessageRepository) *BotUseCase {
-	return &BotUseCase{tg: tg, health: health, users: users, messages: messages}
+func NewBotUseCase(tg ports.TelegramSender, health ports.HealthRepository, users ports.UserRepository, messages ports.UserMessageRepository, clients ports.ClientRepository) *BotUseCase {
+	return &BotUseCase{
+		tg:       tg,
+		health:   health,
+		users:    users,
+		messages: messages,
+		clients:  clients,
+		wizards:  make(map[int64]*clientWizardState),
+	}
 }
 
 // HandleStart implements the /start auth & onboarding flow: it looks up the

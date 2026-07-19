@@ -7,13 +7,13 @@ Here is the structured command map and routing architecture for your backend. Co
 * Returns a persistent reply keyboard with main actions: **[New Client]**, **[My Clients]**, **[Support]**.
 
 
-* **`/new_client`** $\rightarrow$ `Client Onboarding Controller`
+* **`/new_client`** $\rightarrow$ `Client Onboarding Controller` — **[x] Implemented**
 * Triggers a stateful wizard (Finite State Machine) to collect questionnaire data.
 * `POST /api/v1/clients` $\rightarrow$ Stores base data: *Name, Material, Goals, Platform, Language*.
 * $\rightarrow$ Triggers `Niche Analysis Worker` (Asynchronous LLM job to build the Target Persona/System Prompt).
 
 
-* **`/clients`** $\rightarrow$ `Client Management View`
+* **`/clients`** $\rightarrow$ `Client Management View` — **[x] Implemented**
 * `GET /api/v1/clients` $\rightarrow$ Returns an inline keyboard list of active clients.
 * Selecting a client routes to: `Client Dynamic Context Switcher` (Locks the active client ID to the user's current session cache).
 * Presents client-specific sub-menus via callback buttons:

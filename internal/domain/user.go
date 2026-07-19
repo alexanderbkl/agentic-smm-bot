@@ -20,8 +20,13 @@ type User struct {
 	Username     string
 	FirstName    string
 	LanguageCode string
-	Status       string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	LastSeenAt   time.Time
+	// PreferredLanguage is the language the user has selected (or was
+	// defaulted to) for bot replies, e.g. "en", "es", "ru", "de". Unlike
+	// LanguageCode (Telegram's client-reported locale), this is explicitly
+	// chosen by the user via /language and persisted across sessions.
+	PreferredLanguage string
+	Status            string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	LastSeenAt        time.Time
 }

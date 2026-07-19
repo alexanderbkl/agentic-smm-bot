@@ -199,44 +199,44 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			err = u.sendClientList(ctx, cb.ChatID, user.ID, i18n.Normalize(user.PreferredLanguage))
 		}
 	case cbClientMenu:
-		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
-			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			err = parseErr
 			break
 		}
 		err = u.sendClientMenu(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientGenerate:
-		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
-			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			err = parseErr
 			break
 		}
 		err = u.sendClientGenerate(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientProfile:
-		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
-			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			err = parseErr
 			break
 		}
 		err = u.sendClientProfileFor(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientEdit:
-		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
-			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			err = parseErr
 			break
 		}
 		err = u.startEditWizard(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientRemove:
-		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
-			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			err = parseErr
 			break
 		}
 		err = u.sendClientRemoveConfirmation(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientRemoveConfirm:
-		id, parseErr := strconv.ParseInt(payload, 10, 64)
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
-			err = fmt.Errorf("parse client id from callback data %q: %w", cb.Data, parseErr)
+			err = parseErr
 			break
 		}
 		err = u.removeClient(ctx, cb.ChatID, cb.TelegramUser, id)
@@ -652,4 +652,12 @@ func orDash(value string) string {
 		return "-"
 	}
 	return value
+}
+
+func parseClientIDFromPayload(payload string, callbackData string) (int64, error) {
+	id, err := strconv.ParseInt(payload, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse client id from callback data %q: %w", callbackData, err)
+	}
+	return id, nil
 }

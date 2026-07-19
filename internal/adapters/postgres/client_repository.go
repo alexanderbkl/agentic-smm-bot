@@ -1,0 +1,111 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/query"
+	"gorm.io/gorm"
+)
+
+type ClientRepository struct {
+	q *query.Query
+}
+
+func NewClientRepository(db *gorm.DB) *ClientRepository {
+	return &ClientRepository{q: query.Use(db)}
+}
+
+func (r *ClientRepository) Create(ctx context.Context, client *domain.Client) error {
+	c := r.q.Client
+	record := &model.Client{
+		UserID:   client.UserID,
+		Name:     client.Name,
+		Material: client.Material,
+		Goals:    client.Goals,
+		Platform: client.Platform,
+		Language: client.Language,
+		Status:   client.Status,
+	}
+
+	if err := c.WithContext(ctx).Create(record); err != nil {
+		return fmt.Errorf("create client: %w", err)
+	}
+
+	*client = *toDomainClient(record)
+	return nil
+}
+
+func (r *ClientRepository) FindByID(ctx context.Context, id int64) (*domain.Client, error) {
+	c := r.q.Client
+	found, err := c.WithContext(ctx).Where(c.ID.Eq(id)).First()
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrClientNotFound
+		}
+		return nil, fmt.Errorf("find client by id: %w", err)
+	}
+
+	return toDomainClient(found), nil
+}
+
+func (r *ClientRepository) ListByUserID(ctx context.Context, userID int64) ([]domain.Client, error) {
+	c := r.q.Client
+	found, err := c.WithContext(ctx).Where(c.UserID.Eq(userID)).Order(c.CreatedAt.Desc()).Find()
+	if err != nil {
+		return nil, fmt.Errorf("list clients by user id: %w", err)
+	}
+
+	clients := make([]domain.Client, 0, len(found))
+	for _, record := range found {
+		clients = append(clients, *toDomainClient(record))
+	}
+
+	return clients, nil
+}
+
+func (r *ClientRepository) Update(ctx context.Context, client *domain.Client) error {
+	c := r.q.Client
+	result, err := c.WithContext(ctx).Where(c.ID.Eq(client.ID)).UpdateSimple(
+		c.Name.Value(client.Name),
+		c.Material.Value(client.Material),
+		c.Goals.Value(client.Goals),
+		c.Platform.Value(client.Platform),
+		c.Language.Value(client.Language),
+	)
+	if err != nil {
+		return fmt.Errorf("update client: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrClientNotFound
+	}
+
+	return nil
+}
+
+func (r *ClientRepository) Delete(ctx context.Context, id int64) error {
+	c := r.q.Client
+	if _, err := c.WithContext(ctx).Where(c.ID.Eq(id)).Delete(); err != nil {
+		return fmt.Errorf("delete client: %w", err)
+	}
+
+	return nil
+}
+
+func toDomainClient(m *model.Client) *domain.Client {
+	return &domain.Client{
+		ID:        m.ID,
+		UserID:    m.UserID,
+		Name:      m.Name,
+		Material:  m.Material,
+		Goals:     m.Goals,
+		Platform:  m.Platform,
+		Language:  m.Language,
+		Status:    m.Status,
+		CreatedAt: m.CreatedAt,
+		UpdatedAt: m.UpdatedAt,
+	}
+}

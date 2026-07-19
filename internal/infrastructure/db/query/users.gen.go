@@ -36,6 +36,7 @@ func newUser(db *gorm.DB, opts ...gen.DOOption) user {
 	_user.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_user.LastSeenAt = field.NewTime(tableName, "last_seen_at")
 	_user.DeletedAt = field.NewField(tableName, "deleted_at")
+	_user.PreferredLanguage = field.NewString(tableName, "preferred_language")
 
 	_user.fillFieldMap()
 
@@ -45,17 +46,18 @@ func newUser(db *gorm.DB, opts ...gen.DOOption) user {
 type user struct {
 	userDo userDo
 
-	ALL          field.Asterisk
-	ID           field.Int64
-	TelegramID   field.Int64
-	Username     field.String
-	FirstName    field.String
-	LanguageCode field.String
-	Status       field.String
-	CreatedAt    field.Time
-	UpdatedAt    field.Time
-	LastSeenAt   field.Time
-	DeletedAt    field.Field
+	ALL               field.Asterisk
+	ID                field.Int64
+	TelegramID        field.Int64
+	Username          field.String
+	FirstName         field.String
+	LanguageCode      field.String
+	Status            field.String
+	CreatedAt         field.Time
+	UpdatedAt         field.Time
+	LastSeenAt        field.Time
+	DeletedAt         field.Field
+	PreferredLanguage field.String
 
 	fieldMap map[string]field.Expr
 }
@@ -82,6 +84,7 @@ func (u *user) updateTableName(table string) *user {
 	u.UpdatedAt = field.NewTime(table, "updated_at")
 	u.LastSeenAt = field.NewTime(table, "last_seen_at")
 	u.DeletedAt = field.NewField(table, "deleted_at")
+	u.PreferredLanguage = field.NewString(table, "preferred_language")
 
 	u.fillFieldMap()
 
@@ -106,7 +109,7 @@ func (u *user) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (u *user) fillFieldMap() {
-	u.fieldMap = make(map[string]field.Expr, 10)
+	u.fieldMap = make(map[string]field.Expr, 11)
 	u.fieldMap["id"] = u.ID
 	u.fieldMap["telegram_id"] = u.TelegramID
 	u.fieldMap["username"] = u.Username
@@ -117,6 +120,7 @@ func (u *user) fillFieldMap() {
 	u.fieldMap["updated_at"] = u.UpdatedAt
 	u.fieldMap["last_seen_at"] = u.LastSeenAt
 	u.fieldMap["deleted_at"] = u.DeletedAt
+	u.fieldMap["preferred_language"] = u.PreferredLanguage
 }
 
 func (u user) clone(db *gorm.DB) user {

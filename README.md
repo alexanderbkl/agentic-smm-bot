@@ -10,6 +10,7 @@ Golang boilerplate for a Telegram SMM bot built with hexagonal architecture.
 - SQL migration boilerplate (`database/migrations`)
 - SQL seed boilerplate (`database/seeds`)
 - Environment config with `.env` and `.env.example`
+- Multi-language support (English, Spanish, Russian, German) via `internal/infrastructure/i18n`, with each user's language preference stored in the `users.preferred_language` column and switchable at any time via the `/language` command or the "🌐 Language" menu button
 
 ## Make targets
 

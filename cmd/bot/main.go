@@ -66,7 +66,16 @@ func main() {
 			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle /start failed: %v", err)
 			}
-		case text == application.ButtonNewClient:
+		case strings.EqualFold(text, "/language"), application.MatchesMenuButton(text, application.MenuKeyLanguage):
+			if from == nil {
+				log.Printf("handle language failed: missing sender info")
+				continue
+			}
+
+			if err := useCase.HandleLanguageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle language failed: %v", err)
+			}
+		case application.MatchesMenuButton(text, application.MenuKeyNewClient):
 			if from == nil {
 				log.Printf("handle new client failed: missing sender info")
 				continue
@@ -75,7 +84,7 @@ func main() {
 			if err := useCase.HandleNewClientButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle new client failed: %v", err)
 			}
-		case text == application.ButtonMyClients:
+		case application.MatchesMenuButton(text, application.MenuKeyMyClients):
 			if from == nil {
 				log.Printf("handle my clients failed: missing sender info")
 				continue
@@ -94,7 +103,15 @@ func main() {
 				continue
 			}
 
-			if err := useCase.HandleMessageResponse(context.Background(), update.Message.Chat.ID, fmt.Sprintf("Could not get a valid response for: %s", text)); err != nil {
+			if from == nil {
+				log.Printf("handle unrecognized text failed: missing sender info")
+				if err := useCase.HandleMessageResponse(context.Background(), update.Message.Chat.ID, fmt.Sprintf("Could not get a valid response for: %s", text)); err != nil {
+					log.Printf("handle message response failed: %v", err)
+				}
+				continue
+			}
+
+			if err := useCase.HandleUnrecognizedText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text); err != nil {
 				log.Printf("handle message response failed: %v", err)
 			}
 		}

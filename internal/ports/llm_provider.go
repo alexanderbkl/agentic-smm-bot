@@ -8,6 +8,16 @@ type PostIdeasRequest struct {
 	Lang               string
 }
 
+const PostIdeasJSONContract = `Generate exactly 3 distinct post variations as a JSON object.
+Schema:
+{
+  "variations": [
+    { "caption": "...", "hashtags": ["...", "..."], "image_prompt": "..." },
+    ...
+  ]
+}
+Return ONLY valid JSON. No markdown fences, no extra text.`
+
 type PostVariation struct {
 	Caption     string
 	Hashtags    []string

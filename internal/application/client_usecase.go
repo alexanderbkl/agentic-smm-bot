@@ -547,7 +547,7 @@ func (u *BotUseCase) savePostDraft(ctx context.Context, chatID int64, tgUser Tel
 
 	cache, ok := u.getGeneratedPostIdeas(chatID)
 	if !ok || cache.clientID != clientID {
-		return u.tg.SendMessage(chatID, i18n.T(lang, "client.not_found"))
+		return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.session_expired"))
 	}
 	variation := cache.variations[variationIndex]
 	draft := &domain.PostDraft{
@@ -573,7 +573,7 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 
 	cache, ok := u.getGeneratedPostIdeas(chatID)
 	if !ok || cache.clientID != clientID {
-		return fmt.Errorf("no generated ideas found for client %d", clientID)
+		return u.tg.SendMessage(chatID, i18n.T(i18n.Default, "create_post.session_expired"))
 	}
 
 	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "create_post.regenerating")); err != nil {

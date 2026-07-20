@@ -51,6 +51,47 @@ func TestLoadInvalidDebugFallsBackToFalse(t *testing.T) {
 	}
 }
 
+func TestLoadLLMDefaults(t *testing.T) {
+	cfg := Load()
+
+	if cfg.LLMProvider != "openai" {
+		t.Fatalf("expected default LLM_PROVIDER to be openai, got %q", cfg.LLMProvider)
+	}
+	if cfg.OpenAIModel != "gpt-4o" {
+		t.Fatalf("expected default OPENAI_MODEL to be gpt-4o, got %q", cfg.OpenAIModel)
+	}
+	if cfg.AnthropicModel != "claude-opus-4-5" {
+		t.Fatalf("expected default ANTHROPIC_MODEL to be claude-opus-4-5, got %q", cfg.AnthropicModel)
+	}
+	if cfg.GeminiModel != "gemini-2.5-pro" {
+		t.Fatalf("expected default GEMINI_MODEL to be gemini-2.5-pro, got %q", cfg.GeminiModel)
+	}
+	if cfg.XAIModel != "grok-3" {
+		t.Fatalf("expected default XAI_MODEL to be grok-3, got %q", cfg.XAIModel)
+	}
+}
+
+func TestLoadLLMEnvOverrides(t *testing.T) {
+	t.Setenv("LLM_PROVIDER", "gemini")
+	t.Setenv("OPENAI_API_KEY", "openai-key")
+	t.Setenv("OPENAI_MODEL", "gpt-test")
+	t.Setenv("ANTHROPIC_API_KEY", "anthropic-key")
+	t.Setenv("ANTHROPIC_MODEL", "claude-test")
+	t.Setenv("GEMINI_API_KEY", "gemini-key")
+	t.Setenv("GEMINI_MODEL", "gemini-test")
+	t.Setenv("XAI_API_KEY", "xai-key")
+	t.Setenv("XAI_MODEL", "grok-test")
+
+	cfg := Load()
+
+	if cfg.LLMProvider != "gemini" || cfg.OpenAIKey != "openai-key" || cfg.OpenAIModel != "gpt-test" ||
+		cfg.AnthropicKey != "anthropic-key" || cfg.AnthropicModel != "claude-test" ||
+		cfg.GeminiKey != "gemini-key" || cfg.GeminiModel != "gemini-test" ||
+		cfg.XAIKey != "xai-key" || cfg.XAIModel != "grok-test" {
+		t.Fatalf("expected LLM env overrides to be loaded, got %+v", cfg)
+	}
+}
+
 func TestMain(m *testing.M) {
 	os.Clearenv()
 	os.Exit(m.Run())

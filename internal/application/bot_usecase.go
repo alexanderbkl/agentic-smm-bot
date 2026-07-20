@@ -34,13 +34,14 @@ type CallbackQuery struct {
 // incoming reply-keyboard text against these keys with MatchesMenuButton
 // rather than comparing literal strings.
 const (
-	MenuKeyNewClient = "menu.new_client"
-	MenuKeyMyClients = "menu.my_clients"
-	MenuKeySupport   = "menu.support"
-	MenuKeyLanguage  = "menu.language"
+	MenuKeyNewClient  = "menu.new_client"
+	MenuKeyMyClients  = "menu.my_clients"
+	MenuKeyCreatePost = "menu.create_post"
+	MenuKeySupport    = "menu.support"
+	MenuKeyLanguage   = "menu.language"
 )
 
-var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeySupport, MenuKeyLanguage}
+var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage}
 
 // mainMenuButtons renders the persistent reply keyboard labels in lang.
 func mainMenuButtons(lang i18n.Language) []string {
@@ -65,11 +66,13 @@ func MatchesMenuButton(text string, key string) bool {
 }
 
 type BotUseCase struct {
-	tg       ports.TelegramSender
-	health   ports.HealthRepository
-	users    ports.UserRepository
-	messages ports.UserMessageRepository
-	clients  ports.ClientRepository
+	tg         ports.TelegramSender
+	health     ports.HealthRepository
+	users      ports.UserRepository
+	messages   ports.UserMessageRepository
+	clients    ports.ClientRepository
+	llm        ports.LLMProvider
+	postDrafts ports.PostDraftRepository
 
 	wizardsMu sync.Mutex
 	// wizards holds in-progress "New Client"/"Edit Client" conversations
@@ -77,16 +80,34 @@ type BotUseCase struct {
 	// only): it is lost on process restart, at which point the user would
 	// need to restart the wizard from the "New Client"/"Edit" button.
 	wizards map[int64]*clientWizardState
+
+	postWizardsMu sync.Mutex
+	postWizards   map[int64]*postWizardState
+
+	postIdeasMu sync.Mutex
+	postIdeas   map[int64]*generatedPostIdeasState
 }
 
-func NewBotUseCase(tg ports.TelegramSender, health ports.HealthRepository, users ports.UserRepository, messages ports.UserMessageRepository, clients ports.ClientRepository) *BotUseCase {
+func NewBotUseCase(
+	tg ports.TelegramSender,
+	health ports.HealthRepository,
+	users ports.UserRepository,
+	messages ports.UserMessageRepository,
+	clients ports.ClientRepository,
+	llm ports.LLMProvider,
+	postDrafts ports.PostDraftRepository,
+) *BotUseCase {
 	return &BotUseCase{
-		tg:       tg,
-		health:   health,
-		users:    users,
-		messages: messages,
-		clients:  clients,
-		wizards:  make(map[int64]*clientWizardState),
+		tg:          tg,
+		health:      health,
+		users:       users,
+		messages:    messages,
+		clients:     clients,
+		wizards:     make(map[int64]*clientWizardState),
+		llm:         llm,
+		postDrafts:  postDrafts,
+		postWizards: make(map[int64]*postWizardState),
+		postIdeas:   make(map[int64]*generatedPostIdeasState),
 	}
 }
 

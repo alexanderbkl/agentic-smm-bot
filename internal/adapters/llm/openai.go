@@ -1,0 +1,90 @@
+package llm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+)
+
+const openAIURL = "https://api.openai.com/v1/chat/completions"
+
+type OpenAIProvider struct {
+	httpClient *http.Client
+	apiKey     string
+	model      string
+}
+
+func NewOpenAIProvider() *OpenAIProvider {
+	model := os.Getenv("OPENAI_MODEL")
+	if model == "" {
+		model = "gpt-4o"
+	}
+	return &OpenAIProvider{
+		httpClient: &http.Client{},
+		apiKey:     os.Getenv("OPENAI_API_KEY"),
+		model:      model,
+	}
+}
+
+func (p *OpenAIProvider) GeneratePostIdeas(ctx context.Context, req ports.PostIdeasRequest) (*ports.PostIdeasResponse, error) {
+	if p.apiKey == "" {
+		return nil, fmt.Errorf("OPENAI_API_KEY is required")
+	}
+
+	body := map[string]any{
+		"model": p.model,
+		"messages": []map[string]string{
+			{"role": "system", "content": req.ClientSystemPrompt},
+			{"role": "user", "content": buildUserPrompt(req)},
+		},
+		"response_format": map[string]string{"type": "json_object"},
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("marshal openai request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("build openai request: %w", err)
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := p.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("call openai: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read openai response: %w", err)
+	}
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("openai returned status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var completion struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &completion); err != nil {
+		return nil, fmt.Errorf("decode openai completion: %w", err)
+	}
+	if len(completion.Choices) == 0 {
+		return nil, fmt.Errorf("openai returned no choices")
+	}
+
+	return parsePostIdeasResponse(completion.Choices[0].Message.Content)
+}

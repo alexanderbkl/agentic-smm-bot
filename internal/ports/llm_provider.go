@@ -1,0 +1,33 @@
+package ports
+
+import "context"
+
+type PostIdeasRequest struct {
+	ClientSystemPrompt string
+	UserTopic          string
+	Lang               string
+}
+
+const PostIdeasJSONContract = `Generate exactly 3 distinct post variations as a JSON object.
+Schema:
+{
+  "variations": [
+    { "caption": "...", "hashtags": ["...", "..."], "image_prompt": "..." },
+    ...
+  ]
+}
+Return ONLY valid JSON. No markdown fences, no extra text.`
+
+type PostVariation struct {
+	Caption     string
+	Hashtags    []string
+	ImagePrompt string
+}
+
+type PostIdeasResponse struct {
+	Variations [3]PostVariation
+}
+
+type LLMProvider interface {
+	GeneratePostIdeas(ctx context.Context, req PostIdeasRequest) (*PostIdeasResponse, error)
+}

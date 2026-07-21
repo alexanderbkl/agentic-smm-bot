@@ -1,0 +1,2 @@
+go run ./cmd/bot
+make: *** [Makefile:18: run] Terminated

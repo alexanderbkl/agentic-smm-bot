@@ -683,7 +683,7 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 	}
 	prompt := cache.variations[variationIndex].ImagePrompt
 
-	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", strings.ToUpper(provider.Name()))); err != nil {
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", providerDisplayName(provider.Name()))); err != nil {
 		return err
 	}
 
@@ -710,7 +710,7 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 		return fmt.Errorf("persist generated image: %w", err)
 	}
 
-	caption := i18n.T(lang, "image.generated_caption", strings.ToUpper(provider.Name()))
+	caption := i18n.T(lang, "image.generated_caption", providerDisplayName(provider.Name()))
 	rows := [][]ports.InlineButton{
 		{
 			{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
@@ -834,7 +834,7 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 			continue
 		}
 
-		caption := i18n.T(lang, "image.list_caption", strings.ToUpper(img.Provider), img.Status, img.Prompt)
+		caption := i18n.T(lang, "image.list_caption", providerDisplayName(img.Provider), img.Status, img.Prompt)
 		var rows [][]ports.InlineButton
 		if img.Status == domain.ImageStatusSaved {
 			rows = [][]ports.InlineButton{
@@ -915,6 +915,19 @@ func orDash(value string) string {
 		return "-"
 	}
 	return value
+}
+
+// providerDisplayName maps an ports.ImageProvider name to a human-friendly
+// label for messages/captions (e.g. "dalle" -> "DALL-E").
+func providerDisplayName(provider string) string {
+	switch provider {
+	case ports.ImageProviderDALLE:
+		return "DALL-E"
+	case ports.ImageProviderMidjourney:
+		return "Midjourney"
+	default:
+		return provider
+	}
 }
 
 func parseClientIDFromPayload(payload string, callbackData string) (int64, error) {

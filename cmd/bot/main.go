@@ -8,12 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/llm"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/telegram"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/config"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
@@ -33,6 +35,11 @@ func main() {
 		log.Fatalf("telegram client failed: %v", err)
 	}
 
+	imageStore, err := imagestore.NewStore(cfg.ImagesStorageDir)
+	if err != nil {
+		log.Fatalf("image store failed: %v", err)
+	}
+
 	useCase := application.NewBotUseCase(
 		tg,
 		postgres.NewHealthRepository(db),
@@ -41,6 +48,9 @@ func main() {
 		postgres.NewClientRepository(db),
 		llm.NewLLMProvider(cfg.LLMProvider),
 		postgres.NewPostDraftRepository(db),
+		image.NewImageProviders(),
+		postgres.NewGeneratedImageRepository(db),
+		imageStore,
 	)
 	updates := tg.Updates()
 

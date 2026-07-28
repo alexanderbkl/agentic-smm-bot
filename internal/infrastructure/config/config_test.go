@@ -92,6 +92,31 @@ func TestLoadLLMEnvOverrides(t *testing.T) {
 	}
 }
 
+func TestLoadImageDefaults(t *testing.T) {
+	cfg := Load()
+
+	if cfg.DalleModel != "dall-e-3" {
+		t.Fatalf("expected default DALLE_MODEL to be dall-e-3, got %q", cfg.DalleModel)
+	}
+	if cfg.ImagesStorageDir != "../images" {
+		t.Fatalf("expected default IMAGES_STORAGE_DIR to be ../images, got %q", cfg.ImagesStorageDir)
+	}
+}
+
+func TestLoadImageEnvOverrides(t *testing.T) {
+	t.Setenv("DALLE_MODEL", "dall-e-test")
+	t.Setenv("MIDJOURNEY_API_BASE_URL", "https://relay.example.com")
+	t.Setenv("MIDJOURNEY_API_KEY", "mj-key")
+	t.Setenv("IMAGES_STORAGE_DIR", "/tmp/custom-images")
+
+	cfg := Load()
+
+	if cfg.DalleModel != "dall-e-test" || cfg.MidjourneyAPIURL != "https://relay.example.com" ||
+		cfg.MidjourneyAPIKey != "mj-key" || cfg.ImagesStorageDir != "/tmp/custom-images" {
+		t.Fatalf("expected image env overrides to be loaded, got %+v", cfg)
+	}
+}
+
 func TestMain(m *testing.M) {
 	os.Clearenv()
 	os.Exit(m.Run())

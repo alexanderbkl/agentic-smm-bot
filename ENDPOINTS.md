@@ -90,7 +90,26 @@ Triggered by the **🚀 Generate Content** button on a client's menu (`client_ge
 2. User replies with free text, or `/skip` to let the LLM choose freely.
 3. Bot calls the LLM (`LLMProvider.GeneratePostIdeas`) with the client's system prompt, the topic,
    and the user's language, and sends back 3 caption/hashtags/image-prompt variations, each with
-   its own **💾 Save** / **🔄 Regenerate** inline buttons (see callback actions below).
+   its own **💾 Save** / **🔄 Regenerate** and **🎨 DALL-E** / **🎨 Midjourney** inline buttons (see
+   callback actions below).
+
+### Image generation (per-variation, per-client)
+
+Triggered by the **🎨 Generate with DALL-E** / **🎨 Generate with Midjourney** buttons under each
+of the 3 Create Post wizard variations, or reviewed later via the **🖼 Images** entry on a client's
+menu.
+
+1. Tapping a provider button calls `ports.ImageProvider.GenerateImage` (implemented by
+   `internal/adapters/image/dalle.go` / `internal/adapters/image/midjourney.go`) with that
+   variation's `image_prompt`.
+2. The resulting image bytes are written to disk under `IMAGES_STORAGE_DIR` (default `../images`,
+   i.e. an `images/` folder one level above the project root) as
+   `<unix-nano-timestamp>_<random-hex-id>.<ext>`, and a `generated_images` row is inserted with the
+   prompt text, the absolute file path, the provider, and status `cached`.
+3. The bot replies with the photo and **💾 Keep for this post** / **🚫 Discard** buttons.
+4. From the **🖼 Images** list (`client_images` callback), every image generated for a client is
+   shown the same way, with **💾 Keep for this post** / **🚫 Discard** (while still `cached`) or
+   **🗑 Delete** (once already `saved` to a post) buttons.
 
 ---
 
@@ -104,14 +123,19 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 |---|---|---|---|
 | `set_language` | language code | `setLanguage` | Persists the chosen language to `users.preferred_language`, confirms the change, and re-sends the main menu keyboard translated into the new language. |
 | `client_list` | — | `sendClientList` | Re-renders the inline list of the user's clients (e.g. via the "⬅️ Back to clients" button). |
-| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **⬅️ Back to clients**. |
+| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **🖼 Images**, **⬅️ Back to clients**. |
 | `client_generate` | client ID | `sendClientGenerate` | Starts the Create Post wizard for that client (see above). |
 | `client_profile` | client ID | `sendClientProfileFor` | Shows the client's profile (name, material, goals, platform, language, status) with **✏️ Edit**, **🗑 Remove**, **⬅️ Back** buttons. |
 | `client_edit` | client ID | `startEditWizard` | Starts the Edit Client wizard, pre-filled with the client's current values. |
 | `client_remove` | client ID | `sendClientRemoveConfirmation` | Shows a **✅ Confirm remove** / **❌ Cancel** confirmation prompt. |
 | `client_remove_confirm` | client ID | `removeClient` | Deletes the client (`ClientRepository.Delete`), confirms removal, and shows the updated client list. |
+| `client_images` | client ID | `sendClientImages` | Lists every generated image for that client (photo + prompt + provider + status), each with Keep/Discard or Delete buttons depending on whether it's already saved to a post. |
 | `post_save` | `<variationIndex>:<clientID>` | `savePostDraft` | Persists the chosen generated post variation as a `post_drafts` row (status `draft`) and confirms the save. Requires the in-memory generated-ideas cache for that chat/client to still be valid, otherwise replies that the session expired. |
 | `post_regen` | client ID | `regeneratePostIdeas` | Re-runs `LLMProvider.GeneratePostIdeas` with the same client/topic context and re-sends 3 new variations. Requires the same in-memory cache as `post_save`. |
+| `img_gen` | `<variationIndex>:<clientID>:<provider>` | `generateImage` | Calls the chosen `ImageProvider` (`dalle` or `midjourney`) with that variation's `image_prompt`, stores the resulting image on disk and in `generated_images` (status `cached`), and replies with the photo plus Keep/Discard buttons. Requires the same in-memory ideas cache as `post_save`. |
+| `img_keep` | generated image ID | `keepImage` | Saves the post draft for the image's variation (if not already saved) and links the image to it, flipping its status to `saved`. |
+| `img_delete` | generated image ID | `removeImage` (discard=false) | Deletes an already-`saved` image: removes the DB row and the file on disk. |
+| `img_discard` | generated image ID | `removeImage` (discard=true) | Drops an image still only sitting in the wizard's `cached` state: same DB row + file deletion as `img_delete`, exposed as a distinct action/label for images never attached to a saved post. |
 
 ### Client profile sub-actions (nested under `client_profile`)
 
@@ -123,12 +147,21 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 
 - **🚀 Generate Content** → `client_generate:<id>` → Create Post wizard
 - **👤 Profile** → `client_profile:<id>`
+- **🖼 Images** → `client_images:<id>` → generated images list
 - **⬅️ Back to clients** → `client_list`
 
 ### Post variation sub-actions (nested under each generated variation)
 
 - **💾 Save** → `post_save:<variationIndex>:<clientID>`
 - **🔄 Regenerate** → `post_regen:<clientID>`
+- **🎨 DALL-E** → `img_gen:<variationIndex>:<clientID>:dalle`
+- **🎨 Midjourney** → `img_gen:<variationIndex>:<clientID>:midjourney`
+
+### Generated image sub-actions (nested under a generated image, right after generation or in the `client_images` list)
+
+- **💾 Keep for this post** → `img_keep:<imageID>`
+- **🚫 Discard** (image still `cached`, never saved to a post) → `img_discard:<imageID>`
+- **🗑 Delete** (image already `saved` to a post) → `img_delete:<imageID>`
 
 ---
 

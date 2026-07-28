@@ -9,6 +9,7 @@ import (
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
 
@@ -66,13 +67,16 @@ func MatchesMenuButton(text string, key string) bool {
 }
 
 type BotUseCase struct {
-	tg         ports.TelegramSender
-	health     ports.HealthRepository
-	users      ports.UserRepository
-	messages   ports.UserMessageRepository
-	clients    ports.ClientRepository
-	llm        ports.LLMProvider
-	postDrafts ports.PostDraftRepository
+	tg              ports.TelegramSender
+	health          ports.HealthRepository
+	users           ports.UserRepository
+	messages        ports.UserMessageRepository
+	clients         ports.ClientRepository
+	llm             ports.LLMProvider
+	postDrafts      ports.PostDraftRepository
+	imageProviders  map[string]ports.ImageProvider
+	generatedImages ports.GeneratedImageRepository
+	imageStore      *imagestore.Store
 
 	wizardsMu sync.Mutex
 	// wizards holds in-progress "New Client"/"Edit Client" conversations
@@ -96,18 +100,24 @@ func NewBotUseCase(
 	clients ports.ClientRepository,
 	llm ports.LLMProvider,
 	postDrafts ports.PostDraftRepository,
+	imageProviders map[string]ports.ImageProvider,
+	generatedImages ports.GeneratedImageRepository,
+	imageStore *imagestore.Store,
 ) *BotUseCase {
 	return &BotUseCase{
-		tg:          tg,
-		health:      health,
-		users:       users,
-		messages:    messages,
-		clients:     clients,
-		wizards:     make(map[int64]*clientWizardState),
-		llm:         llm,
-		postDrafts:  postDrafts,
-		postWizards: make(map[int64]*postWizardState),
-		postIdeas:   make(map[int64]*generatedPostIdeasState),
+		tg:              tg,
+		health:          health,
+		users:           users,
+		messages:        messages,
+		clients:         clients,
+		wizards:         make(map[int64]*clientWizardState),
+		llm:             llm,
+		postDrafts:      postDrafts,
+		imageProviders:  imageProviders,
+		generatedImages: generatedImages,
+		imageStore:      imageStore,
+		postWizards:     make(map[int64]*postWizardState),
+		postIdeas:       make(map[int64]*generatedPostIdeasState),
 	}
 }
 

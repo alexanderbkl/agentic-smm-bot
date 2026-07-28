@@ -12,6 +12,10 @@ type TelegramSender interface {
 	// SendMessageWithInlineKeyboard sends text along with an inline keyboard,
 	// one row per slice entry, useful for callback-driven menus.
 	SendMessageWithInlineKeyboard(chatID int64, text string, rows [][]InlineButton) error
+	// SendPhotoWithInlineKeyboard sends raw image bytes as a photo message
+	// with a caption and inline keyboard, used to deliver generated images
+	// with their Keep/Delete/Discard actions.
+	SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filename string, caption string, rows [][]InlineButton) error
 	// AnswerCallbackQuery acknowledges a callback query, optionally showing a
 	// short toast to the user, and stops the client-side loading spinner.
 	AnswerCallbackQuery(callbackID string, text string) error

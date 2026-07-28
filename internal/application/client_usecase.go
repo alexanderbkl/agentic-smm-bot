@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
 
@@ -70,8 +73,13 @@ const (
 	cbClientEdit          = "client_edit"
 	cbClientRemove        = "client_remove"
 	cbClientRemoveConfirm = "client_remove_confirm"
+	cbClientImages        = "client_images"
 	cbPostSave            = "post_save"
 	cbPostRegen           = "post_regen"
+	cbImgGenerate         = "img_gen"
+	cbImgKeep             = "img_keep"
+	cbImgDelete           = "img_delete"
+	cbImgDiscard          = "img_discard"
 	// cbSetLanguage is the callback action used by the /language picker;
 	// unlike the other actions above its payload is a language code, not a
 	// numeric client ID.
@@ -240,10 +248,23 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.removeClient(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbClientImages:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.sendClientImages(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbPostSave:
 		err = u.savePostDraft(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
 		err = u.regeneratePostIdeas(ctx, cb.ChatID, payload)
+	case cbImgGenerate:
+		err = u.generateImage(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbImgKeep:
+		err = u.keepImage(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbImgDelete, cbImgDiscard:
+		err = u.removeImage(ctx, cb.ChatID, cb.TelegramUser, payload, action == cbImgDiscard)
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -303,6 +324,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 	rows := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.generate_content"), CallbackData: fmt.Sprintf("%s:%d", cbClientGenerate, client.ID)}},
 		{{Text: i18n.T(lang, "button.profile"), CallbackData: fmt.Sprintf("%s:%d", cbClientProfile, client.ID)}},
+		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
 	}
 
@@ -514,12 +536,52 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 					CallbackData: fmt.Sprintf("%s:%d", cbPostRegen, clientID),
 				},
 			},
+			{
+				{
+					Text:         i18n.T(lang, "button.generate_dalle"),
+					CallbackData: fmt.Sprintf("%s:%d:%d:%s", cbImgGenerate, i, clientID, ports.ImageProviderDALLE),
+				},
+				{
+					Text:         i18n.T(lang, "button.generate_midjourney"),
+					CallbackData: fmt.Sprintf("%s:%d:%d:%s", cbImgGenerate, i, clientID, ports.ImageProviderMidjourney),
+				},
+			},
 		}
 		if err := u.tg.SendMessageWithInlineKeyboard(chatID, text, rows); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// errSessionExpired is returned internally when the in-memory generated
+// post ideas cache for a chat/client no longer matches, so callers can
+// render the localized "session expired" message.
+var errSessionExpired = errors.New("post ideas session expired")
+
+// createPostDraftFromCache persists a new post_drafts row from the cached
+// LLM variation at variationIndex for clientID/chatID, returning
+// errSessionExpired if the wizard's in-memory cache is missing or stale.
+func (u *BotUseCase) createPostDraftFromCache(ctx context.Context, chatID int64, userID int64, clientID int64, variationIndex int) (*domain.PostDraft, error) {
+	cache, ok := u.getGeneratedPostIdeas(chatID)
+	if !ok || cache.clientID != clientID {
+		return nil, errSessionExpired
+	}
+
+	variation := cache.variations[variationIndex]
+	draft := &domain.PostDraft{
+		ClientID:    clientID,
+		UserID:      userID,
+		Variation:   variationIndex,
+		Caption:     variation.Caption,
+		Hashtags:    strings.Join(variation.Hashtags, " "),
+		ImagePrompt: variation.ImagePrompt,
+		Status:      "draft",
+	}
+	if err := u.postDrafts.Create(ctx, draft); err != nil {
+		return nil, fmt.Errorf("create draft: %w", err)
+	}
+	return draft, nil
 }
 
 func (u *BotUseCase) savePostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
@@ -545,22 +607,11 @@ func (u *BotUseCase) savePostDraft(ctx context.Context, chatID int64, tgUser Tel
 		return fmt.Errorf("invalid variation index: %d", variationIndex)
 	}
 
-	cache, ok := u.getGeneratedPostIdeas(chatID)
-	if !ok || cache.clientID != clientID {
-		return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.session_expired"))
-	}
-	variation := cache.variations[variationIndex]
-	draft := &domain.PostDraft{
-		ClientID:    clientID,
-		UserID:      user.ID,
-		Variation:   variationIndex,
-		Caption:     variation.Caption,
-		Hashtags:    strings.Join(variation.Hashtags, " "),
-		ImagePrompt: variation.ImagePrompt,
-		Status:      "draft",
-	}
-	if err := u.postDrafts.Create(ctx, draft); err != nil {
-		return fmt.Errorf("create draft: %w", err)
+	if _, err := u.createPostDraftFromCache(ctx, chatID, user.ID, clientID, variationIndex); err != nil {
+		if errors.Is(err, errSessionExpired) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.session_expired"))
+		}
+		return err
 	}
 	return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.saved"))
 }
@@ -591,6 +642,218 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 	cache.variations = ideas.Variations
 	u.setGeneratedPostIdeas(chatID, cache)
 	return u.sendPostVariations(chatID, cache.lang, clientID, ideas.Variations)
+}
+
+// generateImage handles cbImgGenerate taps: it calls the chosen
+// ports.ImageProvider (DALL-E or Midjourney) with the tapped variation's
+// image prompt, persists the result to disk (under IMAGES_STORAGE_DIR) and
+// the database, and replies with the photo plus Keep/Discard buttons.
+func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	parts := strings.SplitN(payload, ":", 3)
+	if len(parts) != 3 {
+		return fmt.Errorf("invalid image generate payload: %q", payload)
+	}
+	variationIndex, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return fmt.Errorf("parse variation index from %q: %w", payload, err)
+	}
+	clientID, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse client id from %q: %w", payload, err)
+	}
+	if variationIndex < 0 || variationIndex > 2 {
+		return fmt.Errorf("invalid variation index: %d", variationIndex)
+	}
+	providerName := parts[2]
+
+	provider, ok := u.imageProviders[providerName]
+	if !ok {
+		return fmt.Errorf("unknown image provider: %q", providerName)
+	}
+
+	cache, ok := u.getGeneratedPostIdeas(chatID)
+	if !ok || cache.clientID != clientID {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.session_expired"))
+	}
+	prompt := cache.variations[variationIndex].ImagePrompt
+
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", strings.ToUpper(provider.Name()))); err != nil {
+		return err
+	}
+
+	asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{Prompt: prompt, Lang: string(lang)})
+	if err != nil {
+		return errors.Join(fmt.Errorf("generate image: %w", err), u.tg.SendMessage(chatID, i18n.T(lang, "image.generation_failed")))
+	}
+
+	absPath, err := u.imageStore.Save(asset.Data, asset.Extension)
+	if err != nil {
+		return fmt.Errorf("save generated image to disk: %w", err)
+	}
+
+	record := &domain.GeneratedImage{
+		ClientID:       clientID,
+		UserID:         user.ID,
+		VariationIndex: variationIndex,
+		Provider:       provider.Name(),
+		Prompt:         prompt,
+		FilePath:       absPath,
+		Status:         domain.ImageStatusCached,
+	}
+	if err := u.generatedImages.Create(ctx, record); err != nil {
+		return fmt.Errorf("persist generated image: %w", err)
+	}
+
+	caption := i18n.T(lang, "image.generated_caption", strings.ToUpper(provider.Name()))
+	rows := [][]ports.InlineButton{
+		{
+			{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
+			{Text: i18n.T(lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
+		},
+	}
+	return u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+}
+
+// keepImage handles cbImgKeep taps: it persists the post draft the image
+// belongs to (if it wasn't saved yet) and links the image to it.
+func (u *BotUseCase) keepImage(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	imageID, err := strconv.ParseInt(payload, 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse image id from %q: %w", payload, err)
+	}
+
+	img, err := u.generatedImages.FindByID(ctx, imageID)
+	if err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
+
+	postDraftID := int64(0)
+	if img.PostDraftID != nil {
+		postDraftID = *img.PostDraftID
+	} else {
+		draft, err := u.createPostDraftFromCache(ctx, chatID, user.ID, img.ClientID, img.VariationIndex)
+		if err != nil {
+			if errors.Is(err, errSessionExpired) {
+				return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.session_expired"))
+			}
+			return err
+		}
+		postDraftID = draft.ID
+	}
+
+	if err := u.generatedImages.AttachToPostDraft(ctx, imageID, postDraftID); err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("attach image to post draft: %w", err)
+	}
+
+	return u.tg.SendMessage(chatID, i18n.T(lang, "image.kept"))
+}
+
+// removeImage handles both cbImgDelete (removing an image already attached
+// to a saved post) and cbImgDiscard (dropping an image still sitting only
+// in the wizard's cache). The underlying operation is identical — delete
+// the DB row and the file on disk — but the localized reply differs so the
+// user's mental model matches which case they were in.
+func (u *BotUseCase) removeImage(ctx context.Context, chatID int64, tgUser TelegramUser, payload string, discard bool) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	imageID, err := strconv.ParseInt(payload, 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse image id from %q: %w", payload, err)
+	}
+
+	img, err := u.generatedImages.FindByID(ctx, imageID)
+	if err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
+
+	if err := u.generatedImages.Delete(ctx, imageID); err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("delete generated image: %w", err)
+	}
+	if err := imagestore.Delete(img.FilePath); err != nil {
+		return fmt.Errorf("delete generated image file: %w", err)
+	}
+
+	key := "image.deleted"
+	if discard {
+		key = "image.discarded"
+	}
+	return u.tg.SendMessage(chatID, i18n.T(lang, key))
+}
+
+// sendClientImages lists every generated image for a client (thumbnail +
+// prompt + provider + status), each with the same Keep/Delete/Discard
+// actions available right after generation.
+func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+
+	images, err := u.generatedImages.ListByClientID(ctx, clientID)
+	if err != nil {
+		return fmt.Errorf("list generated images: %w", err)
+	}
+
+	if len(images) == 0 {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "image.none_yet"))
+	}
+
+	for _, img := range images {
+		data, readErr := os.ReadFile(img.FilePath)
+		if readErr != nil {
+			// The file may have been removed out-of-band; skip it rather
+			// than failing the whole listing.
+			continue
+		}
+
+		caption := i18n.T(lang, "image.list_caption", strings.ToUpper(img.Provider), img.Status, img.Prompt)
+		var rows [][]ports.InlineButton
+		if img.Status == domain.ImageStatusSaved {
+			rows = [][]ports.InlineButton{
+				{{Text: i18n.T(lang, "button.delete_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDelete, img.ID)}},
+			}
+		} else {
+			rows = [][]ports.InlineButton{
+				{
+					{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, img.ID)},
+					{Text: i18n.T(lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, img.ID)},
+				},
+			}
+		}
+
+		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, data, filepath.Base(img.FilePath), caption, rows); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func fieldPrompt(lang i18n.Language, field clientWizardField) string {

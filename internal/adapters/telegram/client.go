@@ -54,6 +54,20 @@ func (c *Client) SendMessageWithInlineKeyboard(chatID int64, text string, rows [
 	return nil
 }
 
+// SendPhotoWithInlineKeyboard sends raw image bytes as a photo message with
+// a caption and inline keyboard attached, used to deliver generated images
+// alongside their Keep/Delete/Discard actions.
+func (c *Client) SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filename string, caption string, rows [][]ports.InlineButton) error {
+	msg := tgbotapi.NewPhoto(chatID, tgbotapi.FileBytes{Name: filename, Bytes: photo})
+	msg.Caption = caption
+	msg.ReplyMarkup = inlineKeyboard(rows)
+
+	if _, err := c.bot.Send(msg); err != nil {
+		return fmt.Errorf("send telegram photo with inline keyboard: %w", err)
+	}
+	return nil
+}
+
 // AnswerCallbackQuery acknowledges a callback query so Telegram stops
 // showing the loading spinner on the tapped button.
 func (c *Client) AnswerCallbackQuery(callbackID string, text string) error {

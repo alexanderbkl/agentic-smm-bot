@@ -45,11 +45,10 @@ func (p *DALLEProvider) GenerateImage(ctx context.Context, req ports.ImageGenera
 	}
 
 	body := map[string]any{
-		"model":           p.model,
-		"prompt":          req.Prompt,
-		"n":               1,
-		"size":            "1024x1024",
-		"response_format": "b64_json",
+		"model":  p.model,
+		"prompt": req.Prompt,
+		"n":      1,
+		"size":   "1024x1024",
 	}
 
 	payload, err := json.Marshal(body)

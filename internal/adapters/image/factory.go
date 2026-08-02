@@ -9,7 +9,6 @@ import "github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 // under each generated post/image-prompt draft.
 func NewImageProviders() map[string]ports.ImageProvider {
 	return map[string]ports.ImageProvider{
-		ports.ImageProviderDALLE:      NewDALLEProvider(),
-		ports.ImageProviderMidjourney: NewMidjourneyProvider(),
+		ports.ImageProviderDALLE: NewDALLEProvider(),
 	}
 }

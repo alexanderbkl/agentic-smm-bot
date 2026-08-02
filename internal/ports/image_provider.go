@@ -18,10 +18,10 @@ type GeneratedImageAsset struct {
 }
 
 // ImageProvider is the hexagonal port for turning a text prompt into image
-// bytes. Each concrete vendor (DALL-E, Midjourney, ...) implements this
+// bytes. Each concrete vendor (DALL-E, ...) implements this
 // interface as its own adapter under internal/adapters/image.
 type ImageProvider interface {
-	// Name identifies the provider (e.g. "dalle", "midjourney"), used for
+	// Name identifies the provider (e.g. "dalle"), used for
 	// callback routing and persisted alongside the generated image.
 	Name() string
 	GenerateImage(ctx context.Context, req ImageGenerationRequest) (*GeneratedImageAsset, error)
@@ -32,6 +32,5 @@ type ImageProvider interface {
 // (for Name()), so both sides stay in sync without the application layer
 // depending on the adapters package.
 const (
-	ImageProviderDALLE      = "dalle"
-	ImageProviderMidjourney = "midjourney"
+	ImageProviderDALLE = "dalle"
 )

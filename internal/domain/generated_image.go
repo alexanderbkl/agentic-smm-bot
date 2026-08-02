@@ -24,7 +24,7 @@ const (
 var ErrGeneratedImageNotFound = errors.New("generated image not found")
 
 // GeneratedImage represents an image produced by an image-generation
-// provider (DALL-E, Midjourney, ...) from a post draft's image prompt. The
+// provider (DALL-E, ...) from a post draft's image prompt. The
 // prompt text and the absolute path to the stored file are persisted so the
 // image can be re-displayed, attached to a post, or cleaned up later.
 type GeneratedImage struct {

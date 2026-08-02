@@ -26,7 +26,7 @@ Here is the structured command map and routing architecture for your backend. Co
 * **`/create_post`** $\rightarrow$ `Content Engine Router` — **[x] Implemented**
 * Validates if a client session is locked; if not, redirects to `/clients`.
 * `GET /api/v1/llm/post-ideas` $\rightarrow$ Injects client system prompt + current input. Returns 3 variations + tags.
-* `GET /api/v1/llm/image-prompt` $\rightarrow$ Generates standard prompt strings optimized for Midjourney/DALL-E.
+* `GET /api/v1/llm/image-prompt` $\rightarrow$ Generates standard prompt strings optimized for DALL-E.
 
 #### 🖼 Image Generation from Wizard Context — **[x] Implemented**
 
@@ -36,21 +36,17 @@ prompt being a dead-end string, the wizard now lets the user turn it directly in
 without leaving the flow:
 
 * Below each of the 3 post/image-prompt drafts, two new inline buttons are rendered:
-  **🎨 DALL-E** and **🎨 Midjourney**. Tapping either immediately calls the corresponding
+  **🎨 DALL-E**. Tapping immediately calls the 
   provider with that variation's `image_prompt` (plus the client's system prompt context) —
   no extra copy/paste round-trip through an external tool.
 * This is implemented as a `ports.ImageProvider` hexagonal port with one adapter per
-  provider (`internal/adapters/image/dalle.go`, `internal/adapters/image/midjourney.go`),
+  provider (`internal/adapters/image/dalle.go`),
   selected via a small factory (`internal/adapters/image/factory.go`) so the application
   layer only depends on the `ImageProvider` interface, never on a concrete vendor SDK/HTTP
   client. Both adapters are wired simultaneously (unlike the single-provider `LLM_PROVIDER`
   setting) since the user picks per-tap which one to use.
   * `DALLEProvider` calls OpenAI's `POST /v1/images/generations` (model configurable via
     `DALLE_MODEL`, default `dall-e-3`) using `OPENAI_API_KEY`.
-  * `MidjourneyProvider` talks to a configurable third-party Midjourney proxy/relay API
-    (Midjourney itself has no official public HTTP API) via `MIDJOURNEY_API_BASE_URL` +
-    `MIDJOURNEY_API_KEY`: it submits the prompt, polls for job completion, then downloads
-    the resulting image bytes.
 * **Storage:** every generated image is saved to disk **and** recorded in the database —
   the raw image bytes are written to a project-level `images/` directory that sits **one
   level above the repository root** (`../images` relative to the working directory,

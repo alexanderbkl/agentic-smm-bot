@@ -541,10 +541,6 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 					Text:         i18n.T(lang, "button.generate_dalle"),
 					CallbackData: fmt.Sprintf("%s:%d:%d:%s", cbImgGenerate, i, clientID, ports.ImageProviderDALLE),
 				},
-				{
-					Text:         i18n.T(lang, "button.generate_midjourney"),
-					CallbackData: fmt.Sprintf("%s:%d:%d:%s", cbImgGenerate, i, clientID, ports.ImageProviderMidjourney),
-				},
 			},
 		}
 		if err := u.tg.SendMessageWithInlineKeyboard(chatID, text, rows); err != nil {
@@ -645,7 +641,7 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 }
 
 // generateImage handles cbImgGenerate taps: it calls the chosen
-// ports.ImageProvider (DALL-E or Midjourney) with the tapped variation's
+// ports.ImageProvider (DALL-E) with the tapped variation's
 // image prompt, persists the result to disk (under IMAGES_STORAGE_DIR) and
 // the database, and replies with the photo plus Keep/Discard buttons.
 func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
@@ -923,8 +919,6 @@ func providerDisplayName(provider string) string {
 	switch provider {
 	case ports.ImageProviderDALLE:
 		return "DALL-E"
-	case ports.ImageProviderMidjourney:
-		return "Midjourney"
 	default:
 		return provider
 	}

@@ -26,8 +26,6 @@ type Config struct {
 	XAIKey           string
 	XAIModel         string
 	DalleModel       string
-	MidjourneyAPIURL string
-	MidjourneyAPIKey string
 	ImagesStorageDir string
 }
 
@@ -52,8 +50,6 @@ func Load() Config {
 		XAIKey:           getenv("XAI_API_KEY", ""),
 		XAIModel:         getenv("XAI_MODEL", "grok-3"),
 		DalleModel:       getenv("DALLE_MODEL", "dall-e-3"),
-		MidjourneyAPIURL: getenv("MIDJOURNEY_API_BASE_URL", ""),
-		MidjourneyAPIKey: getenv("MIDJOURNEY_API_KEY", ""),
 		ImagesStorageDir: getenv("IMAGES_STORAGE_DIR", "../images"),
 	}
 }

@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 )
@@ -14,4 +15,8 @@ type ClientRepository interface {
 	ListByUserID(ctx context.Context, userID int64) ([]domain.Client, error)
 	Update(ctx context.Context, client *domain.Client) error
 	Delete(ctx context.Context, id int64) error
+	// UpdateInstagramCredentials persists the Instagram Graph API
+	// credentials used by ports.SocialPublisher to publish on behalf of
+	// this client.
+	UpdateInstagramCredentials(ctx context.Context, id int64, accountID string, accessToken string, expiresAt *time.Time) error
 }

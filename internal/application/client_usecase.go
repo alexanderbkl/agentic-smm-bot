@@ -65,6 +65,27 @@ type generatedPostIdeasState struct {
 	variations [3]ports.PostVariation
 }
 
+// instagramWizardField enumerates the questions asked while connecting a
+// client's Instagram account, in the order they are asked.
+type instagramWizardField int
+
+const (
+	fieldInstagramAccountID instagramWizardField = iota
+	fieldInstagramAccessToken
+)
+
+var instagramWizardFieldOrder = []instagramWizardField{fieldInstagramAccountID, fieldInstagramAccessToken}
+
+// instagramWizardState tracks the in-progress "Connect Instagram"
+// conversation for a single chat. Like clientWizardState, it lives only in
+// memory: it is a best-effort UX affordance, not durable data.
+type instagramWizardState struct {
+	clientID   int64
+	fieldIndex int
+	accountID  string
+	lang       i18n.Language
+}
+
 const (
 	cbClientList          = "client_list"
 	cbClientMenu          = "client_menu"
@@ -83,6 +104,14 @@ const (
 	cbImgKeep             = "img_keep"
 	cbImgDelete           = "img_delete"
 	cbImgDiscard          = "img_discard"
+	// cbPostPublish triggers publishing a saved post draft (with its first
+	// attached image) to Instagram via ports.SocialPublisher.
+	cbPostPublish = "post_publish"
+	// cbClientConnectInstagram starts the wizard that collects and persists
+	// a client's Instagram Graph API credentials (account ID + access
+	// token), which publishPostDraft later reads via
+	// domain.Client.HasInstagramCredentials.
+	cbClientConnectInstagram = "client_connect_instagram"
 	// cbSetLanguage is the callback action used by the /language picker;
 	// unlike the other actions above its payload is a language code, not a
 	// numeric client ID.
@@ -158,9 +187,66 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 
 	postState, ok := u.getPostWizard(chatID)
 	if !ok {
-		return false, nil
+		return u.handleInstagramWizardText(ctx, chatID, text)
 	}
 	return true, u.handlePostWizardText(ctx, chatID, strings.TrimSpace(text), postState)
+}
+
+// handleInstagramWizardText feeds free-text input into an in-progress
+// "Connect Instagram" wizard, if one is active for the chat.
+func (u *BotUseCase) handleInstagramWizardText(ctx context.Context, chatID int64, text string) (handled bool, err error) {
+	state, ok := u.getInstagramWizard(chatID)
+	if !ok {
+		return false, nil
+	}
+
+	trimmed := strings.TrimSpace(text)
+	if strings.EqualFold(trimmed, "/cancel") {
+		u.clearInstagramWizard(chatID)
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
+	}
+
+	switch instagramWizardFieldOrder[state.fieldIndex] {
+	case fieldInstagramAccountID:
+		state.accountID = trimmed
+		state.fieldIndex++
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.instagram.prompt_token"))
+	case fieldInstagramAccessToken:
+		u.clearInstagramWizard(chatID)
+		return true, u.finishInstagramWizard(ctx, chatID, state, trimmed)
+	default:
+		return true, fmt.Errorf("unknown instagram wizard field index: %d", state.fieldIndex)
+	}
+}
+
+// startInstagramWizard begins the "Connect Instagram" conversation for a
+// client, prompting for the first field (account ID).
+func (u *BotUseCase) startInstagramWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+
+	u.setInstagramWizard(chatID, &instagramWizardState{clientID: client.ID, lang: lang})
+	prompt := i18n.T(lang, "wizard.instagram.start") + "\n\n" + i18n.T(lang, "wizard.instagram.prompt_account")
+	return u.tg.SendMessage(chatID, prompt)
+}
+
+// finishInstagramWizard persists the collected Instagram Graph API
+// credentials for the client, letting publishPostDraft publish to it
+// afterwards.
+func (u *BotUseCase) finishInstagramWizard(ctx context.Context, chatID int64, state *instagramWizardState, accessToken string) error {
+	if err := u.clients.UpdateInstagramCredentials(ctx, state.clientID, state.accountID, accessToken, nil); err != nil {
+		if errors.Is(err, domain.ErrClientNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(state.lang, "client.not_found_removed"))
+		}
+		return fmt.Errorf("update client instagram credentials: %w", err)
+	}
+
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "client.instagram_connected")); err != nil {
+		return err
+	}
+	return u.sendClientProfile(ctx, chatID, state.clientID, state.lang)
 }
 
 func (u *BotUseCase) finishWizard(ctx context.Context, chatID int64, state *clientWizardState) error {
@@ -289,6 +375,20 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.keepImage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgDelete, cbImgDiscard:
 		err = u.removeImage(ctx, cb.ChatID, cb.TelegramUser, payload, action == cbImgDiscard)
+	case cbPostPublish:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.publishPostDraft(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbClientConnectInstagram:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.startInstagramWizard(ctx, cb.ChatID, cb.TelegramUser, id)
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -350,6 +450,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.profile"), CallbackData: fmt.Sprintf("%s:%d", cbClientProfile, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
+		{{Text: i18n.T(lang, "button.connect_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectInstagram, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
 	}
 
@@ -495,6 +596,25 @@ func (u *BotUseCase) clearPostWizard(chatID int64) {
 	u.postWizardsMu.Lock()
 	defer u.postWizardsMu.Unlock()
 	delete(u.postWizards, chatID)
+}
+
+func (u *BotUseCase) setInstagramWizard(chatID int64, state *instagramWizardState) {
+	u.instagramWizardsMu.Lock()
+	defer u.instagramWizardsMu.Unlock()
+	u.instagramWizards[chatID] = state
+}
+
+func (u *BotUseCase) getInstagramWizard(chatID int64) (*instagramWizardState, bool) {
+	u.instagramWizardsMu.Lock()
+	defer u.instagramWizardsMu.Unlock()
+	state, ok := u.instagramWizards[chatID]
+	return state, ok
+}
+
+func (u *BotUseCase) clearInstagramWizard(chatID int64) {
+	u.instagramWizardsMu.Lock()
+	defer u.instagramWizardsMu.Unlock()
+	delete(u.instagramWizards, chatID)
 }
 
 func (u *BotUseCase) setGeneratedPostIdeas(chatID int64, state *generatedPostIdeasState) {
@@ -959,6 +1079,14 @@ func (u *BotUseCase) sendPostDraftWithImages(ctx context.Context, chatID int64, 
 		return err
 	}
 
+	lastRows := deleteRow
+	if draft.Status != domain.PostDraftStatusPublished {
+		publishRow := []ports.InlineButton{
+			{Text: i18n.T(lang, "button.publish_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublish, draft.ID)},
+		}
+		lastRows = append([][]ports.InlineButton{publishRow}, deleteRow...)
+	}
+
 	for i, img := range images {
 		data, readErr := os.ReadFile(img.FilePath)
 		if readErr != nil {
@@ -969,7 +1097,7 @@ func (u *BotUseCase) sendPostDraftWithImages(ctx context.Context, chatID int64, 
 
 		var rows [][]ports.InlineButton
 		if i == len(images)-1 {
-			rows = deleteRow
+			rows = lastRows
 		}
 		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, data, filepath.Base(img.FilePath), "", rows); err != nil {
 			return err
@@ -1029,6 +1157,97 @@ func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser T
 	}
 
 	return u.sendClientPosts(ctx, chatID, tgUser, draft.ClientID)
+}
+
+// publishPostDraft publishes a saved post draft's first attached image to
+// Instagram via ports.SocialPublisher: it resolves a publicly reachable
+// HTTPS URL for the image (uploading it through ports.ObjectStorage if
+// configured), calls the publisher, marks the draft as published, and
+// replies with the Instagram media ID.
+func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
+	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
+	if err != nil {
+		return u.replyPostNotFound(chatID, lang, err)
+	}
+
+	if draft.Status == domain.PostDraftStatusPublished {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.already_published"))
+	}
+
+	client, err := u.clients.FindByID(ctx, draft.ClientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+
+	if !client.HasInstagramCredentials() {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
+	}
+
+	if u.publisher == nil {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_not_configured"))
+	}
+
+	images, err := u.generatedImages.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		return fmt.Errorf("list images for post draft: %w", err)
+	}
+	if len(images) == 0 {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_image"))
+	}
+
+	imageURL, err := u.resolvePublicImageURL(ctx, draft.ID, images[0])
+	if err != nil {
+		return fmt.Errorf("resolve public image url: %w", err)
+	}
+
+	caption := strings.TrimSpace(draft.Caption)
+	if hashtags := strings.TrimSpace(draft.Hashtags); hashtags != "" {
+		caption = caption + "\n\n" + hashtags
+	}
+
+	mediaID, err := u.publisher.PublishPost(ctx, client, ports.PublishOptions{
+		ImageURL: imageURL,
+		Caption:  caption,
+	})
+	if err != nil {
+		return errors.Join(
+			u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_failed")),
+			fmt.Errorf("publish post to instagram: %w", err),
+		)
+	}
+
+	if err := u.postDrafts.UpdateStatus(ctx, draft.ID, domain.PostDraftStatusPublished); err != nil {
+		return fmt.Errorf("update post draft status: %w", err)
+	}
+
+	return u.tg.SendMessage(chatID, i18n.T(lang, "post.published", mediaID))
+}
+
+// resolvePublicImageURL returns an HTTPS URL Meta's Graph API can fetch for
+// img. Meta cannot access local file paths, so if a ports.ObjectStorage
+// adapter is configured, the image is uploaded through it; otherwise an
+// error is returned explaining that image hosting isn't configured.
+func (u *BotUseCase) resolvePublicImageURL(ctx context.Context, postDraftID int64, img domain.GeneratedImage) (string, error) {
+	if u.objectStorage == nil {
+		return "", fmt.Errorf("no object storage adapter configured: cannot produce a public URL for a local image; configure S3_BUCKET/S3_PUBLIC_BASE_URL")
+	}
+
+	data, err := os.ReadFile(img.FilePath)
+	if err != nil {
+		return "", fmt.Errorf("read generated image file: %w", err)
+	}
+
+	ext := filepath.Ext(img.FilePath)
+	contentType := "image/png"
+	switch strings.ToLower(ext) {
+	case ".jpg", ".jpeg":
+		contentType = "image/jpeg"
+	case ".webp":
+		contentType = "image/webp"
+	}
+
+	key := fmt.Sprintf("post-drafts/%d/%s", postDraftID, filepath.Base(img.FilePath))
+	return u.objectStorage.UploadPublic(ctx, key, data, contentType)
 }
 
 func fieldPrompt(lang i18n.Language, field clientWizardField) string {

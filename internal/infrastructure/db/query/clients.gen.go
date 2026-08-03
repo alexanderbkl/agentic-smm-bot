@@ -37,6 +37,9 @@ func newClient(db *gorm.DB, opts ...gen.DOOption) client {
 	_client.CreatedAt = field.NewTime(tableName, "created_at")
 	_client.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_client.DeletedAt = field.NewField(tableName, "deleted_at")
+	_client.InstagramAccountID = field.NewString(tableName, "instagram_account_id")
+	_client.InstagramAccessToken = field.NewString(tableName, "instagram_access_token")
+	_client.InstagramTokenExpiresAt = field.NewTime(tableName, "instagram_token_expires_at")
 
 	_client.fillFieldMap()
 
@@ -46,18 +49,21 @@ func newClient(db *gorm.DB, opts ...gen.DOOption) client {
 type client struct {
 	clientDo clientDo
 
-	ALL       field.Asterisk
-	ID        field.Int64
-	UserID    field.Int64
-	Name      field.String
-	Material  field.String
-	Goals     field.String
-	Platform  field.String
-	Language  field.String
-	Status    field.String
-	CreatedAt field.Time
-	UpdatedAt field.Time
-	DeletedAt field.Field
+	ALL                     field.Asterisk
+	ID                      field.Int64
+	UserID                  field.Int64
+	Name                    field.String
+	Material                field.String
+	Goals                   field.String
+	Platform                field.String
+	Language                field.String
+	Status                  field.String
+	CreatedAt               field.Time
+	UpdatedAt               field.Time
+	DeletedAt               field.Field
+	InstagramAccountID      field.String
+	InstagramAccessToken    field.String
+	InstagramTokenExpiresAt field.Time
 
 	fieldMap map[string]field.Expr
 }
@@ -85,6 +91,9 @@ func (c *client) updateTableName(table string) *client {
 	c.CreatedAt = field.NewTime(table, "created_at")
 	c.UpdatedAt = field.NewTime(table, "updated_at")
 	c.DeletedAt = field.NewField(table, "deleted_at")
+	c.InstagramAccountID = field.NewString(table, "instagram_account_id")
+	c.InstagramAccessToken = field.NewString(table, "instagram_access_token")
+	c.InstagramTokenExpiresAt = field.NewTime(table, "instagram_token_expires_at")
 
 	c.fillFieldMap()
 
@@ -109,7 +118,7 @@ func (c *client) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (c *client) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 11)
+	c.fieldMap = make(map[string]field.Expr, 14)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["user_id"] = c.UserID
 	c.fieldMap["name"] = c.Name
@@ -121,6 +130,9 @@ func (c *client) fillFieldMap() {
 	c.fieldMap["created_at"] = c.CreatedAt
 	c.fieldMap["updated_at"] = c.UpdatedAt
 	c.fieldMap["deleted_at"] = c.DeletedAt
+	c.fieldMap["instagram_account_id"] = c.InstagramAccountID
+	c.fieldMap["instagram_access_token"] = c.InstagramAccessToken
+	c.fieldMap["instagram_token_expires_at"] = c.InstagramTokenExpiresAt
 }
 
 func (c client) clone(db *gorm.DB) client {

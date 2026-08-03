@@ -26,9 +26,9 @@ type S3Config struct {
 	// PublicBaseURL is the base URL uploaded objects are publicly served
 	// from (e.g. a CDN domain or R2 public bucket URL, "https://cdn.example.com").
 	// The uploaded object's key is appended to it. Required.
-	PublicBaseURL  string
-	AccessKeyID    string
-	SecretAccesKey string
+	PublicBaseURL   string
+	AccessKeyID     string
+	SecretAccessKey string
 	// UsePathStyle forces path-style addressing (bucket in the URL path
 	// instead of a subdomain), which most S3-compatible providers require.
 	UsePathStyle bool
@@ -56,9 +56,9 @@ func NewS3Storage(ctx context.Context, cfg S3Config) (*S3Storage, error) {
 	if cfg.Region != "" {
 		loadOpts = append(loadOpts, awsconfig.WithRegion(cfg.Region))
 	}
-	if cfg.AccessKeyID != "" && cfg.SecretAccesKey != "" {
+	if cfg.AccessKeyID != "" && cfg.SecretAccessKey != "" {
 		loadOpts = append(loadOpts, awsconfig.WithCredentialsProvider(
-			credentials.NewStaticCredentialsProvider(cfg.AccessKeyID, cfg.SecretAccesKey, ""),
+			credentials.NewStaticCredentialsProvider(cfg.AccessKeyID, cfg.SecretAccessKey, ""),
 		))
 	}
 

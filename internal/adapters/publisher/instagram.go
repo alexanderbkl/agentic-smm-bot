@@ -45,7 +45,7 @@ func NewInstagramAdapter(apiVersion string) *InstagramAdapter {
 	}
 	return &InstagramAdapter{
 		httpClient: &http.Client{Timeout: 30 * time.Second},
-		baseURL:    fmt.Sprintf("https://graph.facebook.com/%s", apiVersion),
+		baseURL:    fmt.Sprintf("https://graph.instagram.com/%s", apiVersion),
 	}
 }
 

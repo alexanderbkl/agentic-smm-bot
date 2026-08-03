@@ -46,13 +46,13 @@ func main() {
 	var objectStorage ports.ObjectStorage
 	if cfg.S3Bucket != "" {
 		s3Storage, err := storage.NewS3Storage(context.Background(), storage.S3Config{
-			Bucket:         cfg.S3Bucket,
-			Region:         cfg.S3Region,
-			Endpoint:       cfg.S3Endpoint,
-			PublicBaseURL:  cfg.S3PublicBaseURL,
-			AccessKeyID:    cfg.S3AccessKeyID,
-			SecretAccesKey: cfg.S3SecretKey,
-			UsePathStyle:   cfg.S3UsePathStyle,
+			Bucket:          cfg.S3Bucket,
+			Region:          cfg.S3Region,
+			Endpoint:        cfg.S3Endpoint,
+			PublicBaseURL:   cfg.S3PublicBaseURL,
+			AccessKeyID:     cfg.S3AccessKeyID,
+			SecretAccessKey: cfg.S3SecretKey,
+			UsePathStyle:    cfg.S3UsePathStyle,
 		})
 		if err != nil {
 			log.Fatalf("s3 object storage failed: %v", err)

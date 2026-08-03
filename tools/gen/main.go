@@ -69,6 +69,15 @@ func main() {
 			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableInstagramFields)))
 			continue
 		}
+		if tableName == "generated_images" {
+			// generated_images.post_draft_id is nullable: a freshly
+			// generated image isn't linked to a post_drafts row until the
+			// user taps "keep". Render it as *int64 so Create() can leave
+			// it NULL instead of inserting the zero value 0, which would
+			// violate the post_draft_id foreign key constraint.
+			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullablePostDraftIDField)))
+			continue
+		}
 		tableModels = append(tableModels, g.GenerateModel(tableName))
 	}
 
@@ -95,6 +104,17 @@ func nullableInstagramFields(f gen.Field) gen.Field {
 		f.Type = "*string"
 	case "instagram_token_expires_at":
 		f.Type = "*time.Time"
+	}
+	return f
+}
+
+// nullablePostDraftIDField renders the generated_images table's nullable
+// post_draft_id column as a pointer type (instead of gen's default zero-value
+// int64) so repository code can leave it NULL until the image is attached to
+// a saved post draft.
+func nullablePostDraftIDField(f gen.Field) gen.Field {
+	if f.ColumnName == "post_draft_id" {
+		f.Type = "*int64"
 	}
 	return f
 }

@@ -15,7 +15,7 @@ type GeneratedImage struct {
 	ID             int64     `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
 	ClientID       int64     `gorm:"column:client_id;not null" json:"client_id"`
 	UserID         int64     `gorm:"column:user_id;not null" json:"user_id"`
-	PostDraftID    int64     `gorm:"column:post_draft_id" json:"post_draft_id"`
+	PostDraftID    *int64    `gorm:"column:post_draft_id" json:"post_draft_id"`
 	VariationIndex int32     `gorm:"column:variation_index;not null" json:"variation_index"`
 	Provider       string    `gorm:"column:provider;not null" json:"provider"`
 	Prompt         string    `gorm:"column:prompt;not null" json:"prompt"`

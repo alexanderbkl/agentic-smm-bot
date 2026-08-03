@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/query"
+	"gorm.io/gen/field"
 	"gorm.io/gorm"
 )
 
@@ -95,17 +97,46 @@ func (r *ClientRepository) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
+// UpdateInstagramCredentials persists the Instagram Graph API credentials
+// (account ID, access token, and optional expiry) used to publish on
+// behalf of the client.
+func (r *ClientRepository) UpdateInstagramCredentials(ctx context.Context, id int64, accountID string, accessToken string, expiresAt *time.Time) error {
+	c := r.q.Client
+	assigns := []field.AssignExpr{
+		c.InstagramAccountID.Value(accountID),
+		c.InstagramAccessToken.Value(accessToken),
+	}
+	if expiresAt != nil {
+		assigns = append(assigns, c.InstagramTokenExpiresAt.Value(*expiresAt))
+	} else {
+		assigns = append(assigns, c.InstagramTokenExpiresAt.Null())
+	}
+
+	result, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(assigns...)
+	if err != nil {
+		return fmt.Errorf("update client instagram credentials: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrClientNotFound
+	}
+
+	return nil
+}
+
 func toDomainClient(m *model.Client) *domain.Client {
 	return &domain.Client{
-		ID:        m.ID,
-		UserID:    m.UserID,
-		Name:      m.Name,
-		Material:  m.Material,
-		Goals:     m.Goals,
-		Platform:  m.Platform,
-		Language:  m.Language,
-		Status:    m.Status,
-		CreatedAt: m.CreatedAt,
-		UpdatedAt: m.UpdatedAt,
+		ID:                      m.ID,
+		UserID:                  m.UserID,
+		Name:                    m.Name,
+		Material:                m.Material,
+		Goals:                   m.Goals,
+		Platform:                m.Platform,
+		Language:                m.Language,
+		Status:                  m.Status,
+		InstagramAccountID:      m.InstagramAccountID,
+		InstagramAccessToken:    m.InstagramAccessToken,
+		InstagramTokenExpiresAt: m.InstagramTokenExpiresAt,
+		CreatedAt:               m.CreatedAt,
+		UpdatedAt:               m.UpdatedAt,
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/query"
+	"gorm.io/gen/field"
 	"gorm.io/gorm"
 )
 
@@ -101,11 +102,17 @@ func (r *ClientRepository) Delete(ctx context.Context, id int64) error {
 // behalf of the client.
 func (r *ClientRepository) UpdateInstagramCredentials(ctx context.Context, id int64, accountID string, accessToken string, expiresAt *time.Time) error {
 	c := r.q.Client
-	result, err := c.WithContext(ctx).Where(c.ID.Eq(id)).Updates(map[string]interface{}{
-		"instagram_account_id":       accountID,
-		"instagram_access_token":     accessToken,
-		"instagram_token_expires_at": expiresAt,
-	})
+	assigns := []field.AssignExpr{
+		c.InstagramAccountID.Value(accountID),
+		c.InstagramAccessToken.Value(accessToken),
+	}
+	if expiresAt != nil {
+		assigns = append(assigns, c.InstagramTokenExpiresAt.Value(*expiresAt))
+	} else {
+		assigns = append(assigns, c.InstagramTokenExpiresAt.Null())
+	}
+
+	result, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(assigns...)
 	if err != nil {
 		return fmt.Errorf("update client instagram credentials: %w", err)
 	}

@@ -65,6 +65,27 @@ type generatedPostIdeasState struct {
 	variations [3]ports.PostVariation
 }
 
+// instagramWizardField enumerates the questions asked while connecting a
+// client's Instagram account, in the order they are asked.
+type instagramWizardField int
+
+const (
+	fieldInstagramAccountID instagramWizardField = iota
+	fieldInstagramAccessToken
+)
+
+var instagramWizardFieldOrder = []instagramWizardField{fieldInstagramAccountID, fieldInstagramAccessToken}
+
+// instagramWizardState tracks the in-progress "Connect Instagram"
+// conversation for a single chat. Like clientWizardState, it lives only in
+// memory: it is a best-effort UX affordance, not durable data.
+type instagramWizardState struct {
+	clientID   int64
+	fieldIndex int
+	accountID  string
+	lang       i18n.Language
+}
+
 const (
 	cbClientList          = "client_list"
 	cbClientMenu          = "client_menu"
@@ -86,6 +107,11 @@ const (
 	// cbPostPublish triggers publishing a saved post draft (with its first
 	// attached image) to Instagram via ports.SocialPublisher.
 	cbPostPublish = "post_publish"
+	// cbClientConnectInstagram starts the wizard that collects and persists
+	// a client's Instagram Graph API credentials (account ID + access
+	// token), which publishPostDraft later reads via
+	// domain.Client.HasInstagramCredentials.
+	cbClientConnectInstagram = "client_connect_instagram"
 	// cbSetLanguage is the callback action used by the /language picker;
 	// unlike the other actions above its payload is a language code, not a
 	// numeric client ID.
@@ -161,9 +187,66 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 
 	postState, ok := u.getPostWizard(chatID)
 	if !ok {
-		return false, nil
+		return u.handleInstagramWizardText(ctx, chatID, text)
 	}
 	return true, u.handlePostWizardText(ctx, chatID, strings.TrimSpace(text), postState)
+}
+
+// handleInstagramWizardText feeds free-text input into an in-progress
+// "Connect Instagram" wizard, if one is active for the chat.
+func (u *BotUseCase) handleInstagramWizardText(ctx context.Context, chatID int64, text string) (handled bool, err error) {
+	state, ok := u.getInstagramWizard(chatID)
+	if !ok {
+		return false, nil
+	}
+
+	trimmed := strings.TrimSpace(text)
+	if strings.EqualFold(trimmed, "/cancel") {
+		u.clearInstagramWizard(chatID)
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
+	}
+
+	switch instagramWizardFieldOrder[state.fieldIndex] {
+	case fieldInstagramAccountID:
+		state.accountID = trimmed
+		state.fieldIndex++
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.instagram.prompt_token"))
+	case fieldInstagramAccessToken:
+		u.clearInstagramWizard(chatID)
+		return true, u.finishInstagramWizard(ctx, chatID, state, trimmed)
+	default:
+		return true, fmt.Errorf("unknown instagram wizard field index: %d", state.fieldIndex)
+	}
+}
+
+// startInstagramWizard begins the "Connect Instagram" conversation for a
+// client, prompting for the first field (account ID).
+func (u *BotUseCase) startInstagramWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+
+	u.setInstagramWizard(chatID, &instagramWizardState{clientID: client.ID, lang: lang})
+	prompt := i18n.T(lang, "wizard.instagram.start") + "\n\n" + i18n.T(lang, "wizard.instagram.prompt_account")
+	return u.tg.SendMessage(chatID, prompt)
+}
+
+// finishInstagramWizard persists the collected Instagram Graph API
+// credentials for the client, letting publishPostDraft publish to it
+// afterwards.
+func (u *BotUseCase) finishInstagramWizard(ctx context.Context, chatID int64, state *instagramWizardState, accessToken string) error {
+	if err := u.clients.UpdateInstagramCredentials(ctx, state.clientID, state.accountID, accessToken, nil); err != nil {
+		if errors.Is(err, domain.ErrClientNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(state.lang, "client.not_found_removed"))
+		}
+		return fmt.Errorf("update client instagram credentials: %w", err)
+	}
+
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "client.instagram_connected")); err != nil {
+		return err
+	}
+	return u.sendClientProfile(ctx, chatID, state.clientID, state.lang)
 }
 
 func (u *BotUseCase) finishWizard(ctx context.Context, chatID int64, state *clientWizardState) error {
@@ -299,6 +382,13 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.publishPostDraft(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbClientConnectInstagram:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.startInstagramWizard(ctx, cb.ChatID, cb.TelegramUser, id)
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -360,6 +450,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.profile"), CallbackData: fmt.Sprintf("%s:%d", cbClientProfile, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
+		{{Text: i18n.T(lang, "button.connect_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectInstagram, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
 	}
 
@@ -505,6 +596,25 @@ func (u *BotUseCase) clearPostWizard(chatID int64) {
 	u.postWizardsMu.Lock()
 	defer u.postWizardsMu.Unlock()
 	delete(u.postWizards, chatID)
+}
+
+func (u *BotUseCase) setInstagramWizard(chatID int64, state *instagramWizardState) {
+	u.instagramWizardsMu.Lock()
+	defer u.instagramWizardsMu.Unlock()
+	u.instagramWizards[chatID] = state
+}
+
+func (u *BotUseCase) getInstagramWizard(chatID int64) (*instagramWizardState, bool) {
+	u.instagramWizardsMu.Lock()
+	defer u.instagramWizardsMu.Unlock()
+	state, ok := u.instagramWizards[chatID]
+	return state, ok
+}
+
+func (u *BotUseCase) clearInstagramWizard(chatID int64) {
+	u.instagramWizardsMu.Lock()
+	defer u.instagramWizardsMu.Unlock()
+	delete(u.instagramWizards, chatID)
 }
 
 func (u *BotUseCase) setGeneratedPostIdeas(chatID int64, state *generatedPostIdeasState) {

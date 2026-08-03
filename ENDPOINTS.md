@@ -123,6 +123,30 @@ Triggered by the **📄 View Posts** entry on a client's menu.
 3. Confirming (`post_remove_confirm`) deletes every generated image attached to that post draft
    (both the `generated_images` DB row and its file on disk via `imagestore.Delete`), then deletes
    the `post_drafts` row itself, confirms the removal, and re-renders the updated posts list.
+4. Every post draft that isn't already `published` and has at least one attached image also gets a
+   **🚀 Publish to Instagram** button (see "Instagram publishing" below).
+
+### Instagram publishing (per-client)
+
+Publishing to Instagram requires two things: the client must have Instagram Graph API credentials
+connected (**🔗 Connect Instagram** on the client menu), and the post draft must have at least one
+attached image.
+
+1. **🔗 Connect Instagram** (`client_connect_instagram`) starts a 2-step wizard
+   (`startInstagramWizard`/`handleInstagramWizardText`) that prompts for the Instagram
+   Business/Creator account ID, then the Meta Graph API access token, and persists both via
+   `ClientRepository.UpdateInstagramCredentials` (`clients.instagram_account_id` /
+   `instagram_access_token` / `instagram_token_expires_at`). Send `/cancel` at any time to stop,
+   same as the other wizards.
+2. Once a post draft has an image attached, its listing (`client_posts`) shows a
+   **🚀 Publish to Instagram** button (`post_publish`).
+3. Tapping it (`publishPostDraft`) checks the post isn't already published, that the client has
+   Instagram credentials (`domain.Client.HasInstagramCredentials`) and that a `SocialPublisher` is
+   configured, uploads the first attached image to a publicly reachable URL via `ObjectStorage`
+   (required — Meta's Graph API must be able to fetch the image itself), then calls
+   `SocialPublisher.PublishPost` (`internal/adapters/publisher/instagram.go`), which creates a
+   media container, polls until it's ready, and publishes it. On success the post draft's status is
+   flipped to `published` and the bot replies with the returned Instagram media ID.
 
 ---
 
@@ -136,7 +160,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 |---|---|---|---|
 | `set_language` | language code | `setLanguage` | Persists the chosen language to `users.preferred_language`, confirms the change, and re-sends the main menu keyboard translated into the new language. |
 | `client_list` | — | `sendClientList` | Re-renders the inline list of the user's clients (e.g. via the "⬅️ Back to clients" button). |
-| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **📄 View Posts**, **🖼 Images**, **⬅️ Back to clients**. |
+| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **📄 View Posts**, **🖼 Images**, **🔗 Connect Instagram**, **⬅️ Back to clients**. |
 | `client_generate` | client ID | `sendClientGenerate` | Starts the Create Post wizard for that client (see above). |
 | `client_profile` | client ID | `sendClientProfileFor` | Shows the client's profile (name, material, goals, platform, language, status) with **✏️ Edit**, **🗑 Remove**, **⬅️ Back** buttons. |
 | `client_edit` | client ID | `startEditWizard` | Starts the Edit Client wizard, pre-filled with the client's current values. |
@@ -152,6 +176,8 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `img_keep` | generated image ID | `keepImage` | Saves the post draft for the image's variation (if not already saved) and links the image to it, flipping its status to `saved`. |
 | `img_delete` | generated image ID | `removeImage` (discard=false) | Deletes an already-`saved` image: removes the DB row and the file on disk. |
 | `img_discard` | generated image ID | `removeImage` (discard=true) | Drops an image still only sitting in the wizard's `cached` state: same DB row + file deletion as `img_delete`, exposed as a distinct action/label for images never attached to a saved post. |
+| `client_connect_instagram` | client ID | `startInstagramWizard` | Starts the 2-step wizard that collects and persists the client's Instagram Graph API account ID and access token (see "Instagram publishing" above). |
+| `post_publish` | post draft ID | `publishPostDraft` | Publishes the post draft's first attached image to Instagram via `SocialPublisher`, marking it `published` on success (see "Instagram publishing" above). |
 
 ### Client profile sub-actions (nested under `client_profile`)
 
@@ -165,6 +191,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 - **👤 Profile** → `client_profile:<id>`
 - **📄 View Posts** → `client_posts:<id>` → saved posts list
 - **🖼 Images** → `client_images:<id>` → generated images list
+- **🔗 Connect Instagram** → `client_connect_instagram:<id>` → Instagram credentials wizard
 - **⬅️ Back to clients** → `client_list`
 
 ### Post variation sub-actions (nested under each generated variation)
@@ -182,6 +209,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 ### Saved post sub-actions (nested under each post in the `client_posts` list)
 
 - **🗑 Delete post** → `post_remove:<postDraftID>` → confirmation → `post_remove_confirm:<postDraftID>`
+- **🚀 Publish to Instagram** (only while the post isn't `published` and has an attached image) → `post_publish:<postDraftID>`
 
 ---
 

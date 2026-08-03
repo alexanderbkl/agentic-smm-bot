@@ -43,6 +43,7 @@ func (p *XAIProvider) GeneratePostIdeas(ctx context.Context, req ports.PostIdeas
 			{"role": "system", "content": req.ClientSystemPrompt},
 			{"role": "user", "content": buildUserPrompt(req)},
 		},
+		"response_format": map[string]string{"type": "json_object"},
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {

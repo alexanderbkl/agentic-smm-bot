@@ -14,4 +14,7 @@ type PostDraftRepository interface {
 	FindByID(ctx context.Context, id int64) (*domain.PostDraft, error)
 	// Delete removes the post draft with the given ID.
 	Delete(ctx context.Context, id int64) error
+	// UpdateStatus sets the post draft's status (e.g. to
+	// domain.PostDraftStatusPublished after a successful publish).
+	UpdateStatus(ctx context.Context, id int64, status string) error
 }

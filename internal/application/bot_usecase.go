@@ -77,6 +77,11 @@ type BotUseCase struct {
 	imageProviders  map[string]ports.ImageProvider
 	generatedImages ports.GeneratedImageRepository
 	imageStore      *imagestore.Store
+	publisher       ports.SocialPublisher
+	// objectStorage is optional: if nil, publishing falls back to failing
+	// with a clear error rather than trying to hand Meta a local file
+	// path it can't reach.
+	objectStorage ports.ObjectStorage
 
 	wizardsMu sync.Mutex
 	// wizards holds in-progress "New Client"/"Edit Client" conversations
@@ -103,6 +108,8 @@ func NewBotUseCase(
 	imageProviders map[string]ports.ImageProvider,
 	generatedImages ports.GeneratedImageRepository,
 	imageStore *imagestore.Store,
+	publisher ports.SocialPublisher,
+	objectStorage ports.ObjectStorage,
 ) *BotUseCase {
 	return &BotUseCase{
 		tg:              tg,
@@ -116,6 +123,8 @@ func NewBotUseCase(
 		imageProviders:  imageProviders,
 		generatedImages: generatedImages,
 		imageStore:      imageStore,
+		publisher:       publisher,
+		objectStorage:   objectStorage,
 		postWizards:     make(map[int64]*postWizardState),
 		postIdeas:       make(map[int64]*generatedPostIdeasState),
 	}

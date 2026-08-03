@@ -780,6 +780,8 @@ func (u *BotUseCase) keepImage(ctx context.Context, chatID int64, tgUser Telegra
 	if err := u.generatedImages.AttachToPostDraft(ctx, imageID, postDraftID); err != nil {
 		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
 			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		} else if errors.Is(err, domain.ErrPostDraftNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.not_found"))
 		}
 		return fmt.Errorf("attach image to post draft: %w", err)
 	}

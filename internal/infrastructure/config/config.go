@@ -25,6 +25,8 @@ type Config struct {
 	GeminiModel      string
 	XAIKey           string
 	XAIModel         string
+	DalleModel       string
+	ImagesStorageDir string
 }
 
 func Load() Config {
@@ -47,6 +49,8 @@ func Load() Config {
 		GeminiModel:      getenv("GEMINI_MODEL", "gemini-2.5-pro"),
 		XAIKey:           getenv("XAI_API_KEY", ""),
 		XAIModel:         getenv("XAI_MODEL", "grok-3"),
+		DalleModel:       getenv("DALLE_MODEL", "dall-e-3"),
+		ImagesStorageDir: getenv("IMAGES_STORAGE_DIR", "../images"),
 	}
 }
 

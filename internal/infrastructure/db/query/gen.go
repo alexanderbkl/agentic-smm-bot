@@ -19,6 +19,7 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		db:              db,
 		Campaign:        newCampaign(db, opts...),
 		Client:          newClient(db, opts...),
+		GeneratedImage:  newGeneratedImage(db, opts...),
 		PostDraft:       newPostDraft(db, opts...),
 		SchemaMigration: newSchemaMigration(db, opts...),
 		User:            newUser(db, opts...),
@@ -31,6 +32,7 @@ type Query struct {
 
 	Campaign        campaign
 	Client          client
+	GeneratedImage  generatedImage
 	PostDraft       postDraft
 	SchemaMigration schemaMigration
 	User            user
@@ -46,6 +48,7 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		db:              db,
 		Campaign:        q.Campaign.clone(db),
 		Client:          q.Client.clone(db),
+		GeneratedImage:  q.GeneratedImage.clone(db),
 		PostDraft:       q.PostDraft.clone(db),
 		SchemaMigration: q.SchemaMigration.clone(db),
 		User:            q.User.clone(db),
@@ -66,6 +69,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		db:              db,
 		Campaign:        q.Campaign.replaceDB(db),
 		Client:          q.Client.replaceDB(db),
+		GeneratedImage:  q.GeneratedImage.replaceDB(db),
 		PostDraft:       q.PostDraft.replaceDB(db),
 		SchemaMigration: q.SchemaMigration.replaceDB(db),
 		User:            q.User.replaceDB(db),
@@ -76,6 +80,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 type queryCtx struct {
 	Campaign        *campaignDo
 	Client          *clientDo
+	GeneratedImage  *generatedImageDo
 	PostDraft       *postDraftDo
 	SchemaMigration *schemaMigrationDo
 	User            *userDo
@@ -86,6 +91,7 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 	return &queryCtx{
 		Campaign:        q.Campaign.WithContext(ctx),
 		Client:          q.Client.WithContext(ctx),
+		GeneratedImage:  q.GeneratedImage.WithContext(ctx),
 		PostDraft:       q.PostDraft.WithContext(ctx),
 		SchemaMigration: q.SchemaMigration.WithContext(ctx),
 		User:            q.User.WithContext(ctx),

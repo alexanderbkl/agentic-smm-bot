@@ -50,7 +50,29 @@ func main() {
 	})
 
 	g.UseDB(db)
-	g.ApplyBasic(g.GenerateAllTable()...)
+
+	tableList, err := db.Migrator().GetTables()
+	if err != nil {
+		fail("get all tables: %v", err)
+	}
+
+	tableModels := make([]interface{}, 0, len(tableList))
+	for _, tableName := range tableList {
+		if tableName == "clients" {
+			// The clients table stores optional per-client Instagram
+			// credentials (instagram_account_id, instagram_access_token,
+			// instagram_token_expires_at) as nullable columns. Render
+			// those specific fields as pointer types so the domain layer
+			// can tell "not configured" apart from a real zero value,
+			// without switching every other nullable column across the
+			// schema to pointers too.
+			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableInstagramFields)))
+			continue
+		}
+		tableModels = append(tableModels, g.GenerateModel(tableName))
+	}
+
+	g.ApplyBasic(tableModels...)
 	g.Execute()
 
 	if err := sanitizeGeneratedQuery(queryOutPath); err != nil {
@@ -61,6 +83,20 @@ func main() {
 func fail(format string, args ...interface{}) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
 	os.Exit(1)
+}
+
+// nullableInstagramFields renders the clients table's nullable Instagram
+// credential columns as pointer types (instead of gen's default zero-value
+// scalars) so repository code can distinguish "not configured" from a real
+// zero value.
+func nullableInstagramFields(f gen.Field) gen.Field {
+	switch f.ColumnName {
+	case "instagram_account_id", "instagram_access_token":
+		f.Type = "*string"
+	case "instagram_token_expires_at":
+		f.Type = "*time.Time"
+	}
+	return f
 }
 
 func sanitizeGeneratedQuery(dir string) error {

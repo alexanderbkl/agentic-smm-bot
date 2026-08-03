@@ -8,6 +8,7 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/query"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -93,6 +94,10 @@ func (r *GeneratedImageRepository) AttachToPostDraft(ctx context.Context, id int
 		gi.Status.Value(domain.ImageStatusSaved),
 	)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return domain.ErrPostDraftNotFound
+		}
 		return fmt.Errorf("attach generated image to post draft: %w", err)
 	}
 	if result.RowsAffected == 0 {

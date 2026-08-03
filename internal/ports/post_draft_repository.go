@@ -9,4 +9,9 @@ import (
 type PostDraftRepository interface {
 	Create(ctx context.Context, draft *domain.PostDraft) error
 	ListByClientID(ctx context.Context, clientID int64) ([]domain.PostDraft, error)
+	// FindByID returns the post draft with the given ID, or
+	// domain.ErrPostDraftNotFound if it doesn't exist.
+	FindByID(ctx context.Context, id int64) (*domain.PostDraft, error)
+	// Delete removes the post draft with the given ID.
+	Delete(ctx context.Context, id int64) error
 }

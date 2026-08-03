@@ -23,10 +23,52 @@ Here is the structured command map and routing architecture for your backend. Co
 
 
 
-* **`/create_post`** $\rightarrow$ `Content Engine Router`
+* **`/create_post`** $\rightarrow$ `Content Engine Router` — **[x] Implemented**
 * Validates if a client session is locked; if not, redirects to `/clients`.
 * `GET /api/v1/llm/post-ideas` $\rightarrow$ Injects client system prompt + current input. Returns 3 variations + tags.
-* `GET /api/v1/llm/image-prompt` $\rightarrow$ Generates standard prompt strings optimized for Midjourney/DALL-E.
+* `GET /api/v1/llm/image-prompt` $\rightarrow$ Generates standard prompt strings optimized for DALL-E.
+
+#### 🖼 Image Generation from Wizard Context — **[x] Implemented**
+
+Each of the 3 generated post drafts already carries its own `image_prompt`, derived from
+the same client system prompt + topic context used for the caption/hashtags. Instead of the
+prompt being a dead-end string, the wizard now lets the user turn it directly into an image
+without leaving the flow:
+
+* Below each of the 3 post/image-prompt drafts, two new inline buttons are rendered:
+  **🎨 DALL-E**. Tapping immediately calls the 
+  provider with that variation's `image_prompt` (plus the client's system prompt context) —
+  no extra copy/paste round-trip through an external tool.
+* This is implemented as a `ports.ImageProvider` hexagonal port with one adapter per
+  provider (`internal/adapters/image/dalle.go`),
+  selected via a small factory (`internal/adapters/image/factory.go`) so the application
+  layer only depends on the `ImageProvider` interface, never on a concrete vendor SDK/HTTP
+  client. Both adapters are wired simultaneously (unlike the single-provider `LLM_PROVIDER`
+  setting) since the user picks per-tap which one to use.
+  * `DALLEProvider` calls OpenAI's `POST /v1/images/generations` (model configurable via
+    `DALLE_MODEL`, default `dall-e-3`) using `OPENAI_API_KEY`.
+* **Storage:** every generated image is saved to disk **and** recorded in the database —
+  the raw image bytes are written to a project-level `images/` directory that sits **one
+  level above the repository root** (`../images` relative to the working directory,
+  configurable via `IMAGES_STORAGE_DIR`), named
+  `<unix-nano-timestamp>_<random-hex-id>.<ext>` so paths are collision-free and sortable by
+  creation time. The DB row (`generated_images` table) stores the **prompt text** used and
+  the **absolute file path** on disk, plus the provider name, owning client/user, optional
+  linked `post_draft_id`, and a lifecycle `status` (`cached` → `saved`/`discarded`).
+* **UX after generation:** the bot replies with the generated photo and three inline
+  buttons so the user decides what happens to it:
+  * **💾 Keep for this post** — persists the image against the post draft (saving the draft
+    first if it hasn't been saved yet) and flips its status to `saved`.
+  * **🗑 Delete** — removes an already-`saved` image from the post (deletes the DB row and
+    the file on disk).
+  * **🚫 Discard** — drops an image that is still only sitting in the wizard's in-memory
+    cache/`cached` DB status (never attached to a post), deleting the DB row and file the
+    same way `Delete` does, but exposed as a distinct action/label so the user's mental
+    model matches "this never became part of a saved post".
+* **Listing:** a new **🖼 Images** entry on the client menu lists every generated image
+  for that client (thumbnail + prompt + provider + status), each with its own
+  Keep/Delete/Discard buttons, so users can review what's been generated for a client's
+  posts at any time, not just immediately after generation.
 
 
 * **`/reels`** $\rightarrow$ `Short Form Video Planner`

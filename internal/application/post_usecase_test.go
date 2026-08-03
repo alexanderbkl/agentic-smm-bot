@@ -567,3 +567,92 @@ func TestPublishPostDraft_MissingCredentials(t *testing.T) {
 		t.Fatalf("expected post draft status to remain unpublished")
 	}
 }
+
+func TestInstagramWizard_ConnectsCredentialsAndEnablesPublish(t *testing.T) {
+	fakePub := &fakePublisher{mediaID: "ig_media_123"}
+	fakeStorage := &fakeObjectStorage{publicURL: "https://cdn.example.com/post-drafts/1/img.png"}
+	uc, tg, clients, postDrafts, generatedImages, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	if client.HasInstagramCredentials() {
+		t.Fatalf("expected client to start without instagram credentials")
+	}
+
+	const chatID = 100
+	if err := uc.startInstagramWizard(ctx, chatID, tgUser, client.ID); err != nil {
+		t.Fatalf("startInstagramWizard: %v", err)
+	}
+	if _, ok := uc.getInstagramWizard(chatID); !ok {
+		t.Fatalf("expected an in-progress instagram wizard for chat")
+	}
+
+	handled, err := uc.HandleWizardText(ctx, chatID, "17841400000000000")
+	if err != nil {
+		t.Fatalf("HandleWizardText (account id): %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected account id text to be handled by the instagram wizard")
+	}
+
+	handled, err = uc.HandleWizardText(ctx, chatID, "test-access-token")
+	if err != nil {
+		t.Fatalf("HandleWizardText (access token): %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected access token text to be handled by the instagram wizard")
+	}
+
+	if _, ok := uc.getInstagramWizard(chatID); ok {
+		t.Fatalf("expected the instagram wizard to be cleared after completion")
+	}
+
+	updated := clients.clientsByID[client.ID]
+	if !updated.HasInstagramCredentials() {
+		t.Fatalf("expected client to have instagram credentials persisted")
+	}
+	if got := *updated.InstagramAccountID; got != "17841400000000000" {
+		t.Fatalf("unexpected instagram account id: %q", got)
+	}
+	if got := *updated.InstagramAccessToken; got != "test-access-token" {
+		t.Fatalf("unexpected instagram access token: %q", got)
+	}
+
+	// Now that credentials are set, publishing the post draft should
+	// actually call the publisher instead of bailing out early.
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	imgPath := writeTempImageFile(t, t.TempDir())
+	postDraftID := draft.ID
+	img := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: imgPath, Status: domain.ImageStatusSaved}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	if err := uc.publishPostDraft(ctx, chatID, tgUser, draft.ID); err != nil {
+		t.Fatalf("publishPostDraft: %v", err)
+	}
+	if len(fakePub.calls) != 1 {
+		t.Fatalf("expected publisher to be called once now that credentials are connected, got %d", len(fakePub.calls))
+	}
+
+	found := false
+	for _, msg := range tg.messages {
+		if msg != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a confirmation message to be sent")
+	}
+}

@@ -95,6 +95,9 @@ type BotUseCase struct {
 
 	postIdeasMu sync.Mutex
 	postIdeas   map[int64]*generatedPostIdeasState
+
+	instagramWizardsMu sync.Mutex
+	instagramWizards   map[int64]*instagramWizardState
 }
 
 func NewBotUseCase(
@@ -127,6 +130,8 @@ func NewBotUseCase(
 		objectStorage:   objectStorage,
 		postWizards:     make(map[int64]*postWizardState),
 		postIdeas:       make(map[int64]*generatedPostIdeasState),
+
+		instagramWizards: make(map[int64]*instagramWizardState),
 	}
 }
 

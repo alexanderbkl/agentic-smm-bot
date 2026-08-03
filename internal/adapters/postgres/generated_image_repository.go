@@ -29,14 +29,12 @@ func (r *GeneratedImageRepository) Create(ctx context.Context, image *domain.Gen
 	record := &model.GeneratedImage{
 		ClientID:       image.ClientID,
 		UserID:         image.UserID,
+		PostDraftID:    image.PostDraftID,
 		VariationIndex: int32(image.VariationIndex),
 		Provider:       image.Provider,
 		Prompt:         image.Prompt,
 		FilePath:       image.FilePath,
 		Status:         image.Status,
-	}
-	if image.PostDraftID != nil {
-		record.PostDraftID = *image.PostDraftID
 	}
 
 	if err := gi.WithContext(ctx).Create(record); err != nil {
@@ -120,7 +118,7 @@ func toDomainGeneratedImage(record *model.GeneratedImage) *domain.GeneratedImage
 		ID:             record.ID,
 		ClientID:       record.ClientID,
 		UserID:         record.UserID,
-		PostDraftID:    &record.PostDraftID,
+		PostDraftID:    record.PostDraftID,
 		VariationIndex: int(record.VariationIndex),
 		Provider:       record.Provider,
 		Prompt:         record.Prompt,

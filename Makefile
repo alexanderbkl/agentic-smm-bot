@@ -2,6 +2,10 @@
 # set -a && source .env && set +a && ...
 # run bot:
 # set -a && source .env && set +a && go run cmd/bot/main.go 
+# run migrations:
+# set -a && source .env && set +a && migration-up
+# run gen:
+# set -a && source .env && set +a && gen
 
 APP_NAME=agentic-smm-bot
 MIGRATIONS_DIR=database/migrations

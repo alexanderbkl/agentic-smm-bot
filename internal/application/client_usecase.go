@@ -74,8 +74,11 @@ const (
 	cbClientRemove        = "client_remove"
 	cbClientRemoveConfirm = "client_remove_confirm"
 	cbClientImages        = "client_images"
+	cbClientPosts         = "client_posts"
 	cbPostSave            = "post_save"
 	cbPostRegen           = "post_regen"
+	cbPostRemove          = "post_remove"
+	cbPostRemoveConfirm   = "post_remove_confirm"
 	cbImgGenerate         = "img_gen"
 	cbImgKeep             = "img_keep"
 	cbImgDelete           = "img_delete"
@@ -255,6 +258,27 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.sendClientImages(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbClientPosts:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.sendClientPosts(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbPostRemove:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.sendPostRemoveConfirmation(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbPostRemoveConfirm:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.removePostDraft(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbPostSave:
 		err = u.savePostDraft(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
@@ -324,6 +348,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 	rows := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.generate_content"), CallbackData: fmt.Sprintf("%s:%d", cbClientGenerate, client.ID)}},
 		{{Text: i18n.T(lang, "button.profile"), CallbackData: fmt.Sprintf("%s:%d", cbClientProfile, client.ID)}},
+		{{Text: i18n.T(lang, "button.view_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
 	}
@@ -755,6 +780,8 @@ func (u *BotUseCase) keepImage(ctx context.Context, chatID int64, tgUser Telegra
 	if err := u.generatedImages.AttachToPostDraft(ctx, imageID, postDraftID); err != nil {
 		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
 			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		} else if errors.Is(err, domain.ErrPostDraftNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.not_found"))
 		}
 		return fmt.Errorf("attach image to post draft: %w", err)
 	}
@@ -850,6 +877,158 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 		}
 	}
 	return nil
+}
+
+// loadOwnedPostDraft fetches a post draft and verifies it belongs to the
+// requesting Telegram user, returning domain.ErrPostDraftNotFound otherwise
+// so it is indistinguishable from a missing draft to the caller. It also
+// returns the requesting user's preferred language for rendering replies.
+func (u *BotUseCase) loadOwnedPostDraft(ctx context.Context, tgUser TelegramUser, postID int64) (*domain.PostDraft, i18n.Language, error) {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return nil, i18n.Default, fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	draft, err := u.postDrafts.FindByID(ctx, postID)
+	if err != nil {
+		return nil, lang, err
+	}
+
+	if draft.UserID != user.ID {
+		return nil, lang, domain.ErrPostDraftNotFound
+	}
+
+	return draft, lang, nil
+}
+
+func (u *BotUseCase) replyPostNotFound(chatID int64, lang i18n.Language, err error) error {
+	if errors.Is(err, domain.ErrPostDraftNotFound) {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.not_found"))
+	}
+	return fmt.Errorf("load post draft: %w", err)
+}
+
+// sendClientPosts lists every saved post draft for a client (caption,
+// hashtags and status), together with any images already attached to it,
+// each with its own delete action so users can review and clean up what's
+// been generated for a client's posts at any time.
+func (u *BotUseCase) sendClientPosts(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+
+	drafts, err := u.postDrafts.ListByClientID(ctx, clientID)
+	if err != nil {
+		return fmt.Errorf("list post drafts: %w", err)
+	}
+
+	if len(drafts) == 0 {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.none_yet"))
+	}
+
+	for _, draft := range drafts {
+		if err := u.sendPostDraftWithImages(ctx, chatID, lang, draft); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sendPostDraftWithImages renders a single post draft: its caption/
+// hashtags/status as a text message, then every image already attached to
+// it (if any), finishing with a delete button that removes the draft and
+// all of its attached images (both the DB rows and the files on disk).
+func (u *BotUseCase) sendPostDraftWithImages(ctx context.Context, chatID int64, lang i18n.Language, draft domain.PostDraft) error {
+	images, err := u.generatedImages.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		return fmt.Errorf("list images for post draft: %w", err)
+	}
+
+	text := i18n.T(lang, "post.list_caption", draft.Status, draft.Caption, strings.TrimSpace(draft.Hashtags))
+	deleteRow := [][]ports.InlineButton{
+		{{Text: i18n.T(lang, "button.delete_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostRemove, draft.ID)}},
+	}
+
+	if len(images) == 0 {
+		return u.tg.SendMessageWithInlineKeyboard(chatID, text, deleteRow)
+	}
+
+	if err := u.tg.SendMessage(chatID, text); err != nil {
+		return err
+	}
+
+	for i, img := range images {
+		data, readErr := os.ReadFile(img.FilePath)
+		if readErr != nil {
+			// The file may have been removed out-of-band; skip it rather
+			// than failing the whole listing.
+			continue
+		}
+
+		var rows [][]ports.InlineButton
+		if i == len(images)-1 {
+			rows = deleteRow
+		}
+		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, data, filepath.Base(img.FilePath), "", rows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (u *BotUseCase) sendPostRemoveConfirmation(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
+	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
+	if err != nil {
+		return u.replyPostNotFound(chatID, lang, err)
+	}
+
+	rows := [][]ports.InlineButton{
+		{
+			{Text: i18n.T(lang, "button.confirm_remove"), CallbackData: fmt.Sprintf("%s:%d", cbPostRemoveConfirm, draft.ID)},
+			{Text: i18n.T(lang, "button.cancel"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, draft.ClientID)},
+		},
+	}
+
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "post.remove_confirm"), rows)
+}
+
+// removePostDraft deletes a post draft along with every generated image
+// attached to it, removing both the generated_images DB rows and their
+// files on disk before deleting the post_drafts row itself.
+func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
+	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
+	if err != nil {
+		return u.replyPostNotFound(chatID, lang, err)
+	}
+
+	images, err := u.generatedImages.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		return fmt.Errorf("list images for post draft: %w", err)
+	}
+
+	for _, img := range images {
+		if err := u.generatedImages.Delete(ctx, img.ID); err != nil && !errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return fmt.Errorf("delete generated image: %w", err)
+		}
+		if err := imagestore.Delete(img.FilePath); err != nil {
+			return fmt.Errorf("delete generated image file: %w", err)
+		}
+	}
+
+	if err := u.postDrafts.Delete(ctx, draft.ID); err != nil {
+		if errors.Is(err, domain.ErrPostDraftNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.not_found"))
+		}
+		return fmt.Errorf("delete post draft: %w", err)
+	}
+
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "post.removed")); err != nil {
+		return err
+	}
+
+	return u.sendClientPosts(ctx, chatID, tgUser, draft.ClientID)
 }
 
 func fieldPrompt(lang i18n.Language, field clientWizardField) string {

@@ -1,6 +1,13 @@
 package domain
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrPostDraftNotFound is returned when a post draft lookup finds no
+// matching record.
+var ErrPostDraftNotFound = errors.New("post draft not found")
 
 type PostDraft struct {
 	ID          int64

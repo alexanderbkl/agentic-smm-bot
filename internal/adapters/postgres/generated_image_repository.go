@@ -8,6 +8,7 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/query"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -72,6 +73,20 @@ func (r *GeneratedImageRepository) ListByClientID(ctx context.Context, clientID 
 	return generatedImages, nil
 }
 
+func (r *GeneratedImageRepository) ListByPostDraftID(ctx context.Context, postDraftID int64) ([]domain.GeneratedImage, error) {
+	gi := r.q.GeneratedImage
+	found, err := gi.WithContext(ctx).Where(gi.PostDraftID.Eq(postDraftID)).Order(gi.CreatedAt.Desc()).Find()
+	if err != nil {
+		return nil, fmt.Errorf("list generated images by post draft id: %w", err)
+	}
+
+	generatedImages := make([]domain.GeneratedImage, 0, len(found))
+	for _, record := range found {
+		generatedImages = append(generatedImages, *toDomainGeneratedImage(record))
+	}
+	return generatedImages, nil
+}
+
 func (r *GeneratedImageRepository) AttachToPostDraft(ctx context.Context, id int64, postDraftID int64) error {
 	gi := r.q.GeneratedImage
 	result, err := gi.WithContext(ctx).Where(gi.ID.Eq(id)).UpdateSimple(
@@ -79,6 +94,10 @@ func (r *GeneratedImageRepository) AttachToPostDraft(ctx context.Context, id int
 		gi.Status.Value(domain.ImageStatusSaved),
 	)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return domain.ErrPostDraftNotFound
+		}
 		return fmt.Errorf("attach generated image to post draft: %w", err)
 	}
 	if result.RowsAffected == 0 {

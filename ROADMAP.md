@@ -70,6 +70,17 @@ without leaving the flow:
   Keep/Delete/Discard buttons, so users can review what's been generated for a client's
   posts at any time, not just immediately after generation.
 
+#### 📄 Post Listing & Deletion — **[x] Implemented**
+
+A new **📄 View Posts** entry on the client menu (`client_posts` callback) lists every
+`post_drafts` row saved for that client, showing its caption, hashtags, and status, followed
+by any `generated_images` already attached to it. Each listed post has its own **🗑 Delete
+post** button (`post_remove` → `post_remove_confirm`), which — after a confirmation prompt —
+deletes the post draft **and** every image attached to it, removing both the
+`generated_images` database rows and their files on disk (via the same `imagestore.Delete`
+helper used for standalone image discard/delete), so no orphaned files or rows are left
+behind.
+
 
 * **`/reels`** $\rightarrow$ `Short Form Video Planner`
 * `GET /api/v1/llm/reels-ideas` $\rightarrow$ Pulls target audience pain points from the DB. Generates 3 hooks, audio concepts, and visual pacing descriptions.

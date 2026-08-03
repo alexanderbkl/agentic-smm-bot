@@ -1,0 +1,421 @@
+package application
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+)
+
+// --- fakes -----------------------------------------------------------------
+
+type fakeTelegramSender struct {
+	messages []string
+	photos   int
+}
+
+func (f *fakeTelegramSender) SendMessage(chatID int64, text string) error {
+	f.messages = append(f.messages, text)
+	return nil
+}
+
+func (f *fakeTelegramSender) SendMessageWithKeyboard(chatID int64, text string, buttons []string) error {
+	f.messages = append(f.messages, text)
+	return nil
+}
+
+func (f *fakeTelegramSender) SendMessageWithInlineKeyboard(chatID int64, text string, rows [][]ports.InlineButton) error {
+	f.messages = append(f.messages, text)
+	return nil
+}
+
+func (f *fakeTelegramSender) SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filename string, caption string, rows [][]ports.InlineButton) error {
+	f.photos++
+	f.messages = append(f.messages, caption)
+	return nil
+}
+
+func (f *fakeTelegramSender) AnswerCallbackQuery(callbackID string, text string) error {
+	return nil
+}
+
+type fakeHealthRepository struct{}
+
+func (fakeHealthRepository) Ping(ctx context.Context) error { return nil }
+
+type fakeUserRepository struct {
+	usersByTelegramID map[int64]*domain.User
+	nextID            int64
+}
+
+func newFakeUserRepository() *fakeUserRepository {
+	return &fakeUserRepository{usersByTelegramID: make(map[int64]*domain.User)}
+}
+
+func (f *fakeUserRepository) FindByTelegramID(ctx context.Context, telegramID int64) (*domain.User, error) {
+	u, ok := f.usersByTelegramID[telegramID]
+	if !ok {
+		return nil, domain.ErrUserNotFound
+	}
+	return u, nil
+}
+
+func (f *fakeUserRepository) Create(ctx context.Context, user *domain.User) error {
+	f.nextID++
+	user.ID = f.nextID
+	f.usersByTelegramID[user.TelegramID] = user
+	return nil
+}
+
+func (f *fakeUserRepository) UpdateLastSeen(ctx context.Context, id int64) error { return nil }
+
+func (f *fakeUserRepository) UpdateLanguage(ctx context.Context, id int64, language string) error {
+	for _, u := range f.usersByTelegramID {
+		if u.ID == id {
+			u.PreferredLanguage = language
+		}
+	}
+	return nil
+}
+
+type fakeUserMessageRepository struct{}
+
+func (fakeUserMessageRepository) Create(ctx context.Context, message domain.UserMessage) error {
+	return nil
+}
+
+type fakeClientRepository struct {
+	clientsByID map[int64]*domain.Client
+}
+
+func newFakeClientRepository() *fakeClientRepository {
+	return &fakeClientRepository{clientsByID: make(map[int64]*domain.Client)}
+}
+
+func (f *fakeClientRepository) Create(ctx context.Context, client *domain.Client) error { return nil }
+
+func (f *fakeClientRepository) FindByID(ctx context.Context, id int64) (*domain.Client, error) {
+	c, ok := f.clientsByID[id]
+	if !ok {
+		return nil, domain.ErrClientNotFound
+	}
+	return c, nil
+}
+
+func (f *fakeClientRepository) ListByUserID(ctx context.Context, userID int64) ([]domain.Client, error) {
+	var out []domain.Client
+	for _, c := range f.clientsByID {
+		if c.UserID == userID {
+			out = append(out, *c)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeClientRepository) Update(ctx context.Context, client *domain.Client) error { return nil }
+
+func (f *fakeClientRepository) Delete(ctx context.Context, id int64) error {
+	delete(f.clientsByID, id)
+	return nil
+}
+
+type fakePostDraftRepository struct {
+	draftsByID map[int64]*domain.PostDraft
+	nextID     int64
+}
+
+func newFakePostDraftRepository() *fakePostDraftRepository {
+	return &fakePostDraftRepository{draftsByID: make(map[int64]*domain.PostDraft)}
+}
+
+func (f *fakePostDraftRepository) Create(ctx context.Context, draft *domain.PostDraft) error {
+	f.nextID++
+	draft.ID = f.nextID
+	stored := *draft
+	f.draftsByID[draft.ID] = &stored
+	return nil
+}
+
+func (f *fakePostDraftRepository) ListByClientID(ctx context.Context, clientID int64) ([]domain.PostDraft, error) {
+	var out []domain.PostDraft
+	for _, d := range f.draftsByID {
+		if d.ClientID == clientID {
+			out = append(out, *d)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakePostDraftRepository) FindByID(ctx context.Context, id int64) (*domain.PostDraft, error) {
+	d, ok := f.draftsByID[id]
+	if !ok {
+		return nil, domain.ErrPostDraftNotFound
+	}
+	return d, nil
+}
+
+func (f *fakePostDraftRepository) Delete(ctx context.Context, id int64) error {
+	if _, ok := f.draftsByID[id]; !ok {
+		return domain.ErrPostDraftNotFound
+	}
+	delete(f.draftsByID, id)
+	return nil
+}
+
+type fakeGeneratedImageRepository struct {
+	imagesByID map[int64]*domain.GeneratedImage
+	nextID     int64
+	deleted    []int64
+}
+
+func newFakeGeneratedImageRepository() *fakeGeneratedImageRepository {
+	return &fakeGeneratedImageRepository{imagesByID: make(map[int64]*domain.GeneratedImage)}
+}
+
+func (f *fakeGeneratedImageRepository) Create(ctx context.Context, image *domain.GeneratedImage) error {
+	f.nextID++
+	image.ID = f.nextID
+	stored := *image
+	f.imagesByID[image.ID] = &stored
+	return nil
+}
+
+func (f *fakeGeneratedImageRepository) FindByID(ctx context.Context, id int64) (*domain.GeneratedImage, error) {
+	img, ok := f.imagesByID[id]
+	if !ok {
+		return nil, domain.ErrGeneratedImageNotFound
+	}
+	return img, nil
+}
+
+func (f *fakeGeneratedImageRepository) ListByClientID(ctx context.Context, clientID int64) ([]domain.GeneratedImage, error) {
+	var out []domain.GeneratedImage
+	for _, img := range f.imagesByID {
+		if img.ClientID == clientID {
+			out = append(out, *img)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeGeneratedImageRepository) ListByPostDraftID(ctx context.Context, postDraftID int64) ([]domain.GeneratedImage, error) {
+	var out []domain.GeneratedImage
+	for _, img := range f.imagesByID {
+		if img.PostDraftID != nil && *img.PostDraftID == postDraftID {
+			out = append(out, *img)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeGeneratedImageRepository) AttachToPostDraft(ctx context.Context, id int64, postDraftID int64) error {
+	img, ok := f.imagesByID[id]
+	if !ok {
+		return domain.ErrGeneratedImageNotFound
+	}
+	img.PostDraftID = &postDraftID
+	img.Status = domain.ImageStatusSaved
+	return nil
+}
+
+func (f *fakeGeneratedImageRepository) Delete(ctx context.Context, id int64) error {
+	if _, ok := f.imagesByID[id]; !ok {
+		return domain.ErrGeneratedImageNotFound
+	}
+	delete(f.imagesByID, id)
+	f.deleted = append(f.deleted, id)
+	return nil
+}
+
+type fakeLLMProvider struct{}
+
+func (fakeLLMProvider) GeneratePostIdeas(ctx context.Context, req ports.PostIdeasRequest) (*ports.PostIdeasResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
+// --- test setup --------------------------------------------------------------
+
+func newTestBotUseCase(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository) {
+	t.Helper()
+
+	store, err := imagestore.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new image store: %v", err)
+	}
+
+	tg := &fakeTelegramSender{}
+	users := newFakeUserRepository()
+	clients := newFakeClientRepository()
+	postDrafts := newFakePostDraftRepository()
+	generatedImages := newFakeGeneratedImageRepository()
+
+	uc := NewBotUseCase(
+		tg,
+		fakeHealthRepository{},
+		users,
+		fakeUserMessageRepository{},
+		clients,
+		fakeLLMProvider{},
+		postDrafts,
+		map[string]ports.ImageProvider{},
+		generatedImages,
+		store,
+	)
+
+	return uc, tg, clients, postDrafts, generatedImages, users
+}
+
+func writeTempImageFile(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "test-image.png")
+	if err := os.WriteFile(path, []byte("fake-image-bytes"), 0o644); err != nil {
+		t.Fatalf("write temp image file: %v", err)
+	}
+	return path
+}
+
+// --- tests -------------------------------------------------------------------
+
+func TestSendClientPosts_NoneYet(t *testing.T) {
+	uc, tg, clients, _, _, users := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	_ = users
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	if err := uc.sendClientPosts(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("sendClientPosts: %v", err)
+	}
+
+	if len(tg.messages) != 1 || tg.messages[0] == "" {
+		t.Fatalf("expected a single 'none yet' message, got %v", tg.messages)
+	}
+}
+
+func TestSendClientPosts_ListsDraftsAndImages(t *testing.T) {
+	uc, tg, clients, postDrafts, generatedImages, _ := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 2}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Hashtags: "#a #b", Status: "draft"}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	imgPath := writeTempImageFile(t, t.TempDir())
+	postDraftID := draft.ID
+	img := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: imgPath, Status: domain.ImageStatusSaved}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	if err := uc.sendClientPosts(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("sendClientPosts: %v", err)
+	}
+
+	if tg.photos != 1 {
+		t.Fatalf("expected 1 photo sent, got %d", tg.photos)
+	}
+	if len(tg.messages) < 2 {
+		t.Fatalf("expected at least a text message plus a photo message, got %v", tg.messages)
+	}
+}
+
+func TestRemovePostDraft_DeletesDraftAndImages(t *testing.T) {
+	uc, tg, clients, postDrafts, generatedImages, _ := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 3}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: "draft"}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	imgPath := writeTempImageFile(t, tmpDir)
+	postDraftID := draft.ID
+	img := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: imgPath, Status: domain.ImageStatusSaved}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	if err := uc.removePostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+		t.Fatalf("removePostDraft: %v", err)
+	}
+
+	if _, ok := postDrafts.draftsByID[draft.ID]; ok {
+		t.Fatalf("expected post draft to be deleted")
+	}
+	if _, ok := generatedImages.imagesByID[img.ID]; ok {
+		t.Fatalf("expected generated image row to be deleted")
+	}
+	if _, err := os.Stat(imgPath); !os.IsNotExist(err) {
+		t.Fatalf("expected image file to be deleted from disk, stat err = %v", err)
+	}
+
+	found := false
+	for _, msg := range tg.messages {
+		if msg != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected at least one confirmation message to be sent")
+	}
+}
+
+func TestRemovePostDraft_NotOwnedByUser(t *testing.T) {
+	uc, _, clients, postDrafts, _, _ := newTestBotUseCase(t)
+	ctx := context.Background()
+	owner := TelegramUser{TelegramID: 10}
+	intruder := TelegramUser{TelegramID: 11}
+
+	ownerUser, _, err := uc.getOrCreateUser(ctx, owner)
+	if err != nil {
+		t.Fatalf("get or create owner: %v", err)
+	}
+	if _, _, err := uc.getOrCreateUser(ctx, intruder); err != nil {
+		t.Fatalf("get or create intruder: %v", err)
+	}
+
+	client := &domain.Client{ID: 1, UserID: ownerUser.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: ownerUser.ID, Caption: "Hello", Status: "draft"}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	if err := uc.removePostDraft(ctx, 100, intruder, draft.ID); err != nil {
+		t.Fatalf("removePostDraft should not error even when not found: %v", err)
+	}
+
+	if _, ok := postDrafts.draftsByID[draft.ID]; !ok {
+		t.Fatalf("expected post draft belonging to another user to remain untouched")
+	}
+}

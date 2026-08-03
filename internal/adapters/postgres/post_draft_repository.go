@@ -76,6 +76,20 @@ func (r *PostDraftRepository) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
+// UpdateStatus sets the post draft's status column, e.g. transitioning it
+// to domain.PostDraftStatusPublished after a successful publish.
+func (r *PostDraftRepository) UpdateStatus(ctx context.Context, id int64, status string) error {
+	p := r.q.PostDraft
+	result, err := p.WithContext(ctx).Where(p.ID.Eq(id)).UpdateSimple(p.Status.Value(status))
+	if err != nil {
+		return fmt.Errorf("update post draft status: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrPostDraftNotFound
+	}
+	return nil
+}
+
 func toDomainPostDraft(m *model.PostDraft) *domain.PostDraft {
 	return &domain.PostDraft{
 		ID:          m.ID,

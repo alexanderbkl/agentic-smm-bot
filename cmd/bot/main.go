@@ -11,11 +11,14 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/llm"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/publisher"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/storage"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/telegram"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/config"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
@@ -40,6 +43,23 @@ func main() {
 		log.Fatalf("image store failed: %v", err)
 	}
 
+	var objectStorage ports.ObjectStorage
+	if cfg.S3Bucket != "" {
+		s3Storage, err := storage.NewS3Storage(context.Background(), storage.S3Config{
+			Bucket:         cfg.S3Bucket,
+			Region:         cfg.S3Region,
+			Endpoint:       cfg.S3Endpoint,
+			PublicBaseURL:  cfg.S3PublicBaseURL,
+			AccessKeyID:    cfg.S3AccessKeyID,
+			SecretAccesKey: cfg.S3SecretKey,
+			UsePathStyle:   cfg.S3UsePathStyle,
+		})
+		if err != nil {
+			log.Fatalf("s3 object storage failed: %v", err)
+		}
+		objectStorage = s3Storage
+	}
+
 	useCase := application.NewBotUseCase(
 		tg,
 		postgres.NewHealthRepository(db),
@@ -51,6 +71,8 @@ func main() {
 		image.NewImageProviders(),
 		postgres.NewGeneratedImageRepository(db),
 		imageStore,
+		publisher.NewInstagramAdapter(cfg.InstagramAPIVersion),
+		objectStorage,
 	)
 	updates := tg.Updates()
 

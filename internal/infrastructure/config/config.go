@@ -27,6 +27,16 @@ type Config struct {
 	XAIModel         string
 	DalleModel       string
 	ImagesStorageDir string
+
+	InstagramAPIVersion string
+
+	S3Bucket        string
+	S3Region        string
+	S3Endpoint      string
+	S3PublicBaseURL string
+	S3AccessKeyID   string
+	S3SecretKey     string
+	S3UsePathStyle  bool
 }
 
 func Load() Config {
@@ -51,6 +61,16 @@ func Load() Config {
 		XAIModel:         getenv("XAI_MODEL", "grok-3"),
 		DalleModel:       getenv("DALLE_MODEL", "dall-e-3"),
 		ImagesStorageDir: getenv("IMAGES_STORAGE_DIR", "../images"),
+
+		InstagramAPIVersion: getenv("INSTAGRAM_API_VERSION", "v19.0"),
+
+		S3Bucket:        getenv("S3_BUCKET", ""),
+		S3Region:        getenv("S3_REGION", ""),
+		S3Endpoint:      getenv("S3_ENDPOINT", ""),
+		S3PublicBaseURL: getenv("S3_PUBLIC_BASE_URL", ""),
+		S3AccessKeyID:   getenv("S3_ACCESS_KEY_ID", ""),
+		S3SecretKey:     getenv("S3_SECRET_ACCESS_KEY", ""),
+		S3UsePathStyle:  mustParseBool(getenv("S3_USE_PATH_STYLE", "false")),
 	}
 }
 

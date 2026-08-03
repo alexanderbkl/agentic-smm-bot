@@ -83,6 +83,9 @@ const (
 	cbImgKeep             = "img_keep"
 	cbImgDelete           = "img_delete"
 	cbImgDiscard          = "img_discard"
+	// cbPostPublish triggers publishing a saved post draft (with its first
+	// attached image) to Instagram via ports.SocialPublisher.
+	cbPostPublish = "post_publish"
 	// cbSetLanguage is the callback action used by the /language picker;
 	// unlike the other actions above its payload is a language code, not a
 	// numeric client ID.
@@ -289,6 +292,13 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.keepImage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgDelete, cbImgDiscard:
 		err = u.removeImage(ctx, cb.ChatID, cb.TelegramUser, payload, action == cbImgDiscard)
+	case cbPostPublish:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.publishPostDraft(ctx, cb.ChatID, cb.TelegramUser, id)
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -959,6 +969,14 @@ func (u *BotUseCase) sendPostDraftWithImages(ctx context.Context, chatID int64, 
 		return err
 	}
 
+	lastRows := deleteRow
+	if draft.Status != domain.PostDraftStatusPublished {
+		publishRow := []ports.InlineButton{
+			{Text: i18n.T(lang, "button.publish_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublish, draft.ID)},
+		}
+		lastRows = append([][]ports.InlineButton{publishRow}, deleteRow...)
+	}
+
 	for i, img := range images {
 		data, readErr := os.ReadFile(img.FilePath)
 		if readErr != nil {
@@ -969,7 +987,7 @@ func (u *BotUseCase) sendPostDraftWithImages(ctx context.Context, chatID int64, 
 
 		var rows [][]ports.InlineButton
 		if i == len(images)-1 {
-			rows = deleteRow
+			rows = lastRows
 		}
 		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, data, filepath.Base(img.FilePath), "", rows); err != nil {
 			return err
@@ -1029,6 +1047,97 @@ func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser T
 	}
 
 	return u.sendClientPosts(ctx, chatID, tgUser, draft.ClientID)
+}
+
+// publishPostDraft publishes a saved post draft's first attached image to
+// Instagram via ports.SocialPublisher: it resolves a publicly reachable
+// HTTPS URL for the image (uploading it through ports.ObjectStorage if
+// configured), calls the publisher, marks the draft as published, and
+// replies with the Instagram media ID.
+func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
+	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
+	if err != nil {
+		return u.replyPostNotFound(chatID, lang, err)
+	}
+
+	if draft.Status == domain.PostDraftStatusPublished {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.already_published"))
+	}
+
+	client, err := u.clients.FindByID(ctx, draft.ClientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+
+	if !client.HasInstagramCredentials() {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
+	}
+
+	if u.publisher == nil {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_not_configured"))
+	}
+
+	images, err := u.generatedImages.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		return fmt.Errorf("list images for post draft: %w", err)
+	}
+	if len(images) == 0 {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_image"))
+	}
+
+	imageURL, err := u.resolvePublicImageURL(ctx, draft.ID, images[0])
+	if err != nil {
+		return fmt.Errorf("resolve public image url: %w", err)
+	}
+
+	caption := strings.TrimSpace(draft.Caption)
+	if hashtags := strings.TrimSpace(draft.Hashtags); hashtags != "" {
+		caption = caption + "\n\n" + hashtags
+	}
+
+	mediaID, err := u.publisher.PublishPost(ctx, client, ports.PublishOptions{
+		ImageURL: imageURL,
+		Caption:  caption,
+	})
+	if err != nil {
+		return errors.Join(
+			u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_failed")),
+			fmt.Errorf("publish post to instagram: %w", err),
+		)
+	}
+
+	if err := u.postDrafts.UpdateStatus(ctx, draft.ID, domain.PostDraftStatusPublished); err != nil {
+		return fmt.Errorf("update post draft status: %w", err)
+	}
+
+	return u.tg.SendMessage(chatID, i18n.T(lang, "post.published", mediaID))
+}
+
+// resolvePublicImageURL returns an HTTPS URL Meta's Graph API can fetch for
+// img. Meta cannot access local file paths, so if a ports.ObjectStorage
+// adapter is configured, the image is uploaded through it; otherwise an
+// error is returned explaining that image hosting isn't configured.
+func (u *BotUseCase) resolvePublicImageURL(ctx context.Context, postDraftID int64, img domain.GeneratedImage) (string, error) {
+	if u.objectStorage == nil {
+		return "", fmt.Errorf("no object storage adapter configured: cannot produce a public URL for a local image; configure S3_BUCKET/S3_PUBLIC_BASE_URL")
+	}
+
+	data, err := os.ReadFile(img.FilePath)
+	if err != nil {
+		return "", fmt.Errorf("read generated image file: %w", err)
+	}
+
+	ext := filepath.Ext(img.FilePath)
+	contentType := "image/png"
+	switch strings.ToLower(ext) {
+	case ".jpg", ".jpeg":
+		contentType = "image/jpeg"
+	case ".webp":
+		contentType = "image/webp"
+	}
+
+	key := fmt.Sprintf("post-drafts/%d/%s", postDraftID, filepath.Base(img.FilePath))
+	return u.objectStorage.UploadPublic(ctx, key, data, contentType)
 }
 
 func fieldPrompt(lang i18n.Language, field clientWizardField) string {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
@@ -124,6 +125,17 @@ func (f *fakeClientRepository) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
+func (f *fakeClientRepository) UpdateInstagramCredentials(ctx context.Context, id int64, accountID string, accessToken string, expiresAt *time.Time) error {
+	c, ok := f.clientsByID[id]
+	if !ok {
+		return domain.ErrClientNotFound
+	}
+	c.InstagramAccountID = &accountID
+	c.InstagramAccessToken = &accessToken
+	c.InstagramTokenExpiresAt = expiresAt
+	return nil
+}
+
 type fakePostDraftRepository struct {
 	draftsByID map[int64]*domain.PostDraft
 	nextID     int64
@@ -164,6 +176,15 @@ func (f *fakePostDraftRepository) Delete(ctx context.Context, id int64) error {
 		return domain.ErrPostDraftNotFound
 	}
 	delete(f.draftsByID, id)
+	return nil
+}
+
+func (f *fakePostDraftRepository) UpdateStatus(ctx context.Context, id int64, status string) error {
+	d, ok := f.draftsByID[id]
+	if !ok {
+		return domain.ErrPostDraftNotFound
+	}
+	d.Status = status
 	return nil
 }
 
@@ -238,9 +259,41 @@ func (fakeLLMProvider) GeneratePostIdeas(ctx context.Context, req ports.PostIdea
 	return nil, errors.New("not implemented")
 }
 
+type fakePublisher struct {
+	mediaID string
+	err     error
+	calls   []ports.PublishOptions
+}
+
+func (f *fakePublisher) PublishPost(ctx context.Context, client *domain.Client, opts ports.PublishOptions) (string, error) {
+	f.calls = append(f.calls, opts)
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.mediaID, nil
+}
+
+type fakeObjectStorage struct {
+	publicURL string
+	err       error
+}
+
+func (f *fakeObjectStorage) UploadPublic(ctx context.Context, key string, data []byte, contentType string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.publicURL, nil
+}
+
 // --- test setup --------------------------------------------------------------
 
 func newTestBotUseCase(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository) {
+	t.Helper()
+	uc, tg, clients, postDrafts, generatedImages, users, _, _ := newTestBotUseCaseWithPublisher(t, nil, nil)
+	return uc, tg, clients, postDrafts, generatedImages, users
+}
+
+func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublisher, objectStorage ports.ObjectStorage) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository, ports.SocialPublisher, ports.ObjectStorage) {
 	t.Helper()
 
 	store, err := imagestore.NewStore(t.TempDir())
@@ -265,9 +318,11 @@ func newTestBotUseCase(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeCli
 		map[string]ports.ImageProvider{},
 		generatedImages,
 		store,
+		publisher,
+		objectStorage,
 	)
 
-	return uc, tg, clients, postDrafts, generatedImages, users
+	return uc, tg, clients, postDrafts, generatedImages, users, publisher, objectStorage
 }
 
 func writeTempImageFile(t *testing.T, dir string) string {
@@ -417,5 +472,98 @@ func TestRemovePostDraft_NotOwnedByUser(t *testing.T) {
 
 	if _, ok := postDrafts.draftsByID[draft.ID]; !ok {
 		t.Fatalf("expected post draft belonging to another user to remain untouched")
+	}
+}
+
+func TestPublishPostDraft_Success(t *testing.T) {
+	fakePub := &fakePublisher{mediaID: "ig_media_123"}
+	fakeStorage := &fakeObjectStorage{publicURL: "https://cdn.example.com/post-drafts/1/img.png"}
+	uc, tg, clients, postDrafts, generatedImages, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+
+	accountID := "17841400000000000"
+	accessToken := "test-token"
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme", InstagramAccountID: &accountID, InstagramAccessToken: &accessToken}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Hashtags: "#a #b", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	imgPath := writeTempImageFile(t, t.TempDir())
+	postDraftID := draft.ID
+	img := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: imgPath, Status: domain.ImageStatusSaved}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+		t.Fatalf("publishPostDraft: %v", err)
+	}
+
+	if len(fakePub.calls) != 1 {
+		t.Fatalf("expected publisher to be called once, got %d", len(fakePub.calls))
+	}
+	if fakePub.calls[0].ImageURL != fakeStorage.publicURL {
+		t.Fatalf("expected publisher to receive the uploaded public URL, got %q", fakePub.calls[0].ImageURL)
+	}
+
+	if postDrafts.draftsByID[draft.ID].Status != domain.PostDraftStatusPublished {
+		t.Fatalf("expected post draft status to be updated to published, got %q", postDrafts.draftsByID[draft.ID].Status)
+	}
+
+	found := false
+	for _, msg := range tg.messages {
+		if msg != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a confirmation message to be sent")
+	}
+}
+
+func TestPublishPostDraft_MissingCredentials(t *testing.T) {
+	fakePub := &fakePublisher{mediaID: "ig_media_123"}
+	uc, _, clients, postDrafts, generatedImages, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, nil)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	imgPath := writeTempImageFile(t, t.TempDir())
+	postDraftID := draft.ID
+	img := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: imgPath, Status: domain.ImageStatusSaved}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+		t.Fatalf("publishPostDraft: %v", err)
+	}
+
+	if len(fakePub.calls) != 0 {
+		t.Fatalf("expected publisher not to be called without instagram credentials")
+	}
+	if postDrafts.draftsByID[draft.ID].Status == domain.PostDraftStatusPublished {
+		t.Fatalf("expected post draft status to remain unpublished")
 	}
 }

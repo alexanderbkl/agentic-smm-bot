@@ -14,14 +14,32 @@ var ErrClientNotFound = errors.New("client not found")
 
 // Client represents a Telegram user's managed social media client/brand.
 type Client struct {
-	ID        int64
-	UserID    int64
-	Name      string
-	Material  string
-	Goals     string
-	Platform  string
-	Language  string
-	Status    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID       int64
+	UserID   int64
+	Name     string
+	Material string
+	Goals    string
+	Platform string
+	Language string
+	Status   string
+	// InstagramAccountID is the Instagram Business/Creator account ID used
+	// as the Graph API publishing target. Nil means Instagram publishing
+	// hasn't been configured for this client yet.
+	InstagramAccountID *string
+	// InstagramAccessToken is the long-lived Meta Graph API access token
+	// authorized to publish on behalf of InstagramAccountID.
+	InstagramAccessToken *string
+	// InstagramTokenExpiresAt records when InstagramAccessToken expires,
+	// if known, so callers can warn/refresh ahead of expiry.
+	InstagramTokenExpiresAt *time.Time
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+}
+
+// HasInstagramCredentials reports whether the client has both an Instagram
+// account ID and access token configured, i.e. is ready to publish via
+// ports.SocialPublisher.
+func (c Client) HasInstagramCredentials() bool {
+	return c.InstagramAccountID != nil && *c.InstagramAccountID != "" &&
+		c.InstagramAccessToken != nil && *c.InstagramAccessToken != ""
 }

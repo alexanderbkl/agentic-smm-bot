@@ -16,27 +16,25 @@ import (
 
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 	return &Query{
-		db:              db,
-		Campaign:        newCampaign(db, opts...),
-		Client:          newClient(db, opts...),
-		GeneratedImage:  newGeneratedImage(db, opts...),
-		PostDraft:       newPostDraft(db, opts...),
-		SchemaMigration: newSchemaMigration(db, opts...),
-		User:            newUser(db, opts...),
-		UserMessage:     newUserMessage(db, opts...),
+		db:             db,
+		Campaign:       newCampaign(db, opts...),
+		Client:         newClient(db, opts...),
+		GeneratedImage: newGeneratedImage(db, opts...),
+		PostDraft:      newPostDraft(db, opts...),
+		User:           newUser(db, opts...),
+		UserMessage:    newUserMessage(db, opts...),
 	}
 }
 
 type Query struct {
 	db *gorm.DB
 
-	Campaign        campaign
-	Client          client
-	GeneratedImage  generatedImage
-	PostDraft       postDraft
-	SchemaMigration schemaMigration
-	User            user
-	UserMessage     userMessage
+	Campaign       campaign
+	Client         client
+	GeneratedImage generatedImage
+	PostDraft      postDraft
+	User           user
+	UserMessage    userMessage
 }
 
 func (q *Query) Available() bool { return q.db != nil }
@@ -45,14 +43,13 @@ func (q *Query) UnderlyingDB() *gorm.DB { return q.db }
 
 func (q *Query) clone(db *gorm.DB) *Query {
 	return &Query{
-		db:              db,
-		Campaign:        q.Campaign.clone(db),
-		Client:          q.Client.clone(db),
-		GeneratedImage:  q.GeneratedImage.clone(db),
-		PostDraft:       q.PostDraft.clone(db),
-		SchemaMigration: q.SchemaMigration.clone(db),
-		User:            q.User.clone(db),
-		UserMessage:     q.UserMessage.clone(db),
+		db:             db,
+		Campaign:       q.Campaign.clone(db),
+		Client:         q.Client.clone(db),
+		GeneratedImage: q.GeneratedImage.clone(db),
+		PostDraft:      q.PostDraft.clone(db),
+		User:           q.User.clone(db),
+		UserMessage:    q.UserMessage.clone(db),
 	}
 }
 
@@ -66,36 +63,33 @@ func (q *Query) WriteDB() *Query {
 
 func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 	return &Query{
-		db:              db,
-		Campaign:        q.Campaign.replaceDB(db),
-		Client:          q.Client.replaceDB(db),
-		GeneratedImage:  q.GeneratedImage.replaceDB(db),
-		PostDraft:       q.PostDraft.replaceDB(db),
-		SchemaMigration: q.SchemaMigration.replaceDB(db),
-		User:            q.User.replaceDB(db),
-		UserMessage:     q.UserMessage.replaceDB(db),
+		db:             db,
+		Campaign:       q.Campaign.replaceDB(db),
+		Client:         q.Client.replaceDB(db),
+		GeneratedImage: q.GeneratedImage.replaceDB(db),
+		PostDraft:      q.PostDraft.replaceDB(db),
+		User:           q.User.replaceDB(db),
+		UserMessage:    q.UserMessage.replaceDB(db),
 	}
 }
 
 type queryCtx struct {
-	Campaign        *campaignDo
-	Client          *clientDo
-	GeneratedImage  *generatedImageDo
-	PostDraft       *postDraftDo
-	SchemaMigration *schemaMigrationDo
-	User            *userDo
-	UserMessage     *userMessageDo
+	Campaign       *campaignDo
+	Client         *clientDo
+	GeneratedImage *generatedImageDo
+	PostDraft      *postDraftDo
+	User           *userDo
+	UserMessage    *userMessageDo
 }
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
 	return &queryCtx{
-		Campaign:        q.Campaign.WithContext(ctx),
-		Client:          q.Client.WithContext(ctx),
-		GeneratedImage:  q.GeneratedImage.WithContext(ctx),
-		PostDraft:       q.PostDraft.WithContext(ctx),
-		SchemaMigration: q.SchemaMigration.WithContext(ctx),
-		User:            q.User.WithContext(ctx),
-		UserMessage:     q.UserMessage.WithContext(ctx),
+		Campaign:       q.Campaign.WithContext(ctx),
+		Client:         q.Client.WithContext(ctx),
+		GeneratedImage: q.GeneratedImage.WithContext(ctx),
+		PostDraft:      q.PostDraft.WithContext(ctx),
+		User:           q.User.WithContext(ctx),
+		UserMessage:    q.UserMessage.WithContext(ctx),
 	}
 }
 

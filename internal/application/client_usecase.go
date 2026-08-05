@@ -2,12 +2,14 @@ package application
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
@@ -86,6 +88,16 @@ type instagramWizardState struct {
 	lang       i18n.Language
 }
 
+// scheduleWizardState tracks the in-progress "Schedule Post" conversation
+// for a single chat, which asks for a single free-text date/time answer.
+// Like the other wizard states, it lives only in memory: it is a
+// best-effort UX affordance, not durable data (the resulting scheduled job
+// is what's actually durable, once enqueued).
+type scheduleWizardState struct {
+	postDraftID int64
+	lang        i18n.Language
+}
+
 const (
 	cbClientList          = "client_list"
 	cbClientMenu          = "client_menu"
@@ -116,6 +128,11 @@ const (
 	// unlike the other actions above its payload is a language code, not a
 	// numeric client ID.
 	cbSetLanguage = "set_language"
+	// cbPostSchedule starts the "Schedule Post" wizard (prompting for a
+	// future date/time) for a saved post draft; finishScheduleWizard then
+	// transactionally marks the draft scheduled and enqueues a
+	// ports.JobEnqueuer background job to publish it at that time.
+	cbPostSchedule = "post_schedule"
 )
 
 // HandleNewClientButton starts the "New Client" onboarding wizard, prompting
@@ -187,6 +204,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 
 	postState, ok := u.getPostWizard(chatID)
 	if !ok {
+		if handled, err := u.handleScheduleWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
 		return u.handleInstagramWizardText(ctx, chatID, text)
 	}
 	return true, u.handlePostWizardText(ctx, chatID, strings.TrimSpace(text), postState)
@@ -389,6 +409,13 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.startInstagramWizard(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbPostSchedule:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.startScheduleWizard(ctx, cb.ChatID, cb.TelegramUser, id)
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -615,6 +642,25 @@ func (u *BotUseCase) clearInstagramWizard(chatID int64) {
 	u.instagramWizardsMu.Lock()
 	defer u.instagramWizardsMu.Unlock()
 	delete(u.instagramWizards, chatID)
+}
+
+func (u *BotUseCase) setScheduleWizard(chatID int64, state *scheduleWizardState) {
+	u.scheduleWizardsMu.Lock()
+	defer u.scheduleWizardsMu.Unlock()
+	u.scheduleWizards[chatID] = state
+}
+
+func (u *BotUseCase) getScheduleWizard(chatID int64) (*scheduleWizardState, bool) {
+	u.scheduleWizardsMu.Lock()
+	defer u.scheduleWizardsMu.Unlock()
+	state, ok := u.scheduleWizards[chatID]
+	return state, ok
+}
+
+func (u *BotUseCase) clearScheduleWizard(chatID int64) {
+	u.scheduleWizardsMu.Lock()
+	defer u.scheduleWizardsMu.Unlock()
+	delete(u.scheduleWizards, chatID)
 }
 
 func (u *BotUseCase) setGeneratedPostIdeas(chatID int64, state *generatedPostIdeasState) {
@@ -1081,10 +1127,16 @@ func (u *BotUseCase) sendPostDraftWithImages(ctx context.Context, chatID int64, 
 
 	lastRows := deleteRow
 	if draft.Status != domain.PostDraftStatusPublished {
-		publishRow := []ports.InlineButton{
+		actionsRow := []ports.InlineButton{
 			{Text: i18n.T(lang, "button.publish_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublish, draft.ID)},
 		}
-		lastRows = append([][]ports.InlineButton{publishRow}, deleteRow...)
+		if draft.Status != domain.PostDraftStatusScheduled {
+			actionsRow = append(actionsRow, ports.InlineButton{
+				Text:         i18n.T(lang, "button.schedule_post"),
+				CallbackData: fmt.Sprintf("%s:%d", cbPostSchedule, draft.ID),
+			})
+		}
+		lastRows = append([][]ports.InlineButton{actionsRow}, deleteRow...)
 	}
 
 	for i, img := range images {
@@ -1221,6 +1273,80 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 	}
 
 	return u.tg.SendMessage(chatID, i18n.T(lang, "post.published", mediaID))
+}
+
+// startScheduleWizard begins the "Schedule Post" conversation for a saved
+// post draft, prompting for a future date/time in "YYYY-MM-DD HH:MM" format
+// (interpreted as UTC).
+func (u *BotUseCase) startScheduleWizard(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
+	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
+	if err != nil {
+		return u.replyPostNotFound(chatID, lang, err)
+	}
+
+	if draft.Status == domain.PostDraftStatusPublished {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.already_published"))
+	}
+	if draft.Status == domain.PostDraftStatusScheduled {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.already_scheduled"))
+	}
+	if u.jobs == nil {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.schedule_not_configured"))
+	}
+
+	u.setScheduleWizard(chatID, &scheduleWizardState{postDraftID: draft.ID, lang: lang})
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.schedule.prompt"))
+}
+
+// handleScheduleWizardText feeds free-text input into an in-progress
+// "Schedule Post" wizard, if one is active for the chat.
+func (u *BotUseCase) handleScheduleWizardText(ctx context.Context, chatID int64, text string) (handled bool, err error) {
+	state, ok := u.getScheduleWizard(chatID)
+	if !ok {
+		return false, nil
+	}
+
+	trimmed := strings.TrimSpace(text)
+	if strings.EqualFold(trimmed, "/cancel") {
+		u.clearScheduleWizard(chatID)
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
+	}
+
+	scheduledAt, parseErr := parseScheduleTime(trimmed)
+	if parseErr != nil {
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.schedule.invalid_format"))
+	}
+	if !scheduledAt.After(time.Now().UTC()) {
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.schedule.must_be_future"))
+	}
+
+	u.clearScheduleWizard(chatID)
+	return true, u.finishScheduleWizard(ctx, chatID, state, scheduledAt)
+}
+
+// parseScheduleTime accepts "YYYY-MM-DD HH:MM" (24h clock, UTC) as the
+// single supported schedule input format.
+func parseScheduleTime(text string) (time.Time, error) {
+	return time.Parse("2006-01-02 15:04", text)
+}
+
+// finishScheduleWizard transactionally marks the draft as scheduled and
+// enqueues a background job to publish it at scheduledAt (transactional
+// outbox pattern): the draft update and the job insert commit or roll back
+// together, so a crash between the two can never leave a "scheduled" draft
+// with no job behind it, or vice versa.
+func (u *BotUseCase) finishScheduleWizard(ctx context.Context, chatID int64, state *scheduleWizardState, scheduledAt time.Time) error {
+	err := u.postDrafts.Schedule(ctx, state.postDraftID, scheduledAt, chatID, func(ctx context.Context, tx *sql.Tx) (int64, error) {
+		return u.jobs.EnqueuePublishPost(ctx, tx, state.postDraftID, chatID, scheduledAt)
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrPostDraftNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(state.lang, "post.not_found"))
+		}
+		return fmt.Errorf("schedule post draft: %w", err)
+	}
+
+	return u.tg.SendMessage(chatID, i18n.T(state.lang, "post.scheduled", scheduledAt.Format("2006-01-02 15:04 UTC")))
 }
 
 // resolvePublicImageURL returns an HTTPS URL Meta's Graph API can fetch for

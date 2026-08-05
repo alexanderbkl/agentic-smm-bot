@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/jobs"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/llm"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/publisher"
@@ -60,6 +63,29 @@ func main() {
 		objectStorage = s3Storage
 	}
 
+	socialPublisher := publisher.NewInstagramAdapter(cfg.InstagramAPIVersion)
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Fatalf("get sql db from gorm: %v", err)
+	}
+
+	publishPostWorker := &jobs.PublishPostWorker{
+		Publisher:       socialPublisher,
+		PostDrafts:      postgres.NewPostDraftRepository(db),
+		GeneratedImages: postgres.NewGeneratedImageRepository(db),
+		Clients:         postgres.NewClientRepository(db),
+		Users:           postgres.NewUserRepository(db),
+		ObjectStorage:   objectStorage,
+		Telegram:        tg,
+	}
+
+	riverClient, err := jobs.NewClient(sqlDB, publishPostWorker)
+	if err != nil {
+		log.Fatalf("river client setup failed: %v", err)
+	}
+	jobEnqueuer := jobs.NewEnqueuer(riverClient)
+
 	useCase := application.NewBotUseCase(
 		tg,
 		postgres.NewHealthRepository(db),
@@ -71,9 +97,29 @@ func main() {
 		image.NewImageProviders(),
 		postgres.NewGeneratedImageRepository(db),
 		imageStore,
-		publisher.NewInstagramAdapter(cfg.InstagramAPIVersion),
+		socialPublisher,
 		objectStorage,
+		jobEnqueuer,
 	)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if riverClient != nil {
+		if err := riverClient.Start(ctx); err != nil {
+			log.Fatalf("river client start failed: %v", err)
+		}
+		defer func() {
+			// Use a background context for Stop since ctx may already be
+			// cancelled by the shutdown signal that triggered this defer.
+			stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := riverClient.Stop(stopCtx); err != nil {
+				log.Printf("river client stop failed: %v", err)
+			}
+		}()
+	}
+
 	updates := tg.Updates()
 
 	for update := range updates {

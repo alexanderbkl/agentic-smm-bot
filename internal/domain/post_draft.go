@@ -16,6 +16,9 @@ const (
 	// PostDraftStatusPublished marks a post draft that has been
 	// successfully published to a social platform (e.g. Instagram).
 	PostDraftStatusPublished = "published"
+	// PostDraftStatusScheduled marks a post draft that has been queued for
+	// later publishing via the background job queue (see internal/adapters/jobs).
+	PostDraftStatusScheduled = "scheduled"
 )
 
 type PostDraft struct {
@@ -29,4 +32,14 @@ type PostDraft struct {
 	Status      string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// ScheduledAt is the time at which a scheduled draft should be
+	// published, set only when Status is PostDraftStatusScheduled.
+	ScheduledAt *time.Time
+	// ScheduledChatID is the Telegram chat ID to notify once the
+	// background job has attempted to publish this draft, since the
+	// worker has no in-flight Telegram update to reply to.
+	ScheduledChatID *int64
+	// RiverJobID is the ID of the River job enqueued to publish this
+	// draft, if any.
+	RiverJobID *int64
 }

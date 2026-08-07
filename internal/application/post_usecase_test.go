@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -188,6 +189,46 @@ func (f *fakePostDraftRepository) UpdateStatus(ctx context.Context, id int64, st
 	return nil
 }
 
+func (f *fakePostDraftRepository) Schedule(ctx context.Context, id int64, scheduledAt time.Time, chatID int64, enqueue func(ctx context.Context, tx *sql.Tx) (int64, error)) error {
+	d, ok := f.draftsByID[id]
+	if !ok {
+		return domain.ErrPostDraftNotFound
+	}
+	jobID, err := enqueue(ctx, nil)
+	if err != nil {
+		return err
+	}
+	d.Status = domain.PostDraftStatusScheduled
+	scheduledAtCopy := scheduledAt
+	d.ScheduledAt = &scheduledAtCopy
+	d.ScheduledChatID = &chatID
+	d.RiverJobID = &jobID
+	return nil
+}
+
+// fakeJobEnqueuer is an in-memory ports.JobEnqueuer used by tests instead
+// of a real River client, recording enqueued jobs for assertions.
+type fakeJobEnqueuer struct {
+	nextID int64
+	calls  []fakeEnqueuedJob
+	err    error
+}
+
+type fakeEnqueuedJob struct {
+	postDraftID int64
+	chatID      int64
+	scheduledAt time.Time
+}
+
+func (f *fakeJobEnqueuer) EnqueuePublishPost(ctx context.Context, tx *sql.Tx, postDraftID, chatID int64, scheduledAt time.Time) (int64, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	f.nextID++
+	f.calls = append(f.calls, fakeEnqueuedJob{postDraftID: postDraftID, chatID: chatID, scheduledAt: scheduledAt})
+	return f.nextID, nil
+}
+
 type fakeGeneratedImageRepository struct {
 	imagesByID map[int64]*domain.GeneratedImage
 	nextID     int64
@@ -320,6 +361,7 @@ func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublishe
 		store,
 		publisher,
 		objectStorage,
+		&fakeJobEnqueuer{},
 	)
 
 	return uc, tg, clients, postDrafts, generatedImages, users, publisher, objectStorage
@@ -527,6 +569,115 @@ func TestPublishPostDraft_Success(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected a confirmation message to be sent")
+	}
+}
+
+func TestScheduleWizard_Success(t *testing.T) {
+	uc, _, clients, postDrafts, _, _ := newTestBotUseCase(t)
+	jobEnqueuer := &fakeJobEnqueuer{}
+	uc.jobs = jobEnqueuer
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	chatID := int64(100)
+	if err := uc.startScheduleWizard(ctx, chatID, tgUser, draft.ID); err != nil {
+		t.Fatalf("startScheduleWizard: %v", err)
+	}
+	if _, ok := uc.getScheduleWizard(chatID); !ok {
+		t.Fatalf("expected an active schedule wizard for chat %d", chatID)
+	}
+
+	handled, err := uc.HandleWizardText(ctx, chatID, "2099-01-31 18:00")
+	if err != nil {
+		t.Fatalf("HandleWizardText: %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected the schedule wizard to handle the date/time input")
+	}
+
+	if _, ok := uc.getScheduleWizard(chatID); ok {
+		t.Fatalf("expected the schedule wizard to be cleared after completion")
+	}
+
+	updated := postDrafts.draftsByID[draft.ID]
+	if updated.Status != domain.PostDraftStatusScheduled {
+		t.Fatalf("expected post draft status to be scheduled, got %q", updated.Status)
+	}
+	if updated.ScheduledAt == nil || updated.ScheduledAt.Format("2006-01-02 15:04") != "2099-01-31 18:00" {
+		t.Fatalf("expected scheduled_at to be set to the parsed time, got %v", updated.ScheduledAt)
+	}
+	if updated.ScheduledChatID == nil || *updated.ScheduledChatID != chatID {
+		t.Fatalf("expected scheduled_chat_id to be set to %d, got %v", chatID, updated.ScheduledChatID)
+	}
+	if updated.RiverJobID == nil {
+		t.Fatalf("expected river_job_id to be set")
+	}
+
+	if len(jobEnqueuer.calls) != 1 {
+		t.Fatalf("expected exactly one job to be enqueued, got %d", len(jobEnqueuer.calls))
+	}
+	if jobEnqueuer.calls[0].postDraftID != draft.ID {
+		t.Fatalf("expected enqueued job for post draft %d, got %d", draft.ID, jobEnqueuer.calls[0].postDraftID)
+	}
+	if jobEnqueuer.calls[0].chatID != chatID {
+		t.Fatalf("expected enqueued job for chat %d, got %d", chatID, jobEnqueuer.calls[0].chatID)
+	}
+}
+
+func TestScheduleWizard_RejectsPastTime(t *testing.T) {
+	uc, _, clients, postDrafts, _, _ := newTestBotUseCase(t)
+	jobEnqueuer := &fakeJobEnqueuer{}
+	uc.jobs = jobEnqueuer
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	chatID := int64(100)
+	if err := uc.startScheduleWizard(ctx, chatID, tgUser, draft.ID); err != nil {
+		t.Fatalf("startScheduleWizard: %v", err)
+	}
+
+	handled, err := uc.HandleWizardText(ctx, chatID, "2000-01-01 00:00")
+	if err != nil {
+		t.Fatalf("HandleWizardText: %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected the schedule wizard to handle the input")
+	}
+
+	if _, ok := uc.getScheduleWizard(chatID); !ok {
+		t.Fatalf("expected the schedule wizard to remain active after a rejected past time")
+	}
+	if len(jobEnqueuer.calls) != 0 {
+		t.Fatalf("expected no job to be enqueued for a past time, got %d", len(jobEnqueuer.calls))
+	}
+	if postDrafts.draftsByID[draft.ID].Status != domain.PostDraftStatusDraft {
+		t.Fatalf("expected post draft status to remain draft, got %q", postDrafts.draftsByID[draft.ID].Status)
 	}
 }
 

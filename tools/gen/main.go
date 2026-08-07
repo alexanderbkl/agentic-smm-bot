@@ -58,6 +58,12 @@ func main() {
 
 	tableModels := make([]interface{}, 0, len(tableList))
 	for _, tableName := range tableList {
+		if strings.HasPrefix(tableName, "river_") {
+			// River's own job-queue tables are managed exclusively through
+			// the riverqueue/river client library (via its typed Go API),
+			// not through gorm-gen generated queries, so skip them here.
+			continue
+		}
 		if tableName == "clients" {
 			// The clients table stores optional per-client Instagram
 			// credentials (instagram_account_id, instagram_access_token,
@@ -76,6 +82,13 @@ func main() {
 			// it NULL instead of inserting the zero value 0, which would
 			// violate the post_draft_id foreign key constraint.
 			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullablePostDraftIDField)))
+			continue
+		}
+		if tableName == "post_drafts" {
+			// post_drafts.scheduled_at/scheduled_chat_id/river_job_id are
+			// nullable: they're only set once a draft is scheduled for
+			// later publishing, not on every draft.
+			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullablePostDraftSchedulingFields)))
 			continue
 		}
 		tableModels = append(tableModels, g.GenerateModel(tableName))
@@ -114,6 +127,19 @@ func nullableInstagramFields(f gen.Field) gen.Field {
 // a saved post draft.
 func nullablePostDraftIDField(f gen.Field) gen.Field {
 	if f.ColumnName == "post_draft_id" {
+		f.Type = "*int64"
+	}
+	return f
+}
+
+// nullablePostDraftSchedulingFields renders post_drafts' nullable scheduling
+// columns as pointer types so repository code can tell "not scheduled" apart
+// from a real zero value.
+func nullablePostDraftSchedulingFields(f gen.Field) gen.Field {
+	switch f.ColumnName {
+	case "scheduled_at":
+		f.Type = "*time.Time"
+	case "scheduled_chat_id", "river_job_id":
 		f.Type = "*int64"
 	}
 	return f

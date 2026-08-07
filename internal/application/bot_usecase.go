@@ -82,6 +82,9 @@ type BotUseCase struct {
 	// with a clear error rather than trying to hand Meta a local file
 	// path it can't reach.
 	objectStorage ports.ObjectStorage
+	// jobs is optional: if nil, "Schedule Post" falls back to failing
+	// with a clear error rather than silently doing nothing.
+	jobs ports.JobEnqueuer
 
 	wizardsMu sync.Mutex
 	// wizards holds in-progress "New Client"/"Edit Client" conversations
@@ -98,6 +101,9 @@ type BotUseCase struct {
 
 	instagramWizardsMu sync.Mutex
 	instagramWizards   map[int64]*instagramWizardState
+
+	scheduleWizardsMu sync.Mutex
+	scheduleWizards   map[int64]*scheduleWizardState
 }
 
 func NewBotUseCase(
@@ -113,6 +119,7 @@ func NewBotUseCase(
 	imageStore *imagestore.Store,
 	publisher ports.SocialPublisher,
 	objectStorage ports.ObjectStorage,
+	jobs ports.JobEnqueuer,
 ) *BotUseCase {
 	return &BotUseCase{
 		tg:              tg,
@@ -128,10 +135,12 @@ func NewBotUseCase(
 		imageStore:      imageStore,
 		publisher:       publisher,
 		objectStorage:   objectStorage,
+		jobs:            jobs,
 		postWizards:     make(map[int64]*postWizardState),
 		postIdeas:       make(map[int64]*generatedPostIdeasState),
 
 		instagramWizards: make(map[int64]*instagramWizardState),
+		scheduleWizards:  make(map[int64]*scheduleWizardState),
 	}
 }
 

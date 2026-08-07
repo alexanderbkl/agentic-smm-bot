@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -398,6 +399,27 @@ func (f *fakeObjectStorage) UploadPublic(ctx context.Context, key string, data [
 	return f.publicURL, nil
 }
 
+type fakeVideoProvider struct {
+	asset *ports.GeneratedVideoAsset
+	err   error
+}
+
+func (f *fakeVideoProvider) Name() string { return ports.VideoProviderWan25 }
+
+func (f *fakeVideoProvider) GenerateVideo(ctx context.Context, req ports.VideoGenerationRequest) (*ports.GeneratedVideoAsset, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.asset != nil {
+		return f.asset, nil
+	}
+	return &ports.GeneratedVideoAsset{Data: []byte("fake-video-bytes"), ContentType: "video/mp4", Extension: ".mp4"}, nil
+}
+
+func formatVidGenPayload(imageID int64, provider string) string {
+	return fmt.Sprintf("%d:%s", imageID, provider)
+}
+
 // --- test setup --------------------------------------------------------------
 
 func newTestBotUseCase(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository, *fakeGeneratedVideoRepository) {
@@ -452,6 +474,15 @@ func writeTempImageFile(t *testing.T, dir string) string {
 	path := filepath.Join(dir, "test-image.png")
 	if err := os.WriteFile(path, []byte("fake-image-bytes"), 0o644); err != nil {
 		t.Fatalf("write temp image file: %v", err)
+	}
+	return path
+}
+
+func writeTempVideoFile(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "test-video.mp4")
+	if err := os.WriteFile(path, []byte("fake-video-bytes"), 0o644); err != nil {
+		t.Fatalf("write temp video file: %v", err)
 	}
 	return path
 }
@@ -563,6 +594,152 @@ func TestRemovePostDraft_DeletesDraftAndImages(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected at least one confirmation message to be sent")
+	}
+}
+
+func TestRemovePostDraft_DeletesDraftAndVideos(t *testing.T) {
+	uc, tg, clients, postDrafts, _, _, generatedVideos := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 4}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: "draft"}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	vidPath := writeTempVideoFile(t, tmpDir)
+	postDraftID := draft.ID
+	vid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: vidPath, Status: domain.VideoStatusSaved}
+	if err := generatedVideos.Create(ctx, vid); err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+
+	if err := uc.removePostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+		t.Fatalf("removePostDraft: %v", err)
+	}
+
+	if _, ok := postDrafts.draftsByID[draft.ID]; ok {
+		t.Fatalf("expected post draft to be deleted")
+	}
+	if _, ok := generatedVideos.videosByID[vid.ID]; ok {
+		t.Fatalf("expected generated video row to be deleted")
+	}
+	if _, err := os.Stat(vidPath); !os.IsNotExist(err) {
+		t.Fatalf("expected video file to be deleted from disk, stat err = %v", err)
+	}
+
+	found := false
+	for _, msg := range tg.messages {
+		if msg != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected at least one confirmation message to be sent")
+	}
+}
+
+func TestSendClientVideos_ListsVideos(t *testing.T) {
+	uc, tg, clients, _, _, _, generatedVideos := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 5}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	vidPath := writeTempVideoFile(t, t.TempDir())
+	vid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, FilePath: vidPath, Provider: ports.VideoProviderWan25, Status: domain.VideoStatusCached}
+	if err := generatedVideos.Create(ctx, vid); err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+
+	if err := uc.sendClientVideos(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("sendClientVideos: %v", err)
+	}
+
+	if tg.videos != 1 {
+		t.Fatalf("expected 1 video sent, got %d", tg.videos)
+	}
+}
+
+func TestSendClientVideos_NoneYet(t *testing.T) {
+	uc, tg, clients, _, _, _, _ := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 6}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	if err := uc.sendClientVideos(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("sendClientVideos: %v", err)
+	}
+
+	if tg.videos != 0 {
+		t.Fatalf("expected no videos sent, got %d", tg.videos)
+	}
+	if len(tg.messages) != 1 {
+		t.Fatalf("expected exactly one 'none yet' message, got %v", tg.messages)
+	}
+}
+
+func TestGenerateVideo_Success(t *testing.T) {
+	uc, tg, clients, _, generatedImages, _, generatedVideos := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 7}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	imgPath := writeTempImageFile(t, t.TempDir())
+	img := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, FilePath: imgPath, Status: domain.ImageStatusCached}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	uc.videoProviders[ports.VideoProviderWan25] = &fakeVideoProvider{}
+	uc.objectStorage = &fakeObjectStorage{publicURL: "https://example.com/image.png"}
+
+	payload := formatVidGenPayload(img.ID, ports.VideoProviderWan25)
+	if err := uc.generateVideo(ctx, 100, tgUser, payload); err != nil {
+		t.Fatalf("generateVideo: %v", err)
+	}
+
+	if tg.videos != 1 {
+		t.Fatalf("expected 1 video sent, got %d", tg.videos)
+	}
+	if len(generatedVideos.videosByID) != 1 {
+		t.Fatalf("expected 1 generated video row, got %d", len(generatedVideos.videosByID))
+	}
+	for _, v := range generatedVideos.videosByID {
+		if v.GeneratedImageID == nil || *v.GeneratedImageID != img.ID {
+			t.Fatalf("expected video to link back to source image %d, got %v", img.ID, v.GeneratedImageID)
+		}
+		if v.Status != domain.VideoStatusCached {
+			t.Fatalf("expected video status %q, got %q", domain.VideoStatusCached, v.Status)
+		}
+		if _, err := os.Stat(v.FilePath); err != nil {
+			t.Fatalf("expected video file to exist on disk: %v", err)
+		}
 	}
 }
 

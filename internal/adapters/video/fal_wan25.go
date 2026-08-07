@@ -37,6 +37,14 @@ const (
 	pollAttempts = 60
 )
 
+// downloadTimeout bounds the final video-download request. It is
+// intentionally much larger than the timeout used for the small JSON
+// submit/poll/fetch calls: a 5-10s clip at up to 1080p can be several MB,
+// and http.Client's Timeout covers the entire round trip including
+// reading the response body, so a short timeout risks aborting an
+// otherwise-successful download on a slow connection.
+const downloadTimeout = 3 * time.Minute
+
 // FalWan25Provider is the ports.VideoProvider adapter for fal.ai's Wan 2.5
 // image-to-video model. It implements fal.ai's queue REST contract
 // directly (submit -> poll status -> fetch result -> download), since
@@ -49,11 +57,14 @@ const (
 // adapters' blocking-call-inside-a-callback-handler pattern.
 type FalWan25Provider struct {
 	httpClient *http.Client
-	apiKey     string
-	model      string
-	resolution string
-	duration   string
-	baseURL    string
+	// downloadClient is used only for the final video download, which can
+	// take much longer than the small JSON submit/poll/fetch calls above.
+	downloadClient *http.Client
+	apiKey         string
+	model          string
+	resolution     string
+	duration       string
+	baseURL        string
 }
 
 // NewFalWan25Provider builds a FalWan25Provider from environment
@@ -76,12 +87,13 @@ func NewFalWan25Provider() *FalWan25Provider {
 		duration = "5"
 	}
 	return &FalWan25Provider{
-		httpClient: &http.Client{Timeout: 30 * time.Second},
-		apiKey:     os.Getenv("FAL_KEY"),
-		model:      model,
-		resolution: resolution,
-		duration:   duration,
-		baseURL:    defaultFalBaseURL,
+		httpClient:     &http.Client{Timeout: 30 * time.Second},
+		downloadClient: &http.Client{Timeout: downloadTimeout},
+		apiKey:         os.Getenv("FAL_KEY"),
+		model:          model,
+		resolution:     resolution,
+		duration:       duration,
+		baseURL:        defaultFalBaseURL,
 	}
 }
 
@@ -248,7 +260,7 @@ func (p *FalWan25Provider) download(ctx context.Context, videoURL string) ([]byt
 		return nil, "", fmt.Errorf("build wan 2.5 video download request: %w", err)
 	}
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.downloadClient.Do(httpReq)
 	if err != nil {
 		return nil, "", fmt.Errorf("download wan 2.5 video: %w", err)
 	}

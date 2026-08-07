@@ -17,6 +17,7 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/publisher"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/storage"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/telegram"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/video"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/config"
@@ -44,6 +45,11 @@ func main() {
 	imageStore, err := imagestore.NewStore(cfg.ImagesStorageDir)
 	if err != nil {
 		log.Fatalf("image store failed: %v", err)
+	}
+
+	videoStore, err := imagestore.NewStore(cfg.VideosStorageDir)
+	if err != nil {
+		log.Fatalf("video store failed: %v", err)
 	}
 
 	var objectStorage ports.ObjectStorage
@@ -97,6 +103,9 @@ func main() {
 		image.NewImageProviders(),
 		postgres.NewGeneratedImageRepository(db),
 		imageStore,
+		video.NewVideoProviders(),
+		postgres.NewGeneratedVideoRepository(db),
+		videoStore,
 		socialPublisher,
 		objectStorage,
 		jobEnqueuer,

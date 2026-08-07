@@ -2,6 +2,8 @@ package ports
 
 import (
 	"context"
+	"database/sql"
+	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 )
@@ -17,4 +19,13 @@ type PostDraftRepository interface {
 	// UpdateStatus sets the post draft's status (e.g. to
 	// domain.PostDraftStatusPublished after a successful publish).
 	UpdateStatus(ctx context.Context, id int64, status string) error
+	// Schedule transactionally marks the draft as
+	// domain.PostDraftStatusScheduled, records when it should be
+	// published and which chat to notify, and enqueues a background job
+	// to publish it via enqueue. enqueue is called with the same
+	// transaction used to persist the draft's scheduling fields, so the
+	// draft update and the job enqueue commit or roll back together
+	// (transactional outbox pattern): if enqueue returns an error, no
+	// change is persisted.
+	Schedule(ctx context.Context, id int64, scheduledAt time.Time, chatID int64, enqueue func(ctx context.Context, tx *sql.Tx) (jobID int64, err error)) error
 }

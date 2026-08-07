@@ -301,6 +301,71 @@ func (f *fakeGeneratedImageRepository) Delete(ctx context.Context, id int64) err
 	return nil
 }
 
+type fakeGeneratedVideoRepository struct {
+	videosByID map[int64]*domain.GeneratedVideo
+	nextID     int64
+	deleted    []int64
+}
+
+func newFakeGeneratedVideoRepository() *fakeGeneratedVideoRepository {
+	return &fakeGeneratedVideoRepository{videosByID: make(map[int64]*domain.GeneratedVideo)}
+}
+
+func (f *fakeGeneratedVideoRepository) Create(ctx context.Context, video *domain.GeneratedVideo) error {
+	f.nextID++
+	video.ID = f.nextID
+	stored := *video
+	f.videosByID[video.ID] = &stored
+	return nil
+}
+
+func (f *fakeGeneratedVideoRepository) FindByID(ctx context.Context, id int64) (*domain.GeneratedVideo, error) {
+	vid, ok := f.videosByID[id]
+	if !ok {
+		return nil, domain.ErrGeneratedVideoNotFound
+	}
+	return vid, nil
+}
+
+func (f *fakeGeneratedVideoRepository) ListByClientID(ctx context.Context, clientID int64) ([]domain.GeneratedVideo, error) {
+	var out []domain.GeneratedVideo
+	for _, vid := range f.videosByID {
+		if vid.ClientID == clientID {
+			out = append(out, *vid)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeGeneratedVideoRepository) ListByPostDraftID(ctx context.Context, postDraftID int64) ([]domain.GeneratedVideo, error) {
+	var out []domain.GeneratedVideo
+	for _, vid := range f.videosByID {
+		if vid.PostDraftID != nil && *vid.PostDraftID == postDraftID {
+			out = append(out, *vid)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeGeneratedVideoRepository) AttachToPostDraft(ctx context.Context, id int64, postDraftID int64) error {
+	vid, ok := f.videosByID[id]
+	if !ok {
+		return domain.ErrGeneratedVideoNotFound
+	}
+	vid.PostDraftID = &postDraftID
+	vid.Status = domain.VideoStatusSaved
+	return nil
+}
+
+func (f *fakeGeneratedVideoRepository) Delete(ctx context.Context, id int64) error {
+	if _, ok := f.videosByID[id]; !ok {
+		return domain.ErrGeneratedVideoNotFound
+	}
+	delete(f.videosByID, id)
+	f.deleted = append(f.deleted, id)
+	return nil
+}
+
 type fakeLLMProvider struct{}
 
 func (fakeLLMProvider) GeneratePostIdeas(ctx context.Context, req ports.PostIdeasRequest) (*ports.PostIdeasResponse, error) {
@@ -335,18 +400,22 @@ func (f *fakeObjectStorage) UploadPublic(ctx context.Context, key string, data [
 
 // --- test setup --------------------------------------------------------------
 
-func newTestBotUseCase(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository) {
+func newTestBotUseCase(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository, *fakeGeneratedVideoRepository) {
 	t.Helper()
-	uc, tg, clients, postDrafts, generatedImages, users, _, _ := newTestBotUseCaseWithPublisher(t, nil, nil)
-	return uc, tg, clients, postDrafts, generatedImages, users
+	uc, tg, clients, postDrafts, generatedImages, users, _, _, generatedVideos := newTestBotUseCaseWithPublisher(t, nil, nil)
+	return uc, tg, clients, postDrafts, generatedImages, users, generatedVideos
 }
 
-func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublisher, objectStorage ports.ObjectStorage) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository, ports.SocialPublisher, ports.ObjectStorage) {
+func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublisher, objectStorage ports.ObjectStorage) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository, ports.SocialPublisher, ports.ObjectStorage, *fakeGeneratedVideoRepository) {
 	t.Helper()
 
 	store, err := imagestore.NewStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("new image store: %v", err)
+	}
+	videoStore, err := imagestore.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new video store: %v", err)
 	}
 
 	tg := &fakeTelegramSender{}
@@ -354,6 +423,7 @@ func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublishe
 	clients := newFakeClientRepository()
 	postDrafts := newFakePostDraftRepository()
 	generatedImages := newFakeGeneratedImageRepository()
+	generatedVideos := newFakeGeneratedVideoRepository()
 
 	uc := NewBotUseCase(
 		tg,
@@ -366,12 +436,15 @@ func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublishe
 		map[string]ports.ImageProvider{},
 		generatedImages,
 		store,
+		map[string]ports.VideoProvider{},
+		generatedVideos,
+		videoStore,
 		publisher,
 		objectStorage,
 		&fakeJobEnqueuer{},
 	)
 
-	return uc, tg, clients, postDrafts, generatedImages, users, publisher, objectStorage
+	return uc, tg, clients, postDrafts, generatedImages, users, publisher, objectStorage, generatedVideos
 }
 
 func writeTempImageFile(t *testing.T, dir string) string {
@@ -386,7 +459,7 @@ func writeTempImageFile(t *testing.T, dir string) string {
 // --- tests -------------------------------------------------------------------
 
 func TestSendClientPosts_NoneYet(t *testing.T) {
-	uc, tg, clients, _, _, users := newTestBotUseCase(t)
+	uc, tg, clients, _, _, users, _ := newTestBotUseCase(t)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 1}
 
@@ -408,7 +481,7 @@ func TestSendClientPosts_NoneYet(t *testing.T) {
 }
 
 func TestSendClientPosts_ListsDraftsAndImages(t *testing.T) {
-	uc, tg, clients, postDrafts, generatedImages, _ := newTestBotUseCase(t)
+	uc, tg, clients, postDrafts, generatedImages, _, _ := newTestBotUseCase(t)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 2}
 
@@ -444,7 +517,7 @@ func TestSendClientPosts_ListsDraftsAndImages(t *testing.T) {
 }
 
 func TestRemovePostDraft_DeletesDraftAndImages(t *testing.T) {
-	uc, tg, clients, postDrafts, generatedImages, _ := newTestBotUseCase(t)
+	uc, tg, clients, postDrafts, generatedImages, _, _ := newTestBotUseCase(t)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 3}
 
@@ -494,7 +567,7 @@ func TestRemovePostDraft_DeletesDraftAndImages(t *testing.T) {
 }
 
 func TestRemovePostDraft_NotOwnedByUser(t *testing.T) {
-	uc, _, clients, postDrafts, _, _ := newTestBotUseCase(t)
+	uc, _, clients, postDrafts, _, _, _ := newTestBotUseCase(t)
 	ctx := context.Background()
 	owner := TelegramUser{TelegramID: 10}
 	intruder := TelegramUser{TelegramID: 11}
@@ -527,7 +600,7 @@ func TestRemovePostDraft_NotOwnedByUser(t *testing.T) {
 func TestPublishPostDraft_Success(t *testing.T) {
 	fakePub := &fakePublisher{mediaID: "ig_media_123"}
 	fakeStorage := &fakeObjectStorage{publicURL: "https://cdn.example.com/post-drafts/1/img.png"}
-	uc, tg, clients, postDrafts, generatedImages, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
+	uc, tg, clients, postDrafts, generatedImages, _, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 1}
 
@@ -580,7 +653,7 @@ func TestPublishPostDraft_Success(t *testing.T) {
 }
 
 func TestScheduleWizard_Success(t *testing.T) {
-	uc, _, clients, postDrafts, _, _ := newTestBotUseCase(t)
+	uc, _, clients, postDrafts, _, _, _ := newTestBotUseCase(t)
 	jobEnqueuer := &fakeJobEnqueuer{}
 	uc.jobs = jobEnqueuer
 	ctx := context.Background()
@@ -645,7 +718,7 @@ func TestScheduleWizard_Success(t *testing.T) {
 }
 
 func TestScheduleWizard_RejectsPastTime(t *testing.T) {
-	uc, _, clients, postDrafts, _, _ := newTestBotUseCase(t)
+	uc, _, clients, postDrafts, _, _, _ := newTestBotUseCase(t)
 	jobEnqueuer := &fakeJobEnqueuer{}
 	uc.jobs = jobEnqueuer
 	ctx := context.Background()
@@ -690,7 +763,7 @@ func TestScheduleWizard_RejectsPastTime(t *testing.T) {
 
 func TestPublishPostDraft_MissingCredentials(t *testing.T) {
 	fakePub := &fakePublisher{mediaID: "ig_media_123"}
-	uc, _, clients, postDrafts, generatedImages, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, nil)
+	uc, _, clients, postDrafts, generatedImages, _, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, nil)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 1}
 
@@ -729,7 +802,7 @@ func TestPublishPostDraft_MissingCredentials(t *testing.T) {
 func TestInstagramWizard_ConnectsCredentialsAndEnablesPublish(t *testing.T) {
 	fakePub := &fakePublisher{mediaID: "ig_media_123"}
 	fakeStorage := &fakeObjectStorage{publicURL: "https://cdn.example.com/post-drafts/1/img.png"}
-	uc, tg, clients, postDrafts, generatedImages, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
+	uc, tg, clients, postDrafts, generatedImages, _, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 1}
 

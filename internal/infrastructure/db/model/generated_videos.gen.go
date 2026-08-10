@@ -6,6 +6,8 @@ package model
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 const TableNameGeneratedVideo = "generated_videos"
@@ -22,8 +24,9 @@ type GeneratedVideo struct {
 	Prompt           string    `gorm:"column:prompt;not null" json:"prompt"`
 	FilePath         string    `gorm:"column:file_path;not null" json:"file_path"`
 	Status           string    `gorm:"column:status;not null;default:cached" json:"status"`
-	CreatedAt        time.Time `gorm:"column:created_at;not null;default:now()" json:"created_at"`
-	UpdatedAt        time.Time `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	CreatedAt        time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	UpdatedAt        time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	DeletedAt        gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
 }
 
 // TableName GeneratedVideo's table name

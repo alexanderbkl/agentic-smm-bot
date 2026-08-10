@@ -592,6 +592,10 @@ func (u *BotUseCase) removeClient(ctx context.Context, chatID int64, tgUser Tele
 		return u.replyClientNotFound(chatID, lang, err)
 	}
 
+	if err := u.removeClientAssets(ctx, client.ID); err != nil {
+		return fmt.Errorf("remove client assets: %w", err)
+	}
+
 	if err := u.clients.Delete(ctx, client.ID); err != nil {
 		return fmt.Errorf("delete client: %w", err)
 	}
@@ -1425,17 +1429,14 @@ func (u *BotUseCase) sendPostRemoveConfirmation(ctx context.Context, chatID int6
 	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "post.remove_confirm"), rows)
 }
 
-// removePostDraft deletes a post draft along with every generated image
-// and video attached to it, removing both the generated_images/
-// generated_videos DB rows and their files on disk before deleting the
-// post_drafts row itself.
-func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
-	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
-	if err != nil {
-		return u.replyPostNotFound(chatID, lang, err)
-	}
-
-	images, err := u.generatedImages.ListByPostDraftID(ctx, draft.ID)
+// deletePostDraftAssets deletes every generated image and video attached to
+// the given post draft, removing both the generated_images/
+// generated_videos DB rows and their files on disk. The draft row itself is
+// left untouched: callers that only remove a single draft (removePostDraft)
+// delete it right after, while callers cascading through every draft owned
+// by a client (removeClientAssets) delete each draft as they go.
+func (u *BotUseCase) deletePostDraftAssets(ctx context.Context, postDraftID int64) error {
+	images, err := u.generatedImages.ListByPostDraftID(ctx, postDraftID)
 	if err != nil {
 		return fmt.Errorf("list images for post draft: %w", err)
 	}
@@ -1449,7 +1450,7 @@ func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser T
 		}
 	}
 
-	videos, err := u.generatedVideos.ListByPostDraftID(ctx, draft.ID)
+	videos, err := u.generatedVideos.ListByPostDraftID(ctx, postDraftID)
 	if err != nil {
 		return fmt.Errorf("list videos for post draft: %w", err)
 	}
@@ -1461,6 +1462,23 @@ func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser T
 		if err := imagestore.Delete(vid.FilePath); err != nil {
 			return fmt.Errorf("delete generated video file: %w", err)
 		}
+	}
+
+	return nil
+}
+
+// removePostDraft deletes a post draft along with every generated image
+// and video attached to it, removing both the generated_images/
+// generated_videos DB rows and their files on disk before deleting the
+// post_drafts row itself.
+func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
+	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
+	if err != nil {
+		return u.replyPostNotFound(chatID, lang, err)
+	}
+
+	if err := u.deletePostDraftAssets(ctx, draft.ID); err != nil {
+		return err
 	}
 
 	if err := u.postDrafts.Delete(ctx, draft.ID); err != nil {
@@ -1475,6 +1493,63 @@ func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser T
 	}
 
 	return u.sendClientPosts(ctx, chatID, tgUser, draft.ClientID)
+}
+
+// removeClientAssets deletes every post draft owned by clientID (including
+// each draft's attached generated images/videos and their on-disk files,
+// via deletePostDraftAssets), then removes any remaining images/videos
+// belonging to the client that were never attached to a post draft (e.g.
+// left in the wizard's "cached" state without being kept or discarded).
+//
+// It exists so that removing a client doesn't leave orphaned rows/files
+// behind: since clients are already soft-deleted (see the clients.deleted_at
+// column), removing one no longer triggers the database's
+// ON DELETE CASCADE, which would otherwise have cleaned up its post drafts,
+// images, and videos automatically.
+func (u *BotUseCase) removeClientAssets(ctx context.Context, clientID int64) error {
+	drafts, err := u.postDrafts.ListByClientID(ctx, clientID)
+	if err != nil {
+		return fmt.Errorf("list post drafts for client: %w", err)
+	}
+
+	for _, draft := range drafts {
+		if err := u.deletePostDraftAssets(ctx, draft.ID); err != nil {
+			return err
+		}
+		if err := u.postDrafts.Delete(ctx, draft.ID); err != nil && !errors.Is(err, domain.ErrPostDraftNotFound) {
+			return fmt.Errorf("delete post draft: %w", err)
+		}
+	}
+
+	images, err := u.generatedImages.ListByClientID(ctx, clientID)
+	if err != nil {
+		return fmt.Errorf("list images for client: %w", err)
+	}
+
+	for _, img := range images {
+		if err := u.generatedImages.Delete(ctx, img.ID); err != nil && !errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return fmt.Errorf("delete generated image: %w", err)
+		}
+		if err := imagestore.Delete(img.FilePath); err != nil {
+			return fmt.Errorf("delete generated image file: %w", err)
+		}
+	}
+
+	videos, err := u.generatedVideos.ListByClientID(ctx, clientID)
+	if err != nil {
+		return fmt.Errorf("list videos for client: %w", err)
+	}
+
+	for _, vid := range videos {
+		if err := u.generatedVideos.Delete(ctx, vid.ID); err != nil && !errors.Is(err, domain.ErrGeneratedVideoNotFound) {
+			return fmt.Errorf("delete generated video: %w", err)
+		}
+		if err := imagestore.Delete(vid.FilePath); err != nil {
+			return fmt.Errorf("delete generated video file: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // publishPostDraft publishes a saved post draft's first attached image to

@@ -647,6 +647,89 @@ func TestRemovePostDraft_DeletesDraftAndVideos(t *testing.T) {
 	}
 }
 
+func TestRemoveClient_CascadesPostDraftsImagesAndVideos(t *testing.T) {
+	uc, tg, clients, postDrafts, generatedImages, _, generatedVideos := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 6}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: "draft"}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	postDraftID := draft.ID
+
+	tmpDir := t.TempDir()
+	attachedImgPath := writeTempImageFile(t, tmpDir)
+	attachedImg := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: attachedImgPath, Status: domain.ImageStatusSaved}
+	if err := generatedImages.Create(ctx, attachedImg); err != nil {
+		t.Fatalf("create attached image: %v", err)
+	}
+
+	attachedVidPath := writeTempVideoFile(t, tmpDir)
+	attachedVid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: attachedVidPath, Status: domain.VideoStatusSaved}
+	if err := generatedVideos.Create(ctx, attachedVid); err != nil {
+		t.Fatalf("create attached video: %v", err)
+	}
+
+	// Orphan image/video: generated for the client but never attached to a
+	// post draft (e.g. still "cached"), which should also be cleaned up
+	// when the whole client is removed, not just when a post is removed.
+	orphanImgPath := writeTempImageFile(t, tmpDir)
+	orphanImg := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, FilePath: orphanImgPath, Status: domain.ImageStatusCached}
+	if err := generatedImages.Create(ctx, orphanImg); err != nil {
+		t.Fatalf("create orphan image: %v", err)
+	}
+
+	orphanVidPath := writeTempVideoFile(t, tmpDir)
+	orphanVid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, FilePath: orphanVidPath, Status: domain.VideoStatusCached}
+	if err := generatedVideos.Create(ctx, orphanVid); err != nil {
+		t.Fatalf("create orphan video: %v", err)
+	}
+
+	if err := uc.removeClient(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("removeClient: %v", err)
+	}
+
+	if _, ok := clients.clientsByID[client.ID]; ok {
+		t.Fatalf("expected client to be deleted")
+	}
+	if _, ok := postDrafts.draftsByID[draft.ID]; ok {
+		t.Fatalf("expected post draft to be deleted")
+	}
+	for _, img := range []*domain.GeneratedImage{attachedImg, orphanImg} {
+		if _, ok := generatedImages.imagesByID[img.ID]; ok {
+			t.Fatalf("expected generated image %d row to be deleted", img.ID)
+		}
+	}
+	for _, vid := range []*domain.GeneratedVideo{attachedVid, orphanVid} {
+		if _, ok := generatedVideos.videosByID[vid.ID]; ok {
+			t.Fatalf("expected generated video %d row to be deleted", vid.ID)
+		}
+	}
+	for _, path := range []string{attachedImgPath, attachedVidPath, orphanImgPath, orphanVidPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("expected file %s to be deleted from disk, stat err = %v", path, err)
+		}
+	}
+
+	found := false
+	for _, msg := range tg.messages {
+		if msg != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected at least one confirmation message to be sent")
+	}
+}
+
 func TestSendClientVideos_ListsVideos(t *testing.T) {
 	uc, tg, clients, _, _, _, generatedVideos := newTestBotUseCase(t)
 	ctx := context.Background()

@@ -26,7 +26,14 @@ type Config struct {
 	XAIKey           string
 	XAIModel         string
 	DalleModel       string
+	DalleImageSize   string
 	ImagesStorageDir string
+
+	FalAPIKey          string
+	WanVideoModel      string
+	WanVideoResolution string
+	WanVideoDuration   string
+	VideosStorageDir   string
 
 	InstagramAPIVersion string
 
@@ -60,7 +67,23 @@ func Load() Config {
 		XAIKey:           getenv("XAI_API_KEY", ""),
 		XAIModel:         getenv("XAI_MODEL", "grok-3"),
 		DalleModel:       getenv("DALLE_MODEL", "dall-e-3"),
+		// DalleImageSize defaults to the original square "1024x1024" to
+		// keep existing behavior/cost unchanged. Set DALLE_IMAGE_SIZE to
+		// the portrait "1024x1792" if you plan to generate Wan 2.5
+		// videos from these images: Wan 2.5's image-to-video endpoint has
+		// no aspect_ratio input, so a 9:16 Reel/Short requires a portrait
+		// base image.
+		DalleImageSize:   getenv("DALLE_IMAGE_SIZE", "1024x1024"),
 		ImagesStorageDir: getenv("IMAGES_STORAGE_DIR", "../images"),
+
+		FalAPIKey: getenv("FAL_KEY", ""),
+		// WanVideoModel is fal.ai's Wan 2.5 image-to-video model endpoint id.
+		WanVideoModel: getenv("WAN_VIDEO_MODEL", "fal-ai/wan-25-preview/image-to-video"),
+		// WanVideoResolution is one of "480p" | "720p" | "1080p".
+		WanVideoResolution: getenv("WAN_VIDEO_RESOLUTION", "720p"),
+		// WanVideoDuration is one of "5" | "10" (seconds).
+		WanVideoDuration: getenv("WAN_VIDEO_DURATION", "5"),
+		VideosStorageDir: getenv("VIDEOS_STORAGE_DIR", "../videos"),
 
 		InstagramAPIVersion: getenv("INSTAGRAM_API_VERSION", "v19.0"),
 

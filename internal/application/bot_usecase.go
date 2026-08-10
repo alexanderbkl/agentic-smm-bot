@@ -77,6 +77,9 @@ type BotUseCase struct {
 	imageProviders  map[string]ports.ImageProvider
 	generatedImages ports.GeneratedImageRepository
 	imageStore      *imagestore.Store
+	videoProviders  map[string]ports.VideoProvider
+	generatedVideos ports.GeneratedVideoRepository
+	videoStore      *imagestore.Store
 	publisher       ports.SocialPublisher
 	// objectStorage is optional: if nil, publishing falls back to failing
 	// with a clear error rather than trying to hand Meta a local file
@@ -117,6 +120,9 @@ func NewBotUseCase(
 	imageProviders map[string]ports.ImageProvider,
 	generatedImages ports.GeneratedImageRepository,
 	imageStore *imagestore.Store,
+	videoProviders map[string]ports.VideoProvider,
+	generatedVideos ports.GeneratedVideoRepository,
+	videoStore *imagestore.Store,
 	publisher ports.SocialPublisher,
 	objectStorage ports.ObjectStorage,
 	jobs ports.JobEnqueuer,
@@ -133,6 +139,9 @@ func NewBotUseCase(
 		imageProviders:  imageProviders,
 		generatedImages: generatedImages,
 		imageStore:      imageStore,
+		videoProviders:  videoProviders,
+		generatedVideos: generatedVideos,
+		videoStore:      videoStore,
 		publisher:       publisher,
 		objectStorage:   objectStorage,
 		jobs:            jobs,

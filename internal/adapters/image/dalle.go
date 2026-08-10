@@ -21,6 +21,7 @@ type DALLEProvider struct {
 	httpClient *http.Client
 	apiKey     string
 	model      string
+	size       string
 }
 
 func NewDALLEProvider() *DALLEProvider {
@@ -28,10 +29,22 @@ func NewDALLEProvider() *DALLEProvider {
 	if model == "" {
 		model = "dall-e-3"
 	}
+	// DALLE_IMAGE_SIZE defaults to the original square "1024x1024" to keep
+	// existing behavior/cost unchanged. Set it to the portrait
+	// "1024x1792" if you plan to feed generated images into the Wan 2.5
+	// image-to-video adapter (internal/adapters/video): Wan 2.5's
+	// image-to-video endpoint has no aspect_ratio input, it simply
+	// inherits the source image's own aspect ratio, so a 9:16 Reel/Short
+	// requires a portrait base image.
+	size := os.Getenv("DALLE_IMAGE_SIZE")
+	if size == "" {
+		size = "1024x1024"
+	}
 	return &DALLEProvider{
 		httpClient: &http.Client{},
 		apiKey:     os.Getenv("OPENAI_API_KEY"),
 		model:      model,
+		size:       size,
 	}
 }
 
@@ -48,7 +61,7 @@ func (p *DALLEProvider) GenerateImage(ctx context.Context, req ports.ImageGenera
 		"model":  p.model,
 		"prompt": req.Prompt,
 		"n":      1,
-		"size":   "1024x1024",
+		"size":   p.size,
 	}
 
 	payload, err := json.Marshal(body)

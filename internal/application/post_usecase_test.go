@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,6 +20,7 @@ import (
 type fakeTelegramSender struct {
 	messages []string
 	photos   int
+	videos   int
 }
 
 func (f *fakeTelegramSender) SendMessage(chatID int64, text string) error {
@@ -38,6 +40,12 @@ func (f *fakeTelegramSender) SendMessageWithInlineKeyboard(chatID int64, text st
 
 func (f *fakeTelegramSender) SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	f.photos++
+	f.messages = append(f.messages, caption)
+	return nil
+}
+
+func (f *fakeTelegramSender) SendVideoWithInlineKeyboard(chatID int64, video []byte, filename string, caption string, rows [][]ports.InlineButton) error {
+	f.videos++
 	f.messages = append(f.messages, caption)
 	return nil
 }
@@ -294,6 +302,71 @@ func (f *fakeGeneratedImageRepository) Delete(ctx context.Context, id int64) err
 	return nil
 }
 
+type fakeGeneratedVideoRepository struct {
+	videosByID map[int64]*domain.GeneratedVideo
+	nextID     int64
+	deleted    []int64
+}
+
+func newFakeGeneratedVideoRepository() *fakeGeneratedVideoRepository {
+	return &fakeGeneratedVideoRepository{videosByID: make(map[int64]*domain.GeneratedVideo)}
+}
+
+func (f *fakeGeneratedVideoRepository) Create(ctx context.Context, video *domain.GeneratedVideo) error {
+	f.nextID++
+	video.ID = f.nextID
+	stored := *video
+	f.videosByID[video.ID] = &stored
+	return nil
+}
+
+func (f *fakeGeneratedVideoRepository) FindByID(ctx context.Context, id int64) (*domain.GeneratedVideo, error) {
+	vid, ok := f.videosByID[id]
+	if !ok {
+		return nil, domain.ErrGeneratedVideoNotFound
+	}
+	return vid, nil
+}
+
+func (f *fakeGeneratedVideoRepository) ListByClientID(ctx context.Context, clientID int64) ([]domain.GeneratedVideo, error) {
+	var out []domain.GeneratedVideo
+	for _, vid := range f.videosByID {
+		if vid.ClientID == clientID {
+			out = append(out, *vid)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeGeneratedVideoRepository) ListByPostDraftID(ctx context.Context, postDraftID int64) ([]domain.GeneratedVideo, error) {
+	var out []domain.GeneratedVideo
+	for _, vid := range f.videosByID {
+		if vid.PostDraftID != nil && *vid.PostDraftID == postDraftID {
+			out = append(out, *vid)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeGeneratedVideoRepository) AttachToPostDraft(ctx context.Context, id int64, postDraftID int64) error {
+	vid, ok := f.videosByID[id]
+	if !ok {
+		return domain.ErrGeneratedVideoNotFound
+	}
+	vid.PostDraftID = &postDraftID
+	vid.Status = domain.VideoStatusSaved
+	return nil
+}
+
+func (f *fakeGeneratedVideoRepository) Delete(ctx context.Context, id int64) error {
+	if _, ok := f.videosByID[id]; !ok {
+		return domain.ErrGeneratedVideoNotFound
+	}
+	delete(f.videosByID, id)
+	f.deleted = append(f.deleted, id)
+	return nil
+}
+
 type fakeLLMProvider struct{}
 
 func (fakeLLMProvider) GeneratePostIdeas(ctx context.Context, req ports.PostIdeasRequest) (*ports.PostIdeasResponse, error) {
@@ -326,20 +399,45 @@ func (f *fakeObjectStorage) UploadPublic(ctx context.Context, key string, data [
 	return f.publicURL, nil
 }
 
-// --- test setup --------------------------------------------------------------
-
-func newTestBotUseCase(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository) {
-	t.Helper()
-	uc, tg, clients, postDrafts, generatedImages, users, _, _ := newTestBotUseCaseWithPublisher(t, nil, nil)
-	return uc, tg, clients, postDrafts, generatedImages, users
+type fakeVideoProvider struct {
+	asset *ports.GeneratedVideoAsset
+	err   error
 }
 
-func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublisher, objectStorage ports.ObjectStorage) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository, ports.SocialPublisher, ports.ObjectStorage) {
+func (f *fakeVideoProvider) Name() string { return ports.VideoProviderWan25 }
+
+func (f *fakeVideoProvider) GenerateVideo(ctx context.Context, req ports.VideoGenerationRequest) (*ports.GeneratedVideoAsset, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.asset != nil {
+		return f.asset, nil
+	}
+	return &ports.GeneratedVideoAsset{Data: []byte("fake-video-bytes"), ContentType: "video/mp4", Extension: ".mp4"}, nil
+}
+
+func formatVidGenPayload(imageID int64, provider string) string {
+	return fmt.Sprintf("%d:%s", imageID, provider)
+}
+
+// --- test setup --------------------------------------------------------------
+
+func newTestBotUseCase(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository, *fakeGeneratedVideoRepository) {
+	t.Helper()
+	uc, tg, clients, postDrafts, generatedImages, users, _, _, generatedVideos := newTestBotUseCaseWithPublisher(t, nil, nil)
+	return uc, tg, clients, postDrafts, generatedImages, users, generatedVideos
+}
+
+func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublisher, objectStorage ports.ObjectStorage) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository, ports.SocialPublisher, ports.ObjectStorage, *fakeGeneratedVideoRepository) {
 	t.Helper()
 
 	store, err := imagestore.NewStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("new image store: %v", err)
+	}
+	videoStore, err := imagestore.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new video store: %v", err)
 	}
 
 	tg := &fakeTelegramSender{}
@@ -347,6 +445,7 @@ func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublishe
 	clients := newFakeClientRepository()
 	postDrafts := newFakePostDraftRepository()
 	generatedImages := newFakeGeneratedImageRepository()
+	generatedVideos := newFakeGeneratedVideoRepository()
 
 	uc := NewBotUseCase(
 		tg,
@@ -359,12 +458,15 @@ func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublishe
 		map[string]ports.ImageProvider{},
 		generatedImages,
 		store,
+		map[string]ports.VideoProvider{},
+		generatedVideos,
+		videoStore,
 		publisher,
 		objectStorage,
 		&fakeJobEnqueuer{},
 	)
 
-	return uc, tg, clients, postDrafts, generatedImages, users, publisher, objectStorage
+	return uc, tg, clients, postDrafts, generatedImages, users, publisher, objectStorage, generatedVideos
 }
 
 func writeTempImageFile(t *testing.T, dir string) string {
@@ -376,10 +478,19 @@ func writeTempImageFile(t *testing.T, dir string) string {
 	return path
 }
 
+func writeTempVideoFile(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "test-video.mp4")
+	if err := os.WriteFile(path, []byte("fake-video-bytes"), 0o644); err != nil {
+		t.Fatalf("write temp video file: %v", err)
+	}
+	return path
+}
+
 // --- tests -------------------------------------------------------------------
 
 func TestSendClientPosts_NoneYet(t *testing.T) {
-	uc, tg, clients, _, _, users := newTestBotUseCase(t)
+	uc, tg, clients, _, _, users, _ := newTestBotUseCase(t)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 1}
 
@@ -401,7 +512,7 @@ func TestSendClientPosts_NoneYet(t *testing.T) {
 }
 
 func TestSendClientPosts_ListsDraftsAndImages(t *testing.T) {
-	uc, tg, clients, postDrafts, generatedImages, _ := newTestBotUseCase(t)
+	uc, tg, clients, postDrafts, generatedImages, _, _ := newTestBotUseCase(t)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 2}
 
@@ -437,7 +548,7 @@ func TestSendClientPosts_ListsDraftsAndImages(t *testing.T) {
 }
 
 func TestRemovePostDraft_DeletesDraftAndImages(t *testing.T) {
-	uc, tg, clients, postDrafts, generatedImages, _ := newTestBotUseCase(t)
+	uc, tg, clients, postDrafts, generatedImages, _, _ := newTestBotUseCase(t)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 3}
 
@@ -486,8 +597,154 @@ func TestRemovePostDraft_DeletesDraftAndImages(t *testing.T) {
 	}
 }
 
+func TestRemovePostDraft_DeletesDraftAndVideos(t *testing.T) {
+	uc, tg, clients, postDrafts, _, _, generatedVideos := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 4}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: "draft"}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	vidPath := writeTempVideoFile(t, tmpDir)
+	postDraftID := draft.ID
+	vid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: vidPath, Status: domain.VideoStatusSaved}
+	if err := generatedVideos.Create(ctx, vid); err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+
+	if err := uc.removePostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+		t.Fatalf("removePostDraft: %v", err)
+	}
+
+	if _, ok := postDrafts.draftsByID[draft.ID]; ok {
+		t.Fatalf("expected post draft to be deleted")
+	}
+	if _, ok := generatedVideos.videosByID[vid.ID]; ok {
+		t.Fatalf("expected generated video row to be deleted")
+	}
+	if _, err := os.Stat(vidPath); !os.IsNotExist(err) {
+		t.Fatalf("expected video file to be deleted from disk, stat err = %v", err)
+	}
+
+	found := false
+	for _, msg := range tg.messages {
+		if msg != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected at least one confirmation message to be sent")
+	}
+}
+
+func TestSendClientVideos_ListsVideos(t *testing.T) {
+	uc, tg, clients, _, _, _, generatedVideos := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 5}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	vidPath := writeTempVideoFile(t, t.TempDir())
+	vid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, FilePath: vidPath, Provider: ports.VideoProviderWan25, Status: domain.VideoStatusCached}
+	if err := generatedVideos.Create(ctx, vid); err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+
+	if err := uc.sendClientVideos(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("sendClientVideos: %v", err)
+	}
+
+	if tg.videos != 1 {
+		t.Fatalf("expected 1 video sent, got %d", tg.videos)
+	}
+}
+
+func TestSendClientVideos_NoneYet(t *testing.T) {
+	uc, tg, clients, _, _, _, _ := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 6}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	if err := uc.sendClientVideos(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("sendClientVideos: %v", err)
+	}
+
+	if tg.videos != 0 {
+		t.Fatalf("expected no videos sent, got %d", tg.videos)
+	}
+	if len(tg.messages) != 1 {
+		t.Fatalf("expected exactly one 'none yet' message, got %v", tg.messages)
+	}
+}
+
+func TestGenerateVideo_Success(t *testing.T) {
+	uc, tg, clients, _, generatedImages, _, generatedVideos := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 7}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	imgPath := writeTempImageFile(t, t.TempDir())
+	img := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, FilePath: imgPath, Status: domain.ImageStatusCached}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	uc.videoProviders[ports.VideoProviderWan25] = &fakeVideoProvider{}
+	uc.objectStorage = &fakeObjectStorage{publicURL: "https://example.com/image.png"}
+
+	payload := formatVidGenPayload(img.ID, ports.VideoProviderWan25)
+	if err := uc.generateVideo(ctx, 100, tgUser, payload); err != nil {
+		t.Fatalf("generateVideo: %v", err)
+	}
+
+	if tg.videos != 1 {
+		t.Fatalf("expected 1 video sent, got %d", tg.videos)
+	}
+	if len(generatedVideos.videosByID) != 1 {
+		t.Fatalf("expected 1 generated video row, got %d", len(generatedVideos.videosByID))
+	}
+	for _, v := range generatedVideos.videosByID {
+		if v.GeneratedImageID == nil || *v.GeneratedImageID != img.ID {
+			t.Fatalf("expected video to link back to source image %d, got %v", img.ID, v.GeneratedImageID)
+		}
+		if v.Status != domain.VideoStatusCached {
+			t.Fatalf("expected video status %q, got %q", domain.VideoStatusCached, v.Status)
+		}
+		if _, err := os.Stat(v.FilePath); err != nil {
+			t.Fatalf("expected video file to exist on disk: %v", err)
+		}
+	}
+}
+
 func TestRemovePostDraft_NotOwnedByUser(t *testing.T) {
-	uc, _, clients, postDrafts, _, _ := newTestBotUseCase(t)
+	uc, _, clients, postDrafts, _, _, _ := newTestBotUseCase(t)
 	ctx := context.Background()
 	owner := TelegramUser{TelegramID: 10}
 	intruder := TelegramUser{TelegramID: 11}
@@ -520,7 +777,7 @@ func TestRemovePostDraft_NotOwnedByUser(t *testing.T) {
 func TestPublishPostDraft_Success(t *testing.T) {
 	fakePub := &fakePublisher{mediaID: "ig_media_123"}
 	fakeStorage := &fakeObjectStorage{publicURL: "https://cdn.example.com/post-drafts/1/img.png"}
-	uc, tg, clients, postDrafts, generatedImages, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
+	uc, tg, clients, postDrafts, generatedImages, _, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 1}
 
@@ -573,7 +830,7 @@ func TestPublishPostDraft_Success(t *testing.T) {
 }
 
 func TestScheduleWizard_Success(t *testing.T) {
-	uc, _, clients, postDrafts, _, _ := newTestBotUseCase(t)
+	uc, _, clients, postDrafts, _, _, _ := newTestBotUseCase(t)
 	jobEnqueuer := &fakeJobEnqueuer{}
 	uc.jobs = jobEnqueuer
 	ctx := context.Background()
@@ -638,7 +895,7 @@ func TestScheduleWizard_Success(t *testing.T) {
 }
 
 func TestScheduleWizard_RejectsPastTime(t *testing.T) {
-	uc, _, clients, postDrafts, _, _ := newTestBotUseCase(t)
+	uc, _, clients, postDrafts, _, _, _ := newTestBotUseCase(t)
 	jobEnqueuer := &fakeJobEnqueuer{}
 	uc.jobs = jobEnqueuer
 	ctx := context.Background()
@@ -683,7 +940,7 @@ func TestScheduleWizard_RejectsPastTime(t *testing.T) {
 
 func TestPublishPostDraft_MissingCredentials(t *testing.T) {
 	fakePub := &fakePublisher{mediaID: "ig_media_123"}
-	uc, _, clients, postDrafts, generatedImages, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, nil)
+	uc, _, clients, postDrafts, generatedImages, _, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, nil)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 1}
 
@@ -722,7 +979,7 @@ func TestPublishPostDraft_MissingCredentials(t *testing.T) {
 func TestInstagramWizard_ConnectsCredentialsAndEnablesPublish(t *testing.T) {
 	fakePub := &fakePublisher{mediaID: "ig_media_123"}
 	fakeStorage := &fakeObjectStorage{publicURL: "https://cdn.example.com/post-drafts/1/img.png"}
-	uc, tg, clients, postDrafts, generatedImages, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
+	uc, tg, clients, postDrafts, generatedImages, _, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
 	ctx := context.Background()
 	tgUser := TelegramUser{TelegramID: 1}
 

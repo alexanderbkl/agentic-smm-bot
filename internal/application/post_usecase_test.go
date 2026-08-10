@@ -21,6 +21,12 @@ type fakeTelegramSender struct {
 	messages []string
 	photos   int
 	videos   int
+	// rowsHistory records the inline keyboard rows passed to every
+	// SendMessageWithInlineKeyboard/SendPhotoWithInlineKeyboard/
+	// SendVideoWithInlineKeyboard call, in call order, so tests can assert
+	// which specific media message the Publish/Schedule/Delete actions
+	// ended up attached to.
+	rowsHistory [][][]ports.InlineButton
 }
 
 func (f *fakeTelegramSender) SendMessage(chatID int64, text string) error {
@@ -35,18 +41,21 @@ func (f *fakeTelegramSender) SendMessageWithKeyboard(chatID int64, text string, 
 
 func (f *fakeTelegramSender) SendMessageWithInlineKeyboard(chatID int64, text string, rows [][]ports.InlineButton) error {
 	f.messages = append(f.messages, text)
+	f.rowsHistory = append(f.rowsHistory, rows)
 	return nil
 }
 
 func (f *fakeTelegramSender) SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	f.photos++
 	f.messages = append(f.messages, caption)
+	f.rowsHistory = append(f.rowsHistory, rows)
 	return nil
 }
 
 func (f *fakeTelegramSender) SendVideoWithInlineKeyboard(chatID int64, video []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	f.videos++
 	f.messages = append(f.messages, caption)
+	f.rowsHistory = append(f.rowsHistory, rows)
 	return nil
 }
 
@@ -545,6 +554,108 @@ func TestSendClientPosts_ListsDraftsAndImages(t *testing.T) {
 	if len(tg.messages) < 2 {
 		t.Fatalf("expected at least a text message plus a photo message, got %v", tg.messages)
 	}
+	if len(tg.rowsHistory) == 0 || len(tg.rowsHistory[len(tg.rowsHistory)-1]) == 0 {
+		t.Fatalf("expected the last media message to carry the publish/schedule/delete actions, got %v", tg.rowsHistory)
+	}
+}
+
+func TestSendClientPosts_ListsDraftsAndVideos(t *testing.T) {
+	uc, tg, clients, postDrafts, _, _, generatedVideos := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 2}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Hashtags: "#a #b", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	vidPath := writeTempVideoFile(t, t.TempDir())
+	postDraftID := draft.ID
+	vid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: vidPath, Provider: ports.VideoProviderWan25, Status: domain.VideoStatusSaved}
+	if err := generatedVideos.Create(ctx, vid); err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+
+	if err := uc.sendClientPosts(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("sendClientPosts: %v", err)
+	}
+
+	// This is the core regression this test guards against: a post draft
+	// with only a video attached (no image) must still render its video
+	// and still get Publish/Schedule buttons, instead of being treated as
+	// if it had no media at all.
+	if tg.videos != 1 {
+		t.Fatalf("expected 1 video sent, got %d", tg.videos)
+	}
+	if tg.photos != 0 {
+		t.Fatalf("expected no photos sent, got %d", tg.photos)
+	}
+	if len(tg.messages) < 2 {
+		t.Fatalf("expected at least a text message plus a video message, got %v", tg.messages)
+	}
+	if len(tg.rowsHistory) == 0 || len(tg.rowsHistory[len(tg.rowsHistory)-1]) == 0 {
+		t.Fatalf("expected the video message to carry the publish/schedule/delete actions, got %v", tg.rowsHistory)
+	}
+}
+
+func TestSendClientPosts_ListsDraftsWithImagesAndVideos(t *testing.T) {
+	uc, tg, clients, postDrafts, generatedImages, _, generatedVideos := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 2}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Hashtags: "#a #b", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	postDraftID := draft.ID
+
+	imgPath := writeTempImageFile(t, t.TempDir())
+	img := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: imgPath, Status: domain.ImageStatusSaved}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	vidPath := writeTempVideoFile(t, t.TempDir())
+	vid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: vidPath, Provider: ports.VideoProviderWan25, Status: domain.VideoStatusSaved}
+	if err := generatedVideos.Create(ctx, vid); err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+
+	if err := uc.sendClientPosts(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("sendClientPosts: %v", err)
+	}
+
+	if tg.photos != 1 {
+		t.Fatalf("expected 1 photo sent, got %d", tg.photos)
+	}
+	if tg.videos != 1 {
+		t.Fatalf("expected 1 video sent, got %d", tg.videos)
+	}
+	if len(tg.rowsHistory) < 2 {
+		t.Fatalf("expected at least 2 media messages to have been sent, got %d", len(tg.rowsHistory))
+	}
+	// Images are sent before videos, and the actions should only be
+	// attached to the very last media item sent (the video).
+	if len(tg.rowsHistory[len(tg.rowsHistory)-2]) != 0 {
+		t.Fatalf("expected the image message to carry no actions, got %v", tg.rowsHistory[len(tg.rowsHistory)-2])
+	}
+	if len(tg.rowsHistory[len(tg.rowsHistory)-1]) == 0 {
+		t.Fatalf("expected the last (video) message to carry the publish/schedule/delete actions, got %v", tg.rowsHistory)
+	}
 }
 
 func TestRemovePostDraft_DeletesDraftAndImages(t *testing.T) {
@@ -909,6 +1020,150 @@ func TestPublishPostDraft_Success(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected a confirmation message to be sent")
+	}
+}
+
+func TestPublishPostDraft_PublishesVideoAsReel(t *testing.T) {
+	fakePub := &fakePublisher{mediaID: "ig_media_456"}
+	fakeStorage := &fakeObjectStorage{publicURL: "https://cdn.example.com/post-drafts/1/vid.mp4"}
+	uc, tg, clients, postDrafts, _, _, _, _, generatedVideos := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+
+	accountID := "17841400000000000"
+	accessToken := "test-token"
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme", InstagramAccountID: &accountID, InstagramAccessToken: &accessToken}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Hashtags: "#a #b", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	vidPath := writeTempVideoFile(t, t.TempDir())
+	postDraftID := draft.ID
+	vid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: vidPath, Provider: ports.VideoProviderWan25, Status: domain.VideoStatusSaved}
+	if err := generatedVideos.Create(ctx, vid); err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+		t.Fatalf("publishPostDraft: %v", err)
+	}
+
+	if len(fakePub.calls) != 1 {
+		t.Fatalf("expected publisher to be called once, got %d", len(fakePub.calls))
+	}
+	if fakePub.calls[0].VideoURL != fakeStorage.publicURL {
+		t.Fatalf("expected publisher to receive the uploaded video public URL, got %q", fakePub.calls[0].VideoURL)
+	}
+	if fakePub.calls[0].ImageURL != "" {
+		t.Fatalf("expected no image URL to be set when publishing a video, got %q", fakePub.calls[0].ImageURL)
+	}
+
+	if postDrafts.draftsByID[draft.ID].Status != domain.PostDraftStatusPublished {
+		t.Fatalf("expected post draft status to be updated to published, got %q", postDrafts.draftsByID[draft.ID].Status)
+	}
+
+	found := false
+	for _, msg := range tg.messages {
+		if msg != "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a confirmation message to be sent")
+	}
+}
+
+func TestPublishPostDraft_PrefersVideoOverImageWhenBothAttached(t *testing.T) {
+	fakePub := &fakePublisher{mediaID: "ig_media_789"}
+	fakeStorage := &fakeObjectStorage{publicURL: "https://cdn.example.com/post-drafts/1/vid.mp4"}
+	uc, _, clients, postDrafts, generatedImages, _, _, _, generatedVideos := newTestBotUseCaseWithPublisher(t, fakePub, fakeStorage)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+
+	accountID := "17841400000000000"
+	accessToken := "test-token"
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme", InstagramAccountID: &accountID, InstagramAccessToken: &accessToken}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	postDraftID := draft.ID
+
+	imgPath := writeTempImageFile(t, t.TempDir())
+	img := &domain.GeneratedImage{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: imgPath, Status: domain.ImageStatusSaved}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	vidPath := writeTempVideoFile(t, t.TempDir())
+	vid := &domain.GeneratedVideo{ClientID: client.ID, UserID: user.ID, PostDraftID: &postDraftID, FilePath: vidPath, Provider: ports.VideoProviderWan25, Status: domain.VideoStatusSaved}
+	if err := generatedVideos.Create(ctx, vid); err != nil {
+		t.Fatalf("create video: %v", err)
+	}
+
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+		t.Fatalf("publishPostDraft: %v", err)
+	}
+
+	if len(fakePub.calls) != 1 {
+		t.Fatalf("expected publisher to be called once, got %d", len(fakePub.calls))
+	}
+	if fakePub.calls[0].VideoURL != fakeStorage.publicURL {
+		t.Fatalf("expected the video to take precedence and be published as a Reel, got VideoURL=%q ImageURL=%q", fakePub.calls[0].VideoURL, fakePub.calls[0].ImageURL)
+	}
+	if fakePub.calls[0].ImageURL != "" {
+		t.Fatalf("expected no image URL to be set when a video is also attached, got %q", fakePub.calls[0].ImageURL)
+	}
+}
+
+func TestPublishPostDraft_MissingMedia(t *testing.T) {
+	fakePub := &fakePublisher{mediaID: "ig_media_123"}
+	uc, tg, clients, postDrafts, _, _, _, _, _ := newTestBotUseCaseWithPublisher(t, fakePub, nil)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+
+	accountID := "17841400000000000"
+	accessToken := "test-token"
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme", InstagramAccountID: &accountID, InstagramAccessToken: &accessToken}
+	clients.clientsByID[client.ID] = client
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: domain.PostDraftStatusDraft}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+		t.Fatalf("publishPostDraft: %v", err)
+	}
+
+	if len(fakePub.calls) != 0 {
+		t.Fatalf("expected publisher not to be called when the draft has no media, got %d calls", len(fakePub.calls))
+	}
+	if postDrafts.draftsByID[draft.ID].Status != domain.PostDraftStatusDraft {
+		t.Fatalf("expected post draft status to remain draft, got %q", postDrafts.draftsByID[draft.ID].Status)
+	}
+	if len(tg.messages) != 1 || tg.messages[0] == "" {
+		t.Fatalf("expected a single 'missing media' message, got %v", tg.messages)
 	}
 }
 

@@ -1331,9 +1331,9 @@ func (u *BotUseCase) replyPostNotFound(chatID int64, lang i18n.Language, err err
 }
 
 // sendClientPosts lists every saved post draft for a client (caption,
-// hashtags and status), together with any images already attached to it,
-// each with its own delete action so users can review and clean up what's
-// been generated for a client's posts at any time.
+// hashtags and status), together with any images and videos already
+// attached to it, each with its own delete action so users can review and
+// clean up what's been generated for a client's posts at any time.
 func (u *BotUseCase) sendClientPosts(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
 	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
 	if err != nil {
@@ -1350,21 +1350,40 @@ func (u *BotUseCase) sendClientPosts(ctx context.Context, chatID int64, tgUser T
 	}
 
 	for _, draft := range drafts {
-		if err := u.sendPostDraftWithImages(ctx, chatID, lang, draft); err != nil {
+		if err := u.sendPostDraftWithMedia(ctx, chatID, lang, draft); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// sendPostDraftWithImages renders a single post draft: its caption/
-// hashtags/status as a text message, then every image already attached to
-// it (if any), finishing with a delete button that removes the draft and
-// all of its attached images (both the DB rows and the files on disk).
-func (u *BotUseCase) sendPostDraftWithImages(ctx context.Context, chatID int64, lang i18n.Language, draft domain.PostDraft) error {
+// postMediaItem is a single already-read image or video attached to a post
+// draft, ready to be sent to Telegram; used by sendPostDraftWithMedia to
+// determine which item is actually the last one sent (a file may have been
+// removed out-of-band, so that isn't necessarily the last item of either
+// the images or videos slice).
+type postMediaItem struct {
+	isVideo  bool
+	data     []byte
+	filename string
+}
+
+// sendPostDraftWithMedia renders a single post draft: its caption/
+// hashtags/status as a text message, then every image and video already
+// attached to it (if any, images first), finishing with Publish/Schedule
+// actions (when the draft has at least one attached image or video and
+// isn't already published) and a delete button that removes the draft and
+// all of its attached images/videos (both the DB rows and the files on
+// disk).
+func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, lang i18n.Language, draft domain.PostDraft) error {
 	images, err := u.generatedImages.ListByPostDraftID(ctx, draft.ID)
 	if err != nil {
 		return fmt.Errorf("list images for post draft: %w", err)
+	}
+
+	videos, err := u.generatedVideos.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		return fmt.Errorf("list videos for post draft: %w", err)
 	}
 
 	text := i18n.T(lang, "post.list_caption", draft.Status, draft.Caption, strings.TrimSpace(draft.Hashtags))
@@ -1372,7 +1391,7 @@ func (u *BotUseCase) sendPostDraftWithImages(ctx context.Context, chatID int64, 
 		{{Text: i18n.T(lang, "button.delete_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostRemove, draft.ID)}},
 	}
 
-	if len(images) == 0 {
+	if len(images) == 0 && len(videos) == 0 {
 		return u.tg.SendMessageWithInlineKeyboard(chatID, text, deleteRow)
 	}
 
@@ -1394,19 +1413,36 @@ func (u *BotUseCase) sendPostDraftWithImages(ctx context.Context, chatID int64, 
 		lastRows = append([][]ports.InlineButton{actionsRow}, deleteRow...)
 	}
 
-	for i, img := range images {
+	var items []postMediaItem
+	for _, img := range images {
 		data, readErr := os.ReadFile(img.FilePath)
 		if readErr != nil {
 			// The file may have been removed out-of-band; skip it rather
 			// than failing the whole listing.
 			continue
 		}
+		items = append(items, postMediaItem{data: data, filename: filepath.Base(img.FilePath)})
+	}
+	for _, vid := range videos {
+		data, readErr := os.ReadFile(vid.FilePath)
+		if readErr != nil {
+			continue
+		}
+		items = append(items, postMediaItem{isVideo: true, data: data, filename: filepath.Base(vid.FilePath)})
+	}
 
+	for i, item := range items {
 		var rows [][]ports.InlineButton
-		if i == len(images)-1 {
+		if i == len(items)-1 {
 			rows = lastRows
 		}
-		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, data, filepath.Base(img.FilePath), "", rows); err != nil {
+		if item.isVideo {
+			if err := u.tg.SendVideoWithInlineKeyboard(chatID, item.data, item.filename, "", rows); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, item.data, item.filename, "", rows); err != nil {
 			return err
 		}
 	}
@@ -1552,11 +1588,15 @@ func (u *BotUseCase) removeClientAssets(ctx context.Context, clientID int64) err
 	return nil
 }
 
-// publishPostDraft publishes a saved post draft's first attached image to
-// Instagram via ports.SocialPublisher: it resolves a publicly reachable
-// HTTPS URL for the image (uploading it through ports.ObjectStorage if
-// configured), calls the publisher, marks the draft as published, and
-// replies with the Instagram media ID.
+// publishPostDraft publishes a saved post draft to Instagram via
+// ports.SocialPublisher. When the draft has an attached video, it takes
+// precedence over any attached image and is published as a Reel (a video
+// is generated from an image, so the video is the more "final" content);
+// otherwise the first attached image is published as a regular photo post.
+// Either way it resolves a publicly reachable HTTPS URL for the media
+// (uploading it through ports.ObjectStorage if configured), calls the
+// publisher, marks the draft as published, and replies with the Instagram
+// media ID.
 func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
 	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
 	if err != nil {
@@ -1580,28 +1620,42 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_not_configured"))
 	}
 
+	videos, err := u.generatedVideos.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		return fmt.Errorf("list videos for post draft: %w", err)
+	}
+
 	images, err := u.generatedImages.ListByPostDraftID(ctx, draft.ID)
 	if err != nil {
 		return fmt.Errorf("list images for post draft: %w", err)
 	}
-	if len(images) == 0 {
-		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_image"))
+
+	if len(videos) == 0 && len(images) == 0 {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_media"))
 	}
 
-	imageURL, err := u.resolvePublicImageURL(ctx, images[0])
-	if err != nil {
-		return fmt.Errorf("resolve public image url: %w", err)
+	opts := ports.PublishOptions{}
+	if len(videos) > 0 {
+		videoURL, err := u.resolvePublicVideoURL(ctx, videos[0])
+		if err != nil {
+			return fmt.Errorf("resolve public video url: %w", err)
+		}
+		opts.VideoURL = videoURL
+	} else {
+		imageURL, err := u.resolvePublicImageURL(ctx, images[0])
+		if err != nil {
+			return fmt.Errorf("resolve public image url: %w", err)
+		}
+		opts.ImageURL = imageURL
 	}
 
 	caption := strings.TrimSpace(draft.Caption)
 	if hashtags := strings.TrimSpace(draft.Hashtags); hashtags != "" {
 		caption = caption + "\n\n" + hashtags
 	}
+	opts.Caption = caption
 
-	mediaID, err := u.publisher.PublishPost(ctx, client, ports.PublishOptions{
-		ImageURL: imageURL,
-		Caption:  caption,
-	})
+	mediaID, err := u.publisher.PublishPost(ctx, client, opts)
 	if err != nil {
 		return errors.Join(
 			u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_failed")),
@@ -1715,6 +1769,34 @@ func (u *BotUseCase) resolvePublicImageURL(ctx context.Context, img domain.Gener
 	}
 
 	key := fmt.Sprintf("generated-images/%d/%s", img.ClientID, filepath.Base(img.FilePath))
+	return u.objectStorage.UploadPublic(ctx, key, data, contentType)
+}
+
+// resolvePublicVideoURL returns an HTTPS URL Meta's Graph API can fetch for
+// vid, mirroring resolvePublicImageURL: local file paths aren't reachable,
+// so if a ports.ObjectStorage adapter is configured, the video is uploaded
+// through it; otherwise an error is returned explaining that video hosting
+// isn't configured.
+func (u *BotUseCase) resolvePublicVideoURL(ctx context.Context, vid domain.GeneratedVideo) (string, error) {
+	if u.objectStorage == nil {
+		return "", fmt.Errorf("no object storage adapter configured: cannot produce a public URL for a local video; configure S3_BUCKET/S3_PUBLIC_BASE_URL")
+	}
+
+	data, err := os.ReadFile(vid.FilePath)
+	if err != nil {
+		return "", fmt.Errorf("read generated video file: %w", err)
+	}
+
+	ext := filepath.Ext(vid.FilePath)
+	contentType := "video/mp4"
+	switch strings.ToLower(ext) {
+	case ".mov":
+		contentType = "video/quicktime"
+	case ".webm":
+		contentType = "video/webm"
+	}
+
+	key := fmt.Sprintf("generated-videos/%d/%s", vid.ClientID, filepath.Base(vid.FilePath))
 	return u.objectStorage.UploadPublic(ctx, key, data, contentType)
 }
 

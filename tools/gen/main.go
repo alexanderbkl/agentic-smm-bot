@@ -84,6 +84,16 @@ func main() {
 			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullablePostDraftIDField)))
 			continue
 		}
+		if tableName == "generated_videos" {
+			// generated_videos.post_draft_id and generated_image_id are
+			// both nullable for the same reason as
+			// generated_images.post_draft_id above: a freshly generated
+			// video isn't linked to a post_drafts row until the user
+			// taps "keep", and generated_image_id can outlive/be
+			// unlinked from its source image (ON DELETE SET NULL).
+			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableGeneratedVideoFields)))
+			continue
+		}
 		if tableName == "post_drafts" {
 			// post_drafts.scheduled_at/scheduled_chat_id/river_job_id are
 			// nullable: they're only set once a draft is scheduled for
@@ -140,6 +150,18 @@ func nullablePostDraftSchedulingFields(f gen.Field) gen.Field {
 	case "scheduled_at":
 		f.Type = "*time.Time"
 	case "scheduled_chat_id", "river_job_id":
+		f.Type = "*int64"
+	}
+	return f
+}
+
+// nullableGeneratedVideoFields renders the generated_videos table's
+// nullable post_draft_id and generated_image_id columns as pointer types so
+// repository code can leave them NULL until the video is attached to a
+// saved post draft, or when its source image has been deleted.
+func nullableGeneratedVideoFields(f gen.Field) gen.Field {
+	switch f.ColumnName {
+	case "post_draft_id", "generated_image_id":
 		f.Type = "*int64"
 	}
 	return f

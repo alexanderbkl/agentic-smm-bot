@@ -116,6 +116,15 @@ const (
 	cbImgKeep             = "img_keep"
 	cbImgDelete           = "img_delete"
 	cbImgDiscard          = "img_discard"
+	// cbVidGenerate triggers image-to-video generation (Wan 2.5 via
+	// fal.ai) from a previously generated image, mirroring cbImgGenerate.
+	cbVidGenerate = "vid_gen"
+	cbVidKeep     = "vid_keep"
+	cbVidDelete   = "vid_delete"
+	cbVidDiscard  = "vid_discard"
+	// cbClientVideos lists every video generated for a client, mirroring
+	// cbClientImages.
+	cbClientVideos = "client_videos"
 	// cbPostPublish triggers publishing a saved post draft (with its first
 	// attached image) to Instagram via ports.SocialPublisher.
 	cbPostPublish = "post_publish"
@@ -395,6 +404,19 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.keepImage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgDelete, cbImgDiscard:
 		err = u.removeImage(ctx, cb.ChatID, cb.TelegramUser, payload, action == cbImgDiscard)
+	case cbVidGenerate:
+		err = u.generateVideo(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVidKeep:
+		err = u.keepVideo(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVidDelete, cbVidDiscard:
+		err = u.removeVideo(ctx, cb.ChatID, cb.TelegramUser, payload, action == cbVidDiscard)
+	case cbClientVideos:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.sendClientVideos(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbPostPublish:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -477,6 +499,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.profile"), CallbackData: fmt.Sprintf("%s:%d", cbClientProfile, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
+		{{Text: i18n.T(lang, "button.view_videos"), CallbackData: fmt.Sprintf("%s:%d", cbClientVideos, client.ID)}},
 		{{Text: i18n.T(lang, "button.connect_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectInstagram, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
 	}
@@ -903,6 +926,9 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 			{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
 			{Text: i18n.T(lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
 		},
+		{
+			{Text: i18n.T(lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
+		},
 	}
 	return u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
 }
@@ -1024,10 +1050,14 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 		}
 
 		caption := i18n.T(lang, "image.list_caption", providerDisplayName(img.Provider), img.Status, img.Prompt)
+		videoBtnRow := []ports.InlineButton{
+			{Text: i18n.T(lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, img.ID, ports.VideoProviderWan25)},
+		}
 		var rows [][]ports.InlineButton
 		if img.Status == domain.ImageStatusSaved {
 			rows = [][]ports.InlineButton{
 				{{Text: i18n.T(lang, "button.delete_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDelete, img.ID)}},
+				videoBtnRow,
 			}
 		} else {
 			rows = [][]ports.InlineButton{
@@ -1035,10 +1065,231 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 					{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, img.ID)},
 					{Text: i18n.T(lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, img.ID)},
 				},
+				videoBtnRow,
 			}
 		}
 
 		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, data, filepath.Base(img.FilePath), caption, rows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// generateVideo handles cbVidGenerate taps: it calls the chosen
+// ports.VideoProvider (Wan 2.5 via fal.ai) with the tapped image turned
+// into a publicly reachable URL plus a fixed cinematic motion prompt,
+// persists the result to disk (under VIDEOS_STORAGE_DIR) and the
+// database, and replies with the video plus Keep/Discard buttons.
+// Mirrors generateImage.
+func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	parts := strings.SplitN(payload, ":", 2)
+	if len(parts) != 2 {
+		return fmt.Errorf("invalid video generate payload: %q", payload)
+	}
+	imageID, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse image id from %q: %w", payload, err)
+	}
+	providerName := parts[1]
+
+	provider, ok := u.videoProviders[providerName]
+	if !ok {
+		return fmt.Errorf("unknown video provider: %q", providerName)
+	}
+
+	img, err := u.generatedImages.FindByID(ctx, imageID)
+	if err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
+
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "video.generating", providerDisplayName(provider.Name()))); err != nil {
+		return err
+	}
+
+	imageURL, err := u.resolvePublicImageURL(ctx, *img)
+	if err != nil {
+		return errors.Join(fmt.Errorf("resolve public image url: %w", err), u.tg.SendMessage(chatID, i18n.T(lang, "video.generation_failed")))
+	}
+
+	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
+		Prompt:   ports.DefaultMotionPrompt,
+		ImageURL: imageURL,
+		Lang:     string(lang),
+	})
+	if err != nil {
+		return errors.Join(fmt.Errorf("generate video: %w", err), u.tg.SendMessage(chatID, i18n.T(lang, "video.generation_failed")))
+	}
+
+	absPath, err := u.videoStore.Save(asset.Data, asset.Extension)
+	if err != nil {
+		return fmt.Errorf("save generated video to disk: %w", err)
+	}
+
+	record := &domain.GeneratedVideo{
+		ClientID:         img.ClientID,
+		UserID:           user.ID,
+		GeneratedImageID: &imageID,
+		VariationIndex:   img.VariationIndex,
+		Provider:         provider.Name(),
+		Prompt:           ports.DefaultMotionPrompt,
+		FilePath:         absPath,
+		Status:           domain.VideoStatusCached,
+	}
+	if err := u.generatedVideos.Create(ctx, record); err != nil {
+		return fmt.Errorf("persist generated video: %w", err)
+	}
+
+	caption := i18n.T(lang, "video.generated_caption", providerDisplayName(provider.Name()))
+	rows := [][]ports.InlineButton{
+		{
+			{Text: i18n.T(lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)},
+			{Text: i18n.T(lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)},
+		},
+	}
+	return u.tg.SendVideoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+}
+
+// keepVideo handles cbVidKeep taps: it persists the post draft the video
+// belongs to (if it wasn't saved yet) and links the video to it, mirroring
+// keepImage.
+func (u *BotUseCase) keepVideo(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	videoID, err := strconv.ParseInt(payload, 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse video id from %q: %w", payload, err)
+	}
+
+	vid, err := u.generatedVideos.FindByID(ctx, videoID)
+	if err != nil {
+		if errors.Is(err, domain.ErrGeneratedVideoNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "video.not_found"))
+		}
+		return fmt.Errorf("find generated video: %w", err)
+	}
+
+	postDraftID := int64(0)
+	if vid.PostDraftID != nil {
+		postDraftID = *vid.PostDraftID
+	} else {
+		draft, err := u.createPostDraftFromCache(ctx, chatID, user.ID, vid.ClientID, vid.VariationIndex)
+		if err != nil {
+			if errors.Is(err, errSessionExpired) {
+				return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.session_expired"))
+			}
+			return err
+		}
+		postDraftID = draft.ID
+	}
+
+	if err := u.generatedVideos.AttachToPostDraft(ctx, videoID, postDraftID); err != nil {
+		if errors.Is(err, domain.ErrGeneratedVideoNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "video.not_found"))
+		} else if errors.Is(err, domain.ErrPostDraftNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.not_found"))
+		}
+		return fmt.Errorf("attach video to post draft: %w", err)
+	}
+
+	return u.tg.SendMessage(chatID, i18n.T(lang, "video.kept"))
+}
+
+// removeVideo handles both cbVidDelete (removing a video already attached
+// to a saved post) and cbVidDiscard (dropping a video still sitting only
+// in the wizard's cache), mirroring removeImage.
+func (u *BotUseCase) removeVideo(ctx context.Context, chatID int64, tgUser TelegramUser, payload string, discard bool) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	videoID, err := strconv.ParseInt(payload, 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse video id from %q: %w", payload, err)
+	}
+
+	vid, err := u.generatedVideos.FindByID(ctx, videoID)
+	if err != nil {
+		if errors.Is(err, domain.ErrGeneratedVideoNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "video.not_found"))
+		}
+		return fmt.Errorf("find generated video: %w", err)
+	}
+
+	if err := u.generatedVideos.Delete(ctx, videoID); err != nil {
+		if errors.Is(err, domain.ErrGeneratedVideoNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "video.not_found"))
+		}
+		return fmt.Errorf("delete generated video: %w", err)
+	}
+	if err := imagestore.Delete(vid.FilePath); err != nil {
+		return fmt.Errorf("delete generated video file: %w", err)
+	}
+
+	key := "video.deleted"
+	if discard {
+		key = "video.discarded"
+	}
+	return u.tg.SendMessage(chatID, i18n.T(lang, key))
+}
+
+// sendClientVideos lists every generated video for a client, each with the
+// same Keep/Delete/Discard actions available right after generation,
+// mirroring sendClientImages.
+func (u *BotUseCase) sendClientVideos(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+
+	videos, err := u.generatedVideos.ListByClientID(ctx, clientID)
+	if err != nil {
+		return fmt.Errorf("list generated videos: %w", err)
+	}
+
+	if len(videos) == 0 {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "video.none_yet"))
+	}
+
+	for _, vid := range videos {
+		data, readErr := os.ReadFile(vid.FilePath)
+		if readErr != nil {
+			// The file may have been removed out-of-band; skip it rather
+			// than failing the whole listing.
+			continue
+		}
+
+		caption := i18n.T(lang, "video.list_caption", providerDisplayName(vid.Provider), vid.Status, vid.Prompt)
+		var rows [][]ports.InlineButton
+		if vid.Status == domain.VideoStatusSaved {
+			rows = [][]ports.InlineButton{
+				{{Text: i18n.T(lang, "button.delete_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDelete, vid.ID)}},
+			}
+		} else {
+			rows = [][]ports.InlineButton{
+				{
+					{Text: i18n.T(lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, vid.ID)},
+					{Text: i18n.T(lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, vid.ID)},
+				},
+			}
+		}
+
+		if err := u.tg.SendVideoWithInlineKeyboard(chatID, data, filepath.Base(vid.FilePath), caption, rows); err != nil {
 			return err
 		}
 	}
@@ -1175,8 +1426,9 @@ func (u *BotUseCase) sendPostRemoveConfirmation(ctx context.Context, chatID int6
 }
 
 // removePostDraft deletes a post draft along with every generated image
-// attached to it, removing both the generated_images DB rows and their
-// files on disk before deleting the post_drafts row itself.
+// and video attached to it, removing both the generated_images/
+// generated_videos DB rows and their files on disk before deleting the
+// post_drafts row itself.
 func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
 	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
 	if err != nil {
@@ -1194,6 +1446,20 @@ func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser T
 		}
 		if err := imagestore.Delete(img.FilePath); err != nil {
 			return fmt.Errorf("delete generated image file: %w", err)
+		}
+	}
+
+	videos, err := u.generatedVideos.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		return fmt.Errorf("list videos for post draft: %w", err)
+	}
+
+	for _, vid := range videos {
+		if err := u.generatedVideos.Delete(ctx, vid.ID); err != nil && !errors.Is(err, domain.ErrGeneratedVideoNotFound) {
+			return fmt.Errorf("delete generated video: %w", err)
+		}
+		if err := imagestore.Delete(vid.FilePath); err != nil {
+			return fmt.Errorf("delete generated video file: %w", err)
 		}
 	}
 
@@ -1247,7 +1513,7 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_image"))
 	}
 
-	imageURL, err := u.resolvePublicImageURL(ctx, draft.ID, images[0])
+	imageURL, err := u.resolvePublicImageURL(ctx, images[0])
 	if err != nil {
 		return fmt.Errorf("resolve public image url: %w", err)
 	}
@@ -1349,11 +1615,12 @@ func (u *BotUseCase) finishScheduleWizard(ctx context.Context, chatID int64, sta
 	return u.tg.SendMessage(chatID, i18n.T(state.lang, "post.scheduled", scheduledAt.Format("2006-01-02 15:04 UTC")))
 }
 
-// resolvePublicImageURL returns an HTTPS URL Meta's Graph API can fetch for
-// img. Meta cannot access local file paths, so if a ports.ObjectStorage
-// adapter is configured, the image is uploaded through it; otherwise an
-// error is returned explaining that image hosting isn't configured.
-func (u *BotUseCase) resolvePublicImageURL(ctx context.Context, postDraftID int64, img domain.GeneratedImage) (string, error) {
+// resolvePublicImageURL returns an HTTPS URL Meta's Graph API (or a
+// video-generation provider like Wan 2.5) can fetch for img. Neither can
+// access local file paths, so if a ports.ObjectStorage adapter is
+// configured, the image is uploaded through it; otherwise an error is
+// returned explaining that image hosting isn't configured.
+func (u *BotUseCase) resolvePublicImageURL(ctx context.Context, img domain.GeneratedImage) (string, error) {
 	if u.objectStorage == nil {
 		return "", fmt.Errorf("no object storage adapter configured: cannot produce a public URL for a local image; configure S3_BUCKET/S3_PUBLIC_BASE_URL")
 	}
@@ -1372,7 +1639,7 @@ func (u *BotUseCase) resolvePublicImageURL(ctx context.Context, postDraftID int6
 		contentType = "image/webp"
 	}
 
-	key := fmt.Sprintf("post-drafts/%d/%s", postDraftID, filepath.Base(img.FilePath))
+	key := fmt.Sprintf("generated-images/%d/%s", img.ClientID, filepath.Base(img.FilePath))
 	return u.objectStorage.UploadPublic(ctx, key, data, contentType)
 }
 
@@ -1443,6 +1710,8 @@ func providerDisplayName(provider string) string {
 	switch provider {
 	case ports.ImageProviderDALLE:
 		return "DALL-E"
+	case ports.VideoProviderWan25:
+		return "Wan 2.5"
 	default:
 		return provider
 	}

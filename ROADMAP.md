@@ -70,16 +70,65 @@ without leaving the flow:
   Keep/Delete/Discard buttons, so users can review what's been generated for a client's
   posts at any time, not just immediately after generation.
 
+#### 🎬 Image-to-Video Generation (Wan 2.5 via fal.ai) — **[x] Implemented**
+
+Every generated image now carries its own **🎬 Generate Video** button, turning the static
+frame into a short (5–10s) motion clip suitable for stitching into an Instagram Reel or
+YouTube Short:
+
+* Tapping **🎬 Generate Video** calls `ports.VideoProvider.GenerateVideo`, implemented by
+  `internal/adapters/video/fal_wan25.go` against fal.ai's queue REST API
+  (`fal-ai/wan-25-preview/image-to-video` by default, configurable via `WAN_VIDEO_MODEL`),
+  with a fixed cinematic motion prompt (`ports.DefaultMotionPrompt` — subtle
+  camera/environmental movement only, per fal.ai's guidance to avoid AI motion artifacts)
+  and the source image turned into a public HTTPS URL (fal.ai cannot fetch local file
+  paths, so this reuses the same `ports.ObjectStorage` upload path already required for
+  Instagram publishing).
+  * Output resolution (`WAN_VIDEO_RESOLUTION`, default `720p`) and duration in seconds
+    (`WAN_VIDEO_DURATION`, default `"5"`) are configurable. Wan 2.5's API has **no
+    `aspect_ratio` input** — the output inherits the source image's orientation, so a
+    portrait source image (`DALLE_IMAGE_SIZE=1024x1792`) is required for a native 9:16
+    output instead of relying on center-cropping.
+* **Polling instead of webhooks:** this bot has no inbound HTTP server (Telegram
+  long-polling only), so `FalWan25Provider` submits the job then polls fal.ai's
+  `status_url` synchronously (every 3s, up to ~3 minutes) before downloading the finished
+  `.mp4`, mirroring the existing Instagram publish-status polling pattern in
+  `internal/adapters/publisher/instagram.go`. A real webhook listener would need a
+  publicly reachable HTTP endpoint, which is out of scope for the current polling-only bot
+  architecture.
+* **Storage:** exactly like images, every generated video is saved to disk **and**
+  recorded in the database — raw bytes are written to a project-level `videos/` directory
+  one level above the repository root (`../videos`, configurable via
+  `VIDEOS_STORAGE_DIR`), named the same collision-free way. The DB row
+  (`generated_videos` table) stores the motion prompt, the absolute file path, the
+  provider, owning client/user, a nullable link back to the source `generated_images` row,
+  an optional linked `post_draft_id`, and the same `cached` → `saved`/`discarded`
+  lifecycle `status` as images.
+* **UX after generation:** the bot replies with the generated video and
+  **💾 Keep for this post** / **🚫 Discard** buttons, identical in behavior to the image
+  flow (Keep saves the post draft if needed and attaches the video; Discard/Delete removes
+  the DB row and file).
+* **Listing:** a new **🎬 Videos** entry on the client menu (`sendClientVideos`) lists every
+  generated video for that client, mirroring the **🖼 Images** listing.
+* **Cleanup:** deleting a post draft (`removePostDraft`) now also deletes every
+  `generated_videos` row/file attached to it, in addition to images, so no orphaned video
+  files or rows are left behind.
+* **Not implemented (out of scope for this change):** FFmpeg stitching of multiple 5s
+  clips into a longer voiceover-synced Reel, subtitle/`.ASS` overlay generation, background
+  music mixing, and direct publishing of the finished video to Instagram/YouTube. The
+  ChatGPT script + TTS voiceover step described in some planning docs is also not wired up
+  — this feature only covers turning one already-generated image into one motion clip.
+
 #### 📄 Post Listing & Deletion — **[x] Implemented**
 
 A new **📄 View Posts** entry on the client menu (`client_posts` callback) lists every
 `post_drafts` row saved for that client, showing its caption, hashtags, and status, followed
 by any `generated_images` already attached to it. Each listed post has its own **🗑 Delete
 post** button (`post_remove` → `post_remove_confirm`), which — after a confirmation prompt —
-deletes the post draft **and** every image attached to it, removing both the
-`generated_images` database rows and their files on disk (via the same `imagestore.Delete`
-helper used for standalone image discard/delete), so no orphaned files or rows are left
-behind.
+deletes the post draft **and** every image and video attached to it, removing both the
+`generated_images`/`generated_videos` database rows and their files on disk (via the same
+`imagestore.Delete` helper used for standalone image/video discard/delete), so no orphaned
+files or rows are left behind.
 
 
 * **`/reels`** $\rightarrow$ `Short Form Video Planner`

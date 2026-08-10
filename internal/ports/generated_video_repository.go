@@ -1,0 +1,23 @@
+package ports
+
+import (
+	"context"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+)
+
+// GeneratedVideoRepository persists videos produced by a VideoProvider,
+// keeping both the motion prompt text and the absolute on-disk file path so
+// generated videos can be listed, attached to a post, or deleted later.
+type GeneratedVideoRepository interface {
+	Create(ctx context.Context, video *domain.GeneratedVideo) error
+	FindByID(ctx context.Context, id int64) (*domain.GeneratedVideo, error)
+	ListByClientID(ctx context.Context, clientID int64) ([]domain.GeneratedVideo, error)
+	// ListByPostDraftID returns every generated video attached to the given
+	// post draft, so they can be shown/deleted alongside it.
+	ListByPostDraftID(ctx context.Context, postDraftID int64) ([]domain.GeneratedVideo, error)
+	// AttachToPostDraft marks a video as saved and links it to the given
+	// post draft.
+	AttachToPostDraft(ctx context.Context, id int64, postDraftID int64) error
+	Delete(ctx context.Context, id int64) error
+}

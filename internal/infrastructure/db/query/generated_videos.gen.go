@@ -38,6 +38,7 @@ func newGeneratedVideo(db *gorm.DB, opts ...gen.DOOption) generatedVideo {
 	_generatedVideo.Status = field.NewString(tableName, "status")
 	_generatedVideo.CreatedAt = field.NewTime(tableName, "created_at")
 	_generatedVideo.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_generatedVideo.DeletedAt = field.NewField(tableName, "deleted_at")
 
 	_generatedVideo.fillFieldMap()
 
@@ -60,6 +61,7 @@ type generatedVideo struct {
 	Status           field.String
 	CreatedAt        field.Time
 	UpdatedAt        field.Time
+	DeletedAt        field.Field
 
 	fieldMap map[string]field.Expr
 }
@@ -88,6 +90,7 @@ func (g *generatedVideo) updateTableName(table string) *generatedVideo {
 	g.Status = field.NewString(table, "status")
 	g.CreatedAt = field.NewTime(table, "created_at")
 	g.UpdatedAt = field.NewTime(table, "updated_at")
+	g.DeletedAt = field.NewField(table, "deleted_at")
 
 	g.fillFieldMap()
 
@@ -116,7 +119,7 @@ func (g *generatedVideo) GetFieldByName(fieldName string) (field.OrderExpr, bool
 }
 
 func (g *generatedVideo) fillFieldMap() {
-	g.fieldMap = make(map[string]field.Expr, 12)
+	g.fieldMap = make(map[string]field.Expr, 13)
 	g.fieldMap["id"] = g.ID
 	g.fieldMap["client_id"] = g.ClientID
 	g.fieldMap["user_id"] = g.UserID
@@ -129,6 +132,7 @@ func (g *generatedVideo) fillFieldMap() {
 	g.fieldMap["status"] = g.Status
 	g.fieldMap["created_at"] = g.CreatedAt
 	g.fieldMap["updated_at"] = g.UpdatedAt
+	g.fieldMap["deleted_at"] = g.DeletedAt
 }
 
 func (g generatedVideo) clone(db *gorm.DB) generatedVideo {

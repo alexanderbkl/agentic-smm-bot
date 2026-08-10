@@ -101,13 +101,10 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 		return fmt.Errorf("client %d has no instagram credentials", client.ID)
 	}
 
-	var videos []domain.GeneratedVideo
-	if w.GeneratedVideos != nil {
-		videos, err = w.GeneratedVideos.ListByPostDraftID(ctx, draft.ID)
-		if err != nil {
-			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
-			return fmt.Errorf("list videos for post draft %d: %w", draft.ID, err)
-		}
+	videos, err := w.GeneratedVideos.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+		return fmt.Errorf("list videos for post draft %d: %w", draft.ID, err)
 	}
 
 	images, err := w.GeneratedImages.ListByPostDraftID(ctx, draft.ID)

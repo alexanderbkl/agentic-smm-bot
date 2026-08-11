@@ -19,11 +19,18 @@ import (
 // defaultGraphAPIVersion is used when no explicit version is configured.
 const defaultGraphAPIVersion = "v19.0"
 
+// mediaTypeReels is the Graph API media_type value that publishes a video
+// container as an Instagram Reel rather than a feed image post.
+const mediaTypeReels = "REELS"
+
 // containerPollInterval/containerPollAttempts bound how long PublishPost
 // waits for Meta to finish processing an uploaded image before giving up.
+// videoContainerPollAttempts is larger since Reels take noticeably longer
+// than images to finish processing on Meta's side.
 const (
-	containerPollInterval = 2 * time.Second
-	containerPollAttempts = 15
+	containerPollInterval      = 2 * time.Second
+	containerPollAttempts      = 15
+	videoContainerPollAttempts = 90
 )
 
 // InstagramAdapter is the ports.SocialPublisher adapter for Meta's
@@ -50,14 +57,17 @@ func NewInstagramAdapter(apiVersion string) *InstagramAdapter {
 }
 
 // PublishPost implements ports.SocialPublisher by creating a media
-// container from opts.ImageURL/opts.Caption, waiting for Meta to finish
-// processing it, and publishing it. It returns the published media ID.
+// container from opts.ImageURL/opts.VideoURL/opts.Caption, waiting for Meta
+// to finish processing it, and publishing it. It returns the published
+// media ID. When opts.VideoURL is set, the container is created as an
+// Instagram Reel rather than a feed image post.
 func (a *InstagramAdapter) PublishPost(ctx context.Context, client *domain.Client, opts ports.PublishOptions) (string, error) {
 	if client == nil || !client.HasInstagramCredentials() {
 		return "", fmt.Errorf("client missing instagram credentials")
 	}
-	if opts.ImageURL == "" {
-		return "", fmt.Errorf("publish options missing image URL")
+	isVideo := opts.VideoURL != ""
+	if !isVideo && opts.ImageURL == "" {
+		return "", fmt.Errorf("publish options missing image or video URL")
 	}
 
 	accountID := *client.InstagramAccountID
@@ -68,7 +78,7 @@ func (a *InstagramAdapter) PublishPost(ctx context.Context, client *domain.Clien
 		return "", fmt.Errorf("failed to create IG container: %w", err)
 	}
 
-	if err := a.waitUntilReady(ctx, containerID, accessToken); err != nil {
+	if err := a.waitUntilReady(ctx, containerID, accessToken, isVideo); err != nil {
 		return "", fmt.Errorf("failed waiting for IG container: %w", err)
 	}
 
@@ -80,11 +90,18 @@ func (a *InstagramAdapter) PublishPost(ctx context.Context, client *domain.Clien
 	return mediaID, nil
 }
 
-// createContainer performs Step A: POST /{ig-user-id}/media with the
-// public image_url and caption, returning the resulting container ID.
+// createContainer performs Step A: POST /{ig-user-id}/media, returning the
+// resulting container ID. When opts.VideoURL is set it creates a REELS
+// container (media_type=REELS + video_url); otherwise it creates a regular
+// image container (image_url), as before.
 func (a *InstagramAdapter) createContainer(ctx context.Context, accountID, accessToken string, opts ports.PublishOptions) (string, error) {
 	form := url.Values{}
-	form.Set("image_url", opts.ImageURL)
+	if opts.VideoURL != "" {
+		form.Set("media_type", mediaTypeReels)
+		form.Set("video_url", opts.VideoURL)
+	} else {
+		form.Set("image_url", opts.ImageURL)
+	}
 	form.Set("caption", opts.Caption)
 	form.Set("access_token", accessToken)
 
@@ -105,11 +122,18 @@ func (a *InstagramAdapter) createContainer(ctx context.Context, accountID, acces
 // waitUntilReady performs Step B's status check: it polls
 // /{container-id}?fields=status_code until Meta reports the container as
 // FINISHED (ready to publish), or returns an error if it errors out or
-// times out while still IN_PROGRESS.
-func (a *InstagramAdapter) waitUntilReady(ctx context.Context, containerID, accessToken string) error {
+// times out while still IN_PROGRESS. Video (Reel) containers are given
+// more poll attempts than image containers, since Meta takes noticeably
+// longer to process video.
+func (a *InstagramAdapter) waitUntilReady(ctx context.Context, containerID, accessToken string, isVideo bool) error {
 	endpoint := fmt.Sprintf("%s/%s", a.baseURL, containerID)
 
-	for attempt := 0; attempt < containerPollAttempts; attempt++ {
+	maxAttempts := containerPollAttempts
+	if isVideo {
+		maxAttempts = videoContainerPollAttempts
+	}
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		var status struct {
 			StatusCode string `json:"status_code"`
 			Status     string `json:"status"`

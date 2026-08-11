@@ -39,6 +39,7 @@ func newPostDraft(db *gorm.DB, opts ...gen.DOOption) postDraft {
 	_postDraft.ScheduledAt = field.NewTime(tableName, "scheduled_at")
 	_postDraft.ScheduledChatID = field.NewInt64(tableName, "scheduled_chat_id")
 	_postDraft.RiverJobID = field.NewInt64(tableName, "river_job_id")
+	_postDraft.DeletedAt = field.NewField(tableName, "deleted_at")
 
 	_postDraft.fillFieldMap()
 
@@ -62,6 +63,7 @@ type postDraft struct {
 	ScheduledAt     field.Time
 	ScheduledChatID field.Int64
 	RiverJobID      field.Int64
+	DeletedAt       field.Field
 
 	fieldMap map[string]field.Expr
 }
@@ -91,6 +93,7 @@ func (p *postDraft) updateTableName(table string) *postDraft {
 	p.ScheduledAt = field.NewTime(table, "scheduled_at")
 	p.ScheduledChatID = field.NewInt64(table, "scheduled_chat_id")
 	p.RiverJobID = field.NewInt64(table, "river_job_id")
+	p.DeletedAt = field.NewField(table, "deleted_at")
 
 	p.fillFieldMap()
 
@@ -117,7 +120,7 @@ func (p *postDraft) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (p *postDraft) fillFieldMap() {
-	p.fieldMap = make(map[string]field.Expr, 13)
+	p.fieldMap = make(map[string]field.Expr, 14)
 	p.fieldMap["id"] = p.ID
 	p.fieldMap["client_id"] = p.ClientID
 	p.fieldMap["user_id"] = p.UserID
@@ -131,6 +134,7 @@ func (p *postDraft) fillFieldMap() {
 	p.fieldMap["scheduled_at"] = p.ScheduledAt
 	p.fieldMap["scheduled_chat_id"] = p.ScheduledChatID
 	p.fieldMap["river_job_id"] = p.RiverJobID
+	p.fieldMap["deleted_at"] = p.DeletedAt
 }
 
 func (p postDraft) clone(db *gorm.DB) postDraft {

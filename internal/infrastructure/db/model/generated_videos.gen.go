@@ -6,24 +6,27 @@ package model
 
 import (
 	"time"
+
+	"gorm.io/gorm"
 )
 
 const TableNameGeneratedVideo = "generated_videos"
 
 // GeneratedVideo mapped from table <generated_videos>
 type GeneratedVideo struct {
-	ID               int64     `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
-	ClientID         int64     `gorm:"column:client_id;not null" json:"client_id"`
-	UserID           int64     `gorm:"column:user_id;not null" json:"user_id"`
-	PostDraftID      *int64    `gorm:"column:post_draft_id" json:"post_draft_id"`
-	GeneratedImageID *int64    `gorm:"column:generated_image_id" json:"generated_image_id"`
-	VariationIndex   int32     `gorm:"column:variation_index;not null" json:"variation_index"`
-	Provider         string    `gorm:"column:provider;not null" json:"provider"`
-	Prompt           string    `gorm:"column:prompt;not null" json:"prompt"`
-	FilePath         string    `gorm:"column:file_path;not null" json:"file_path"`
-	Status           string    `gorm:"column:status;not null;default:cached" json:"status"`
-	CreatedAt        time.Time `gorm:"column:created_at;not null;default:now()" json:"created_at"`
-	UpdatedAt        time.Time `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	ID               int64          `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
+	ClientID         int64          `gorm:"column:client_id;not null" json:"client_id"`
+	UserID           int64          `gorm:"column:user_id;not null" json:"user_id"`
+	PostDraftID      *int64         `gorm:"column:post_draft_id" json:"post_draft_id"`
+	GeneratedImageID *int64         `gorm:"column:generated_image_id" json:"generated_image_id"`
+	VariationIndex   int32          `gorm:"column:variation_index;not null" json:"variation_index"`
+	Provider         string         `gorm:"column:provider;not null" json:"provider"`
+	Prompt           string         `gorm:"column:prompt;not null" json:"prompt"`
+	FilePath         string         `gorm:"column:file_path;not null" json:"file_path"`
+	Status           string         `gorm:"column:status;not null;default:cached" json:"status"`
+	CreatedAt        time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	UpdatedAt        time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	DeletedAt        gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
 }
 
 // TableName GeneratedVideo's table name

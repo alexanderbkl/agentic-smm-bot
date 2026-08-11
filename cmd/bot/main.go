@@ -144,6 +144,11 @@ func main() {
 
 		storeMessage(useCase, update)
 
+		if len(update.Message.Photo) > 0 {
+			handlePhotoMessage(useCase, update.Message)
+			continue
+		}
+
 		from := update.Message.From
 		text := update.Message.Text
 
@@ -233,6 +238,33 @@ func handleCallbackQuery(useCase *application.BotUseCase, cb *tgbotapi.CallbackQ
 
 	if err := useCase.HandleCallbackQuery(context.Background(), callback); err != nil {
 		log.Printf("handle callback query failed: %v", err)
+	}
+}
+
+// handlePhotoMessage feeds an uploaded photo into an in-progress
+// imageWizardState (see BotUseCase.HandleWizardPhoto), used by the
+// "Generate from examples"/"Edit image" flows. Telegram sends every photo
+// as a slice of PhotoSize thumbnails ordered smallest to largest, so the
+// last entry is the highest resolution available. A caption sent
+// alongside the photo (as in a single photo+caption message) is fed
+// through HandleWizardText right after, so "edit image" can be completed
+// in one message.
+func handlePhotoMessage(useCase *application.BotUseCase, msg *tgbotapi.Message) {
+	photo := msg.Photo[len(msg.Photo)-1]
+
+	handled, err := useCase.HandleWizardPhoto(context.Background(), msg.Chat.ID, photo.FileID)
+	if err != nil {
+		log.Printf("handle wizard photo failed: %v", err)
+		return
+	}
+	if !handled {
+		return
+	}
+
+	if caption := strings.TrimSpace(msg.Caption); caption != "" {
+		if _, err := useCase.HandleWizardText(context.Background(), msg.Chat.ID, caption); err != nil {
+			log.Printf("handle wizard photo caption failed: %v", err)
+		}
 	}
 }
 

@@ -142,7 +142,49 @@ const (
 	// transactionally marks the draft scheduled and enqueues a
 	// ports.JobEnqueuer background job to publish it at that time.
 	cbPostSchedule = "post_schedule"
+	// cbClientImageFromExamples and cbClientImageEdit start the two
+	// photo-driven imageWizardState flows: composing a final image from up
+	// to ports.MaxEditImages example photos, and editing a single photo
+	// per a free-text prompt. Both call ports.ImageProvider.EditImage once
+	// the user has supplied their photo(s) and prompt.
+	cbClientImageFromExamples = "client_img_from_examples"
+	cbClientImageEdit         = "client_img_edit"
 )
+
+// imageWizardMode distinguishes the two photo-driven image wizards: one
+// composes a final image from multiple example photos, the other edits a
+// single photo per a free-text instruction. Both share the same
+// collect-photos-then-prompt flow and both call
+// ports.ImageProvider.EditImage, only maxImages differs.
+type imageWizardMode int
+
+const (
+	imageWizardModeFromExamples imageWizardMode = iota
+	imageWizardModeEdit
+)
+
+// imageWizardStage tracks whether the wizard is still collecting photos or
+// is now waiting for the free-text prompt that follows them.
+type imageWizardStage int
+
+const (
+	imageWizardStageCollectingPhotos imageWizardStage = iota
+	imageWizardStageAwaitingPrompt
+)
+
+// imageWizardState tracks an in-progress "Generate from examples"/"Edit
+// image" conversation for a single chat. Like the other wizard states, it
+// lives only in memory: it is a best-effort UX affordance, not durable
+// data.
+type imageWizardState struct {
+	mode      imageWizardMode
+	stage     imageWizardStage
+	clientID  int64
+	userID    int64
+	lang      i18n.Language
+	maxImages int
+	images    []ports.ImageInput
+}
 
 // HandleNewClientButton starts the "New Client" onboarding wizard, prompting
 // for the first field (name).
@@ -214,6 +256,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 	postState, ok := u.getPostWizard(chatID)
 	if !ok {
 		if handled, err := u.handleScheduleWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handleImageWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
 		return u.handleInstagramWizardText(ctx, chatID, text)
@@ -438,6 +483,20 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.startScheduleWizard(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbClientImageFromExamples:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.startImageWizard(ctx, cb.ChatID, cb.TelegramUser, id, imageWizardModeFromExamples)
+	case cbClientImageEdit:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.startImageWizard(ctx, cb.ChatID, cb.TelegramUser, id, imageWizardModeEdit)
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -500,6 +559,8 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.view_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_videos"), CallbackData: fmt.Sprintf("%s:%d", cbClientVideos, client.ID)}},
+		{{Text: i18n.T(lang, "button.image_from_examples"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageFromExamples, client.ID)}},
+		{{Text: i18n.T(lang, "button.edit_image"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageEdit, client.ID)}},
 		{{Text: i18n.T(lang, "button.connect_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectInstagram, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
 	}
@@ -690,6 +751,25 @@ func (u *BotUseCase) clearScheduleWizard(chatID int64) {
 	delete(u.scheduleWizards, chatID)
 }
 
+func (u *BotUseCase) setImageWizard(chatID int64, state *imageWizardState) {
+	u.imageWizardsMu.Lock()
+	defer u.imageWizardsMu.Unlock()
+	u.imageWizards[chatID] = state
+}
+
+func (u *BotUseCase) getImageWizard(chatID int64) (*imageWizardState, bool) {
+	u.imageWizardsMu.Lock()
+	defer u.imageWizardsMu.Unlock()
+	state, ok := u.imageWizards[chatID]
+	return state, ok
+}
+
+func (u *BotUseCase) clearImageWizard(chatID int64) {
+	u.imageWizardsMu.Lock()
+	defer u.imageWizardsMu.Unlock()
+	delete(u.imageWizards, chatID)
+}
+
 func (u *BotUseCase) setGeneratedPostIdeas(chatID int64, state *generatedPostIdeasState) {
 	u.postIdeasMu.Lock()
 	defer u.postIdeasMu.Unlock()
@@ -772,6 +852,14 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 // post ideas cache for a chat/client no longer matches, so callers can
 // render the localized "session expired" message.
 var errSessionExpired = errors.New("post ideas session expired")
+
+// imageVariationIndexStandalone marks a domain.GeneratedImage produced by
+// the "generate from examples"/"edit image" wizards rather than one of the
+// 3 LLM post-idea variations: it was never given a variationIndex into a
+// generatedPostIdeasState cache, so keepImage must create its post draft
+// directly from the image's own prompt instead of via
+// createPostDraftFromCache.
+const imageVariationIndexStandalone = -1
 
 // createPostDraftFromCache persists a new post_drafts row from the cached
 // LLM variation at variationIndex for clientID/chatID, returning
@@ -937,6 +1025,159 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 	return u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
 }
 
+// startImageWizard begins the "Generate from examples"/"Edit image"
+// conversation for a client, asking the user to upload their photo(s).
+func (u *BotUseCase) startImageWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64, mode imageWizardMode) error {
+	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+
+	maxImages := ports.MaxEditImages
+	promptKey := "wizard.image.start_from_examples"
+	if mode == imageWizardModeEdit {
+		maxImages = 1
+		promptKey = "wizard.image.start_edit"
+	}
+
+	u.setImageWizard(chatID, &imageWizardState{
+		mode:      mode,
+		stage:     imageWizardStageCollectingPhotos,
+		clientID:  clientID,
+		userID:    user.ID,
+		lang:      lang,
+		maxImages: maxImages,
+	})
+
+	return u.tg.SendMessage(chatID, i18n.T(lang, promptKey, maxImages))
+}
+
+// HandleWizardPhoto feeds an uploaded photo into an in-progress
+// imageWizardState, if one is active for the chat. It downloads the photo
+// via ports.TelegramSender.DownloadFile, appends it to the wizard's
+// collected images, and once the wizard's maxImages is reached (or the
+// caller signals no more photos are coming via /done), asks for the
+// prompt describing the desired result. It returns handled=false when
+// there is no active image wizard so callers can fall back to default
+// message handling.
+func (u *BotUseCase) HandleWizardPhoto(ctx context.Context, chatID int64, fileID string) (handled bool, err error) {
+	state, ok := u.getImageWizard(chatID)
+	if !ok || state.stage != imageWizardStageCollectingPhotos {
+		return false, nil
+	}
+
+	data, err := u.tg.DownloadFile(fileID)
+	if err != nil {
+		return true, fmt.Errorf("download wizard photo: %w", err)
+	}
+
+	state.images = append(state.images, ports.ImageInput{
+		Data:     data,
+		Filename: fmt.Sprintf("photo-%d.jpg", len(state.images)+1),
+	})
+
+	if len(state.images) < state.maxImages {
+		remaining := state.maxImages - len(state.images)
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.image.photo_received", len(state.images), remaining))
+	}
+
+	state.stage = imageWizardStageAwaitingPrompt
+	return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.image.ask_prompt"))
+}
+
+// handleImageWizardText feeds free-text input into an in-progress
+// imageWizardState, if one is active for the chat. While photos are still
+// being collected, "/done" moves the wizard straight to the prompt step
+// (useful for the single-photo "edit image" flow, or when fewer than 5
+// example photos are enough); any other text is ignored until at least one
+// photo has been uploaded. Once at least one photo is collected, any text
+// is treated as the prompt that finishes the wizard.
+func (u *BotUseCase) handleImageWizardText(ctx context.Context, chatID int64, text string) (handled bool, err error) {
+	state, ok := u.getImageWizard(chatID)
+	if !ok {
+		return false, nil
+	}
+
+	trimmed := strings.TrimSpace(text)
+	if strings.EqualFold(trimmed, "/cancel") {
+		u.clearImageWizard(chatID)
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
+	}
+
+	if state.stage == imageWizardStageCollectingPhotos {
+		if strings.EqualFold(trimmed, "/done") {
+			if len(state.images) == 0 {
+				return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.image.need_at_least_one"))
+			}
+			state.stage = imageWizardStageAwaitingPrompt
+			return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.image.ask_prompt"))
+		}
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.image.awaiting_photos"))
+	}
+
+	u.clearImageWizard(chatID)
+	return true, u.finishImageWizard(ctx, chatID, state, trimmed)
+}
+
+// finishImageWizard calls ports.ImageProvider.EditImage with the wizard's
+// collected photos and prompt, then persists and replies with the result
+// exactly like generateImage: Keep/Discard plus Generate Video buttons, so
+// the resulting image flows into the same post/schedule/discard/save and
+// image-to-video flux as any other generated image.
+func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state *imageWizardState, prompt string) error {
+	provider, ok := u.imageProviders[ports.ImageProviderDALLE]
+	if !ok {
+		return fmt.Errorf("image provider %q not configured", ports.ImageProviderDALLE)
+	}
+
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", providerDisplayName(provider.Name()))); err != nil {
+		return err
+	}
+
+	asset, err := provider.EditImage(ctx, ports.ImageEditRequest{
+		Prompt: prompt,
+		Lang:   string(state.lang),
+		Images: state.images,
+	})
+	if err != nil {
+		return errors.Join(fmt.Errorf("edit image: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed")))
+	}
+
+	absPath, err := u.imageStore.Save(asset.Data, asset.Extension)
+	if err != nil {
+		return fmt.Errorf("save edited image to disk: %w", err)
+	}
+
+	record := &domain.GeneratedImage{
+		ClientID:       state.clientID,
+		UserID:         state.userID,
+		VariationIndex: imageVariationIndexStandalone,
+		Provider:       provider.Name(),
+		Prompt:         prompt,
+		FilePath:       absPath,
+		Status:         domain.ImageStatusCached,
+	}
+	if err := u.generatedImages.Create(ctx, record); err != nil {
+		return fmt.Errorf("persist edited image: %w", err)
+	}
+
+	caption := i18n.T(state.lang, "image.generated_caption", providerDisplayName(provider.Name()))
+	rows := [][]ports.InlineButton{
+		{
+			{Text: i18n.T(state.lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
+			{Text: i18n.T(state.lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
+		},
+		{
+			{Text: i18n.T(state.lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
+		},
+	}
+	return u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+}
+
 // keepImage handles cbImgKeep taps: it persists the post draft the image
 // belongs to (if it wasn't saved yet) and links the image to it.
 func (u *BotUseCase) keepImage(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
@@ -962,6 +1203,19 @@ func (u *BotUseCase) keepImage(ctx context.Context, chatID int64, tgUser Telegra
 	postDraftID := int64(0)
 	if img.PostDraftID != nil {
 		postDraftID = *img.PostDraftID
+	} else if img.VariationIndex == imageVariationIndexStandalone {
+		draft := &domain.PostDraft{
+			ClientID:    img.ClientID,
+			UserID:      user.ID,
+			Variation:   0,
+			Caption:     img.Prompt,
+			ImagePrompt: img.Prompt,
+			Status:      "draft",
+		}
+		if err := u.postDrafts.Create(ctx, draft); err != nil {
+			return fmt.Errorf("create draft from standalone image: %w", err)
+		}
+		postDraftID = draft.ID
 	} else {
 		draft, err := u.createPostDraftFromCache(ctx, chatID, user.ID, img.ClientID, img.VariationIndex)
 		if err != nil {

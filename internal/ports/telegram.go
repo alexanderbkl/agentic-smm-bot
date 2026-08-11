@@ -23,4 +23,8 @@ type TelegramSender interface {
 	// AnswerCallbackQuery acknowledges a callback query, optionally showing a
 	// short toast to the user, and stops the client-side loading spinner.
 	AnswerCallbackQuery(callbackID string, text string) error
+	// DownloadFile fetches the raw bytes of a file the user uploaded
+	// (e.g. a photo), identified by the Telegram file_id from the
+	// incoming message, so it can be handed to an ImageProvider.
+	DownloadFile(fileID string) ([]byte, error)
 }

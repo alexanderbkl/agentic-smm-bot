@@ -115,20 +115,34 @@ YouTube Short:
   files or rows are left behind.
 * **Not implemented (out of scope for this change):** FFmpeg stitching of multiple 5s
   clips into a longer voiceover-synced Reel, subtitle/`.ASS` overlay generation, background
-  music mixing, and direct publishing of the finished video to Instagram/YouTube. The
-  ChatGPT script + TTS voiceover step described in some planning docs is also not wired up
-  — this feature only covers turning one already-generated image into one motion clip.
+  music mixing, and direct publishing of the finished video to YouTube (Instagram Reel
+  publishing of a single generated video is implemented — see "Post Listing & Deletion"
+  below). The ChatGPT script + TTS voiceover step described in some planning docs is also
+  not wired up — this feature only covers turning one already-generated image into one
+  motion clip.
 
 #### 📄 Post Listing & Deletion — **[x] Implemented**
 
 A new **📄 View Posts** entry on the client menu (`client_posts` callback) lists every
 `post_drafts` row saved for that client, showing its caption, hashtags, and status, followed
-by any `generated_images` already attached to it. Each listed post has its own **🗑 Delete
-post** button (`post_remove` → `post_remove_confirm`), which — after a confirmation prompt —
-deletes the post draft **and** every image and video attached to it, removing both the
-`generated_images`/`generated_videos` database rows and their files on disk (via the same
-`imagestore.Delete` helper used for standalone image/video discard/delete), so no orphaned
-files or rows are left behind.
+by any `generated_images` **and `generated_videos`** already attached to it (images first,
+then videos). Each listed post has its own **🗑 Delete post** button (`post_remove` →
+`post_remove_confirm`), which — after a confirmation prompt — deletes the post draft **and**
+every image and video attached to it, removing both the `generated_images`/`generated_videos`
+database rows and their files on disk (via the same `imagestore.Delete` helper used for
+standalone image/video discard/delete), so no orphaned files or rows are left behind.
+
+Every post draft that isn't already `published` and has at least one attached image or video
+also gets **🚀 Publish to Instagram** (`post_publish`) and **🕒 Schedule Post**
+(`post_schedule`) buttons, attached to whichever media item is rendered last. If the draft has
+an attached video, it takes precedence over any attached image (a video is generated *from* an
+image, so it's the more "final" content) and is published as an **Instagram Reel** —
+`internal/adapters/publisher/instagram.go` creates the media container with
+`media_type=REELS` + `video_url` instead of `image_url`, and polls longer for it to finish
+processing (videos take longer than photos to become ready). Otherwise the first attached
+image is published as a regular photo post. Scheduling reuses the exact same
+video-takes-precedence-as-Reel logic in the `publish_post` River job
+(`internal/adapters/jobs/publish_post.go`) that runs at the scheduled time.
 
 
 * **`/reels`** $\rightarrow$ `Short Form Video Planner`

@@ -47,17 +47,18 @@ func (PublishPostArgs) InsertOpts() river.InsertOpts {
 
 // PublishPostWorker publishes a scheduled post draft to its client's
 // configured social platform (currently Instagram) by reusing the same
-// ports.SocialPublisher/ports.PostDraftRepository/ports.GeneratedImageRepository
-// ports already used by the synchronous "Publish now" flow in
-// internal/application. It notifies the original chat of the outcome via
-// ports.TelegramSender, since scheduled jobs run detached from any
-// Telegram update.
+// ports.SocialPublisher/ports.PostDraftRepository/ports.GeneratedImageRepository/
+// ports.GeneratedVideoRepository ports already used by the synchronous
+// "Publish now" flow in internal/application. It notifies the original
+// chat of the outcome via ports.TelegramSender, since scheduled jobs run
+// detached from any Telegram update.
 type PublishPostWorker struct {
 	river.WorkerDefaults[PublishPostArgs]
 
 	Publisher       ports.SocialPublisher
 	PostDrafts      ports.PostDraftRepository
 	GeneratedImages ports.GeneratedImageRepository
+	GeneratedVideos ports.GeneratedVideoRepository
 	Clients         ports.ClientRepository
 	Users           ports.UserRepository
 	ObjectStorage   ports.ObjectStorage
@@ -100,31 +101,50 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 		return fmt.Errorf("client %d has no instagram credentials", client.ID)
 	}
 
+	videos, err := w.GeneratedVideos.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+		return fmt.Errorf("list videos for post draft %d: %w", draft.ID, err)
+	}
+
 	images, err := w.GeneratedImages.ListByPostDraftID(ctx, draft.ID)
 	if err != nil {
 		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
 		return fmt.Errorf("list images for post draft %d: %w", draft.ID, err)
 	}
-	if len(images) == 0 {
-		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_image"))
-		return fmt.Errorf("post draft %d has no attached images", draft.ID)
+
+	if len(videos) == 0 && len(images) == 0 {
+		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_media"))
+		return fmt.Errorf("post draft %d has no attached images or videos", draft.ID)
 	}
 
-	imageURL, err := w.resolvePublicImageURL(ctx, draft.ID, images[0])
-	if err != nil {
-		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
-		return fmt.Errorf("resolve public image url: %w", err)
+	opts := ports.PublishOptions{}
+	// A video takes precedence over an image (it's generated from one, so
+	// it's the more "final" content) and is published as an Instagram
+	// Reel.
+	if len(videos) > 0 {
+		videoURL, err := w.resolvePublicVideoURL(ctx, draft.ID, videos[0])
+		if err != nil {
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+			return fmt.Errorf("resolve public video url: %w", err)
+		}
+		opts.VideoURL = videoURL
+	} else {
+		imageURL, err := w.resolvePublicImageURL(ctx, draft.ID, images[0])
+		if err != nil {
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+			return fmt.Errorf("resolve public image url: %w", err)
+		}
+		opts.ImageURL = imageURL
 	}
 
 	caption := strings.TrimSpace(draft.Caption)
 	if hashtags := strings.TrimSpace(draft.Hashtags); hashtags != "" {
 		caption = caption + "\n\n" + hashtags
 	}
+	opts.Caption = caption
 
-	mediaID, err := w.Publisher.PublishPost(ctx, client, ports.PublishOptions{
-		ImageURL: imageURL,
-		Caption:  caption,
-	})
+	mediaID, err := w.Publisher.PublishPost(ctx, client, opts)
 	if err != nil {
 		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
 		return fmt.Errorf("publish post to instagram: %w", err)
@@ -171,5 +191,31 @@ func (w *PublishPostWorker) resolvePublicImageURL(ctx context.Context, postDraft
 	}
 
 	key := fmt.Sprintf("post-drafts/%d/%s", postDraftID, filepath.Base(img.FilePath))
+	return w.ObjectStorage.UploadPublic(ctx, key, data, contentType)
+}
+
+// resolvePublicVideoURL mirrors resolvePublicImageURL, but for a video
+// attached to the post draft: it's uploaded through the same
+// ports.ObjectStorage adapter so Meta's Graph API can fetch it as a Reel.
+func (w *PublishPostWorker) resolvePublicVideoURL(ctx context.Context, postDraftID int64, vid domain.GeneratedVideo) (string, error) {
+	if w.ObjectStorage == nil {
+		return "", fmt.Errorf("no object storage adapter configured: cannot produce a public URL for a local video; configure S3_BUCKET/S3_PUBLIC_BASE_URL")
+	}
+
+	data, err := os.ReadFile(vid.FilePath)
+	if err != nil {
+		return "", fmt.Errorf("read generated video file: %w", err)
+	}
+
+	ext := filepath.Ext(vid.FilePath)
+	contentType := "video/mp4"
+	switch strings.ToLower(ext) {
+	case ".mov":
+		contentType = "video/quicktime"
+	case ".webm":
+		contentType = "video/webm"
+	}
+
+	key := fmt.Sprintf("post-drafts/%d/%s", postDraftID, filepath.Base(vid.FilePath))
 	return w.ObjectStorage.UploadPublic(ctx, key, data, contentType)
 }

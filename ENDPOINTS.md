@@ -144,22 +144,25 @@ generation or from the **🖼 Images** list.
 Triggered by the **📄 View Posts** entry on a client's menu.
 
 1. `client_posts` (`sendClientPosts`) lists every saved `post_drafts` row for that client, each
-   rendered as its caption/hashtags/status text followed by any `generated_images` already
-   attached to it (`GeneratedImageRepository.ListByPostDraftID`), and a **🗑 Delete post** button.
+   rendered as its caption/hashtags/status text followed by any `generated_images` **and**
+   `generated_videos` already attached to it (`GeneratedImageRepository.ListByPostDraftID` /
+   `GeneratedVideoRepository.ListByPostDraftID`, images first, then videos), and a
+   **🗑 Delete post** button.
 2. Tapping **🗑 Delete post** (`post_remove`) shows a **✅ Confirm remove** / **❌ Cancel**
    confirmation prompt, mirroring the client removal flow.
 3. Confirming (`post_remove_confirm`) deletes every generated image and video attached to that
    post draft (both the `generated_images`/`generated_videos` DB rows and their files on disk via
    `imagestore.Delete`), then deletes the `post_drafts` row itself, confirms the removal, and
    re-renders the updated posts list.
-4. Every post draft that isn't already `published` and has at least one attached image also gets a
-   **🚀 Publish to Instagram** button (see "Instagram publishing" below).
+4. Every post draft that isn't already `published` and has at least one attached image or video
+   also gets **🚀 Publish to Instagram** and **🕒 Schedule Post** buttons (see "Instagram
+   publishing" below), attached to whichever media item is rendered last.
 
 ### Instagram publishing (per-client)
 
 Publishing to Instagram requires two things: the client must have Instagram Graph API credentials
 connected (**🔗 Connect Instagram** on the client menu), and the post draft must have at least one
-attached image.
+attached image or video.
 
 1. **🔗 Connect Instagram** (`client_connect_instagram`) starts a 2-step wizard
    (`startInstagramWizard`/`handleInstagramWizardText`) that prompts for the Instagram
@@ -167,15 +170,25 @@ attached image.
    `ClientRepository.UpdateInstagramCredentials` (`clients.instagram_account_id` /
    `instagram_access_token` / `instagram_token_expires_at`). Send `/cancel` at any time to stop,
    same as the other wizards.
-2. Once a post draft has an image attached, its listing (`client_posts`) shows a
-   **🚀 Publish to Instagram** button (`post_publish`).
-3. Tapping it (`publishPostDraft`) checks the post isn't already published, that the client has
-   Instagram credentials (`domain.Client.HasInstagramCredentials`) and that a `SocialPublisher` is
-   configured, uploads the first attached image to a publicly reachable URL via `ObjectStorage`
-   (required — Meta's Graph API must be able to fetch the image itself), then calls
-   `SocialPublisher.PublishPost` (`internal/adapters/publisher/instagram.go`), which creates a
-   media container, polls until it's ready, and publishes it. On success the post draft's status is
-   flipped to `published` and the bot replies with the returned Instagram media ID.
+2. Once a post draft has an image or video attached, its listing (`client_posts`) shows
+   **🚀 Publish to Instagram** (`post_publish`) and **🕒 Schedule Post** (`post_schedule`) buttons.
+3. Tapping **🚀 Publish to Instagram** (`publishPostDraft`) checks the post isn't already
+   published, that the client has Instagram credentials (`domain.Client.HasInstagramCredentials`)
+   and that a `SocialPublisher` is configured, then resolves the media to publish: if the draft has
+   an attached video it takes precedence over any attached image (a video is generated *from* an
+   image, so it's treated as the more "final" content) and is published as an **Instagram Reel**;
+   otherwise the first attached image is published as a regular photo post. Either way the media is
+   uploaded to a publicly reachable URL via `ObjectStorage` (required — Meta's Graph API must be
+   able to fetch the media itself), then `SocialPublisher.PublishPost`
+   (`internal/adapters/publisher/instagram.go`) creates a media container (`media_type=REELS` +
+   `video_url` for videos, `image_url` for images), polls until it's ready (videos are allowed
+   longer to process), and publishes it. On success the post draft's status is flipped to
+   `published` and the bot replies with the returned Instagram media ID.
+4. Tapping **🕒 Schedule Post** (`post_schedule`) starts a wizard prompting for a future
+   `YYYY-MM-DD HH:MM` (UTC) date/time; on confirmation the draft is marked `scheduled` and a
+   `publish_post` River job is enqueued in the same transaction (transactional outbox), which
+   applies the exact same video-takes-precedence-as-Reel publish logic at the scheduled time (see
+   `internal/adapters/jobs/publish_post.go`).
 
 ---
 
@@ -197,7 +210,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `client_remove_confirm` | client ID | `removeClient` | Deletes the client (`ClientRepository.Delete`), confirms removal, and shows the updated client list. |
 | `client_images` | client ID | `sendClientImages` | Lists every generated image for that client (photo + prompt + provider + status), each with Keep/Discard or Delete buttons depending on whether it's already saved to a post, plus a **🎬 Generate Video** button. |
 | `client_videos` | client ID | `sendClientVideos` | Lists every generated video for that client (video + provider + status), each with Keep/Discard or Delete buttons depending on whether it's already saved to a post. |
-| `client_posts` | client ID | `sendClientPosts` | Lists every saved post draft for that client (caption + hashtags + status), together with any images already attached to it, each with a **🗑 Delete post** button. |
+| `client_posts` | client ID | `sendClientPosts` | Lists every saved post draft for that client (caption + hashtags + status), together with any images **and videos** already attached to it, each with a **🗑 Delete post** button. |
 | `post_save` | `<variationIndex>:<clientID>` | `savePostDraft` | Persists the chosen generated post variation as a `post_drafts` row (status `draft`) and confirms the save. Requires the in-memory generated-ideas cache for that chat/client to still be valid, otherwise replies that the session expired. |
 | `post_regen` | client ID | `regeneratePostIdeas` | Re-runs `LLMProvider.GeneratePostIdeas` with the same client/topic context and re-sends 3 new variations. Requires the same in-memory cache as `post_save`. |
 | `post_remove` | post draft ID | `sendPostRemoveConfirmation` | Shows a **✅ Confirm remove** / **❌ Cancel** confirmation prompt for deleting a saved post draft. |
@@ -211,7 +224,8 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `vid_delete` | generated video ID | `removeVideo` (discard=false) | Deletes an already-`saved` video: removes the DB row and the file on disk. |
 | `vid_discard` | generated video ID | `removeVideo` (discard=true) | Drops a video still only sitting in the wizard's `cached` state: same DB row + file deletion as `vid_delete`, exposed as a distinct action/label for videos never attached to a saved post. |
 | `client_connect_instagram` | client ID | `startInstagramWizard` | Starts the 2-step wizard that collects and persists the client's Instagram Graph API account ID and access token (see "Instagram publishing" above). |
-| `post_publish` | post draft ID | `publishPostDraft` | Publishes the post draft's first attached image to Instagram via `SocialPublisher`, marking it `published` on success (see "Instagram publishing" above). |
+| `post_publish` | post draft ID | `publishPostDraft` | Publishes the post draft to Instagram via `SocialPublisher`: an attached video takes precedence and is published as a Reel, otherwise the first attached image is published as a photo post; marks the draft `published` on success (see "Instagram publishing" above). |
+| `post_schedule` | post draft ID | `startScheduleWizard` | Starts the "Schedule Post" wizard, prompting for a future `YYYY-MM-DD HH:MM` (UTC) date/time; on confirmation the draft is marked `scheduled` and a `publish_post` job is enqueued to publish it (video-as-Reel or image) at that time. |
 
 ### Client profile sub-actions (nested under `client_profile`)
 
@@ -251,7 +265,10 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 ### Saved post sub-actions (nested under each post in the `client_posts` list)
 
 - **🗑 Delete post** → `post_remove:<postDraftID>` → confirmation → `post_remove_confirm:<postDraftID>`
-- **🚀 Publish to Instagram** (only while the post isn't `published` and has an attached image) → `post_publish:<postDraftID>`
+- **🚀 Publish to Instagram** (only while the post isn't `published` and has an attached image or
+  video) → `post_publish:<postDraftID>`
+- **🕒 Schedule Post** (only while the post isn't `published`/`scheduled` and has an attached image
+  or video) → `post_schedule:<postDraftID>`
 
 ---
 

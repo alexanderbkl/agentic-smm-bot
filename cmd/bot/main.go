@@ -80,6 +80,7 @@ func main() {
 		Publisher:       socialPublisher,
 		PostDrafts:      postgres.NewPostDraftRepository(db),
 		GeneratedImages: postgres.NewGeneratedImageRepository(db),
+		GeneratedVideos: postgres.NewGeneratedVideoRepository(db),
 		Clients:         postgres.NewClientRepository(db),
 		Users:           postgres.NewUserRepository(db),
 		ObjectStorage:   objectStorage,

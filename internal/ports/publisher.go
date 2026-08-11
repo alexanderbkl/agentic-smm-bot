@@ -7,10 +7,17 @@ import (
 )
 
 // PublishOptions carries everything a SocialPublisher needs to publish a
-// single post: a publicly reachable image URL (Meta's Graph API cannot
-// fetch local file paths) and the caption text to attach to it.
+// single post: a publicly reachable image or video URL (Meta's Graph API
+// cannot fetch local file paths) and the caption text to attach to it.
+//
+// Exactly one of ImageURL/VideoURL is expected to be set: when VideoURL is
+// present, the publisher must publish it as an Instagram Reel (Meta's Graph
+// API requires REELS media for video content) rather than an image post.
 type PublishOptions struct {
 	ImageURL string
+	// VideoURL, when set, publishes the post as an Instagram Reel instead
+	// of an image post.
+	VideoURL string
 	Caption  string
 }
 

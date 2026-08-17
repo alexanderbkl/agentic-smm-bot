@@ -2,6 +2,15 @@
 
 Here is the structured command map and routing architecture for your backend. Commands are designed as clean entry points, while `/callback_queries` manage the multi-step interactive flows.
 
+### Recent implementation updates
+
+* Image generation buttons under post variations were generalized from hardcoded DALL-E wording to provider-agnostic **🎨 Generate Image** routing through `ports.ImageProvider`.
+* Added a standalone video generation path from client menu with media upload (image or short video), optional prompt + negative prompt, and cached result that can be attached to a draft later.
+* Added direct custom media upload support inside create-post variation cards (**📤 Upload media**) with persistence as `provider=user_upload`.
+* Added moderation interception for blocked image/video generation attempts: prompts are analyzed through `LLMProvider` and the explanation is returned to the user.
+* Added per-asset cost tracking persistence (`cost_usd`) for generated images and videos.
+* Removed the incorrect "keep for this post" action from standalone image-generation output.
+
 * **`/start`** $\rightarrow$ `Auth & Onboarding Handler` — **[x] Implemented**
 * Checks if the user exists in the database (`users` table, keyed by `telegram_id`).
 * Returns a persistent reply keyboard with main actions: **[New Client]**, **[My Clients]**, **[Support]**.

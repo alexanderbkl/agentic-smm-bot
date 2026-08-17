@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -109,6 +110,7 @@ const (
 	cbClientImages        = "client_images"
 	cbClientPosts         = "client_posts"
 	cbPostSave            = "post_save"
+	cbPostUploadMedia     = "post_upload_media"
 	cbPostRegen           = "post_regen"
 	cbPostRemove          = "post_remove"
 	cbPostRemoveConfirm   = "post_remove_confirm"
@@ -149,6 +151,7 @@ const (
 	// the user has supplied their photo(s) and prompt.
 	cbClientImageFromExamples = "client_img_from_examples"
 	cbClientImageEdit         = "client_img_edit"
+	cbClientVideoStandalone   = "client_video_standalone"
 )
 
 // imageWizardMode distinguishes the two photo-driven image wizards: one
@@ -256,6 +259,12 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 	postState, ok := u.getPostWizard(chatID)
 	if !ok {
 		if handled, err := u.handleScheduleWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handleStandaloneVideoWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handlePostMediaUploadWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
 		if handled, err := u.handleImageWizardText(ctx, chatID, text); handled || err != nil {
@@ -441,6 +450,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.removePostDraft(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbPostSave:
 		err = u.savePostDraft(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbPostUploadMedia:
+		err = u.startPostMediaUploadWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
 		err = u.regeneratePostIdeas(ctx, cb.ChatID, payload)
 	case cbImgGenerate:
@@ -497,6 +508,13 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.startImageWizard(ctx, cb.ChatID, cb.TelegramUser, id, imageWizardModeEdit)
+	case cbClientVideoStandalone:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.startStandaloneVideoWizard(ctx, cb.ChatID, cb.TelegramUser, id)
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -561,6 +579,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.view_videos"), CallbackData: fmt.Sprintf("%s:%d", cbClientVideos, client.ID)}},
 		{{Text: i18n.T(lang, "button.image_from_examples"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageFromExamples, client.ID)}},
 		{{Text: i18n.T(lang, "button.edit_image"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageEdit, client.ID)}},
+		{{Text: i18n.T(lang, "button.generate_standalone_video"), CallbackData: fmt.Sprintf("%s:%d", cbClientVideoStandalone, client.ID)}},
 		{{Text: i18n.T(lang, "button.connect_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectInstagram, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
 	}
@@ -834,13 +853,22 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 					CallbackData: fmt.Sprintf("%s:%d", cbPostRegen, clientID),
 				},
 			},
-			{
-				{
-					Text:         i18n.T(lang, "button.generate_dalle"),
-					CallbackData: fmt.Sprintf("%s:%d:%d:%s", cbImgGenerate, i, clientID, ports.ImageProviderDALLE),
-				},
-			},
 		}
+		providers := u.availableImageProviders()
+		for _, provider := range providers {
+			rows = append(rows, []ports.InlineButton{
+				{
+					Text:         i18n.T(lang, "button.generate_image"),
+					CallbackData: fmt.Sprintf("%s:%d:%d:%s", cbImgGenerate, i, clientID, provider.Name()),
+				},
+			})
+		}
+		rows = append(rows, []ports.InlineButton{
+			{
+				Text:         i18n.T(lang, "button.upload_media"),
+				CallbackData: fmt.Sprintf("%s:%d:%d", cbPostUploadMedia, i, clientID),
+			},
+		})
 		if err := u.tg.SendMessageWithInlineKeyboard(chatID, text, rows); err != nil {
 			return err
 		}
@@ -991,6 +1019,9 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 
 	asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{Prompt: prompt, Lang: string(lang)})
 	if err != nil {
+		if handledErr := u.handleModerationGenerationError(ctx, chatID, lang, prompt, err); handledErr == nil {
+			return nil
+		}
 		return errors.Join(fmt.Errorf("generate image: %w", err), u.tg.SendMessage(chatID, i18n.T(lang, "image.generation_failed")))
 	}
 
@@ -1006,6 +1037,7 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 		Provider:       provider.Name(),
 		Prompt:         prompt,
 		FilePath:       absPath,
+		CostUSD:        asset.CostUSD,
 		Status:         domain.ImageStatusCached,
 	}
 	if err := u.generatedImages.Create(ctx, record); err != nil {
@@ -1053,6 +1085,9 @@ func (u *BotUseCase) startImageWizard(ctx context.Context, chatID int64, tgUser 
 		maxImages: maxImages,
 	})
 
+	if mode == imageWizardModeEdit {
+		return u.tg.SendMessage(chatID, i18n.T(lang, promptKey))
+	}
 	return u.tg.SendMessage(chatID, i18n.T(lang, promptKey, maxImages))
 }
 
@@ -1067,7 +1102,10 @@ func (u *BotUseCase) startImageWizard(ctx context.Context, chatID int64, tgUser 
 func (u *BotUseCase) HandleWizardPhoto(ctx context.Context, chatID int64, fileID string) (handled bool, err error) {
 	state, ok := u.getImageWizard(chatID)
 	if !ok || state.stage != imageWizardStageCollectingPhotos {
-		return false, nil
+		if handled, err := u.handleStandaloneVideoWizardPhoto(ctx, chatID, fileID); handled || err != nil {
+			return handled, err
+		}
+		return u.handlePostMediaUploadWizardPhoto(ctx, chatID, fileID)
 	}
 
 	data, err := u.tg.DownloadFile(fileID)
@@ -1144,6 +1182,9 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 		Images: state.images,
 	})
 	if err != nil {
+		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, prompt, err); handledErr == nil {
+			return nil
+		}
 		return errors.Join(fmt.Errorf("edit image: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed")))
 	}
 
@@ -1159,6 +1200,7 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 		Provider:       provider.Name(),
 		Prompt:         prompt,
 		FilePath:       absPath,
+		CostUSD:        asset.CostUSD,
 		Status:         domain.ImageStatusCached,
 	}
 	if err := u.generatedImages.Create(ctx, record); err != nil {
@@ -1168,7 +1210,6 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 	caption := i18n.T(state.lang, "image.generated_caption", providerDisplayName(provider.Name()))
 	rows := [][]ports.InlineButton{
 		{
-			{Text: i18n.T(state.lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
 			{Text: i18n.T(state.lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
 		},
 		{
@@ -1317,6 +1358,11 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 				{{Text: i18n.T(lang, "button.delete_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDelete, img.ID)}},
 				videoBtnRow,
 			}
+		} else if img.VariationIndex == imageVariationIndexStandalone {
+			rows = [][]ports.InlineButton{
+				{{Text: i18n.T(lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, img.ID)}},
+				videoBtnRow,
+			}
 		} else {
 			rows = [][]ports.InlineButton{
 				{
@@ -1385,6 +1431,9 @@ func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser Tel
 		Lang:     string(lang),
 	})
 	if err != nil {
+		if handledErr := u.handleModerationGenerationError(ctx, chatID, lang, ports.DefaultMotionPrompt, err); handledErr == nil {
+			return nil
+		}
 		return errors.Join(fmt.Errorf("generate video: %w", err), u.tg.SendMessage(chatID, i18n.T(lang, "video.generation_failed")))
 	}
 
@@ -1401,6 +1450,7 @@ func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser Tel
 		Provider:         provider.Name(),
 		Prompt:           ports.DefaultMotionPrompt,
 		FilePath:         absPath,
+		CostUSD:          asset.CostUSD,
 		Status:           domain.VideoStatusCached,
 	}
 	if err := u.generatedVideos.Create(ctx, record); err != nil {
@@ -1443,6 +1493,19 @@ func (u *BotUseCase) keepVideo(ctx context.Context, chatID int64, tgUser Telegra
 	postDraftID := int64(0)
 	if vid.PostDraftID != nil {
 		postDraftID = *vid.PostDraftID
+	} else if vid.VariationIndex == imageVariationIndexStandalone {
+		draft := &domain.PostDraft{
+			ClientID:    vid.ClientID,
+			UserID:      user.ID,
+			Variation:   0,
+			Caption:     vid.Prompt,
+			ImagePrompt: vid.Prompt,
+			Status:      "draft",
+		}
+		if err := u.postDrafts.Create(ctx, draft); err != nil {
+			return fmt.Errorf("create draft from standalone video: %w", err)
+		}
+		postDraftID = draft.ID
 	} else {
 		draft, err := u.createPostDraftFromCache(ctx, chatID, user.ID, vid.ClientID, vid.VariationIndex)
 		if err != nil {
@@ -2121,11 +2184,55 @@ func providerDisplayName(provider string) string {
 	switch provider {
 	case ports.ImageProviderDALLE:
 		return "DALL-E"
+	case ports.MediaProviderUserUpload:
+		return "User Upload"
 	case ports.VideoProviderWan25:
 		return "Wan 2.5"
 	default:
 		return provider
 	}
+}
+
+func (u *BotUseCase) availableImageProviders() []ports.ImageProvider {
+	names := make([]string, 0, len(u.imageProviders))
+	for name := range u.imageProviders {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	providers := make([]ports.ImageProvider, 0, len(names))
+	for _, name := range names {
+		providers = append(providers, u.imageProviders[name])
+	}
+	return providers
+}
+
+func isModerationError(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	if !(strings.Contains(text, "status 400") || strings.Contains(text, "status 403")) {
+		return false
+	}
+	return strings.Contains(text, "moderation") ||
+		strings.Contains(text, "safety") ||
+		strings.Contains(text, "policy") ||
+		strings.Contains(text, "content filter")
+}
+
+func (u *BotUseCase) handleModerationGenerationError(ctx context.Context, chatID int64, lang i18n.Language, prompt string, cause error) error {
+	if !isModerationError(cause) {
+		return cause
+	}
+	explanation, err := u.llm.ExplainModeration(ctx, ports.ModerationExplanationRequest{
+		SystemPrompt: "Analyze this prompt and explain what triggered the AI safety moderation filter. Reply briefly, friendly, and practical.",
+		UserPrompt:   prompt,
+		Lang:         string(lang),
+	})
+	if err != nil || strings.TrimSpace(explanation) == "" {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "generation.blocked_default"))
+	}
+	return u.tg.SendMessage(chatID, i18n.T(lang, "generation.blocked_with_reason", explanation))
 }
 
 func parseClientIDFromPayload(payload string, callbackData string) (int64, error) {

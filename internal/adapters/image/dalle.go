@@ -10,6 +10,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
@@ -138,6 +140,7 @@ func (p *DALLEProvider) GenerateImage(ctx context.Context, req ports.ImageGenera
 		Data:        imageBytes,
 		ContentType: "image/png",
 		Extension:   ".png",
+		CostUSD:     extractCostUSD(resp.Header),
 	}, nil
 }
 
@@ -240,5 +243,28 @@ func (p *DALLEProvider) EditImage(ctx context.Context, req ports.ImageEditReques
 		Data:        imageBytes,
 		ContentType: "image/png",
 		Extension:   ".png",
+		CostUSD:     extractCostUSD(resp.Header),
 	}, nil
+}
+
+func extractCostUSD(headers http.Header) *float64 {
+	candidates := []string{
+		"x-openai-cost",
+		"openai-cost-usd",
+		"x-request-cost",
+		"x-usage-cost-usd",
+		"x-fal-request-cost",
+	}
+	for _, key := range candidates {
+		raw := strings.TrimSpace(headers.Get(key))
+		if raw == "" {
+			continue
+		}
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil || value < 0 {
+			continue
+		}
+		return &value
+	}
+	return nil
 }

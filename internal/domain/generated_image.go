@@ -39,6 +39,7 @@ type GeneratedImage struct {
 	Provider       string
 	Prompt         string
 	FilePath       string
+	CostUSD        *float64
 	Status         string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time

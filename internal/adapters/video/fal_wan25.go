@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -107,6 +108,7 @@ type queueSubmitResponse struct {
 	RequestID   string `json:"request_id"`
 	StatusURL   string `json:"status_url"`
 	ResponseURL string `json:"response_url"`
+	CostUSD     *float64
 }
 
 // queueStatusResponse is fal.ai's response when polling statusURL.
@@ -161,6 +163,7 @@ func (p *FalWan25Provider) GenerateVideo(ctx context.Context, req ports.VideoGen
 		Data:        data,
 		ContentType: contentType,
 		Extension:   extensionFor(contentType, output.Video.FileName),
+		CostUSD:     submitted.CostUSD,
 	}, nil
 }
 
@@ -178,7 +181,7 @@ func (p *FalWan25Provider) submit(ctx context.Context, req ports.VideoGeneration
 		"image_url":               req.ImageURL,
 		"resolution":              p.resolution,
 		"duration":                p.duration,
-		"negative_prompt":         defaultNegativePrompt,
+		"negative_prompt":         pickNegativePrompt(req.NegativePrompt),
 		"enable_prompt_expansion": true,
 	}
 
@@ -195,9 +198,11 @@ func (p *FalWan25Provider) submit(ctx context.Context, req ports.VideoGeneration
 	p.setHeaders(httpReq)
 
 	var out queueSubmitResponse
-	if err := p.do(httpReq, &out); err != nil {
+	headers, err := p.do(httpReq, &out)
+	if err != nil {
 		return nil, fmt.Errorf("submit wan 2.5 video job: %w", err)
 	}
+	out.CostUSD = extractCostUSD(headers)
 	if out.StatusURL == "" || out.ResponseURL == "" {
 		return nil, fmt.Errorf("wan 2.5 did not return tracking URLs")
 	}
@@ -215,7 +220,7 @@ func (p *FalWan25Provider) pollUntilComplete(ctx context.Context, statusURL stri
 		p.setHeaders(httpReq)
 
 		var status queueStatusResponse
-		if err := p.do(httpReq, &status); err != nil {
+		if _, err := p.do(httpReq, &status); err != nil {
 			return fmt.Errorf("poll wan 2.5 status: %w", err)
 		}
 
@@ -246,7 +251,7 @@ func (p *FalWan25Provider) fetchResult(ctx context.Context, responseURL string) 
 	p.setHeaders(httpReq)
 
 	var out wanVideoOutput
-	if err := p.do(httpReq, &out); err != nil {
+	if _, err := p.do(httpReq, &out); err != nil {
 		return nil, fmt.Errorf("fetch wan 2.5 result: %w", err)
 	}
 	return &out, nil
@@ -283,24 +288,53 @@ func (p *FalWan25Provider) setHeaders(req *http.Request) {
 	req.Header.Set("Accept", "application/json")
 }
 
-func (p *FalWan25Provider) do(req *http.Request, out interface{}) error {
+func (p *FalWan25Provider) do(req *http.Request, out interface{}) (http.Header, error) {
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("call fal.ai: %w", err)
+		return nil, fmt.Errorf("call fal.ai: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("read fal.ai response: %w", err)
+		return nil, fmt.Errorf("read fal.ai response: %w", err)
 	}
 
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("fal.ai returned status %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("fal.ai returned status %d: %s", resp.StatusCode, string(body))
 	}
 
 	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("decode fal.ai response: %w", err)
+		return nil, fmt.Errorf("decode fal.ai response: %w", err)
+	}
+	return resp.Header, nil
+}
+
+func pickNegativePrompt(negativePrompt string) string {
+	trimmed := strings.TrimSpace(negativePrompt)
+	if trimmed == "" {
+		return defaultNegativePrompt
+	}
+	return trimmed
+}
+
+func extractCostUSD(headers http.Header) *float64 {
+	candidates := []string{
+		"x-fal-request-cost",
+		"x-request-cost",
+		"x-openai-cost",
+		"openai-cost-usd",
+	}
+	for _, key := range candidates {
+		raw := strings.TrimSpace(headers.Get(key))
+		if raw == "" {
+			continue
+		}
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil || value < 0 {
+			continue
+		}
+		return &value
 	}
 	return nil
 }

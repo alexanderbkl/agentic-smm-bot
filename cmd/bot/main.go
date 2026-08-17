@@ -148,6 +148,10 @@ func main() {
 			handlePhotoMessage(useCase, update.Message)
 			continue
 		}
+		if update.Message.Video != nil {
+			handleVideoMessage(useCase, update.Message)
+			continue
+		}
 
 		from := update.Message.From
 		text := update.Message.Text
@@ -265,6 +269,17 @@ func handlePhotoMessage(useCase *application.BotUseCase, msg *tgbotapi.Message) 
 		if _, err := useCase.HandleWizardText(context.Background(), msg.Chat.ID, caption); err != nil {
 			log.Printf("handle wizard photo caption failed: %v", err)
 		}
+	}
+}
+
+func handleVideoMessage(useCase *application.BotUseCase, msg *tgbotapi.Message) {
+	handled, err := useCase.HandleWizardVideo(context.Background(), msg.Chat.ID, msg.Video.FileID)
+	if err != nil {
+		log.Printf("handle wizard video failed: %v", err)
+		return
+	}
+	if !handled {
+		return
 	}
 }
 

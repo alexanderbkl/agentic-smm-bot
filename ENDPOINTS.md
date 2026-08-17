@@ -20,6 +20,14 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
 
 ---
 
+## Latest flow updates
+
+- Post variation image button is now generic **🎨 Generate Image** and routes through whichever `ports.ImageProvider` adapter is active.
+- Added **📤 Upload media** action in post-variation cards (`post_upload_media`) to attach user-uploaded image/video directly to the created draft (`provider=user_upload`).
+- Added standalone video wizard from client menu: **🎬 Generate standalone video** (`client_video_standalone`) supporting image upload or short video upload (last-frame extraction) + prompt/negative prompt.
+- Standalone images created via **🖼 Generate from photos** / **✏️ Edit a photo** no longer show **Keep for this post**; they expose discard + video generation only.
+- Added moderation interception messaging for blocked image/video generations with LLM-generated explanation.
+
 ## Slash commands
 
 | Command | Handler | Description |

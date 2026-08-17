@@ -386,6 +386,10 @@ func (fakeLLMProvider) GeneratePostIdeas(ctx context.Context, req ports.PostIdea
 	return nil, errors.New("not implemented")
 }
 
+func (fakeLLMProvider) ExplainModeration(ctx context.Context, req ports.ModerationExplanationRequest) (string, error) {
+	return "test moderation explanation", nil
+}
+
 type fakePublisher struct {
 	mediaID string
 	err     error
@@ -1532,8 +1536,8 @@ func TestImageWizard_FromExamples_CollectsPhotosThenEditsAndOffersFullFlux(t *te
 		t.Fatalf("expected 1 photo reply, got %d", tg.photos)
 	}
 	lastRows := tg.rowsHistory[len(tg.rowsHistory)-1]
-	if len(lastRows) != 2 || len(lastRows[0]) != 2 {
-		t.Fatalf("expected Keep/Discard + Generate Video rows, got %#v", lastRows)
+	if len(lastRows) != 2 || len(lastRows[0]) != 1 {
+		t.Fatalf("expected Discard + Generate Video rows for standalone image, got %#v", lastRows)
 	}
 
 	if _, ok := uc.getImageWizard(chatID); ok {

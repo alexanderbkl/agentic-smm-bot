@@ -15,6 +15,7 @@ type GeneratedImageAsset struct {
 	Data        []byte
 	ContentType string
 	Extension   string
+	CostUSD     *float64
 }
 
 // ImageInput is a single source image handed to an ImageProvider's
@@ -64,5 +65,6 @@ type ImageProvider interface {
 // (for Name()), so both sides stay in sync without the application layer
 // depending on the adapters package.
 const (
-	ImageProviderDALLE = "dalle"
+	ImageProviderDALLE      = "dalle"
+	MediaProviderUserUpload = "user_upload"
 )

@@ -121,6 +121,42 @@ YouTube Short:
   not wired up — this feature only covers turning one already-generated image into one
   motion clip.
 
+#### 🖼 Image Generation from Example Photos & Photo Editing — **[x] Implemented**
+
+Two new client-menu buttons — **🖼 Generate from photos** and **✏️ Edit a photo** — cover the two
+image-input flows requested on top of the existing text-prompt-only DALL-E generation:
+
+* Both are implemented as one small in-memory wizard (`imageWizardState` /
+  `startImageWizard`/`HandleWizardPhoto`/`handleImageWizardText`/`finishImageWizard` in
+  `internal/application/client_usecase.go`), differing only in `maxImages` (5 vs. 1), so the
+  hexagonal port/adapter split stays identical to the existing image/video generation features.
+* **Ports:** `ports.ImageProvider` gained a second method, `EditImage(ctx, ImageEditRequest)`,
+  alongside the existing `GenerateImage`. `ImageEditRequest` carries a prompt plus 1-
+  `ports.MaxEditImages` (5) `ImageInput{Data, Filename}` source images. `ports.TelegramSender`
+  gained `DownloadFile(fileID)` so the application layer can fetch user-uploaded photos without
+  depending on the Telegram Bot API SDK directly.
+* **Adapters:** `DALLEProvider.EditImage` (`internal/adapters/image/dalle.go`) calls OpenAI's
+  `POST /v1/images/edits` as a multipart request (repeated `image[]` fields for >1 source image),
+  using a separate `DALLE_EDIT_MODEL`/`DALLE_EDIT_IMAGE_SIZE` pair (default `gpt-image-1` /
+  `1024x1536`) since dall-e-3 — the default *generation* model — doesn't support the edits
+  endpoint (only dall-e-2 and the GPT Image family do, per OpenAI's docs).
+  `telegram.Client.DownloadFile` resolves a Telegram `file_id` to its temporary CDN URL
+  (`bot.GetFileDirectURL`) and downloads the bytes.
+* **Flow:** tapping either button starts the wizard, which asks the user to send their photo(s)
+  (`cmd/bot/main.go`'s `handlePhotoMessage` feeds each `update.Message.Photo` into
+  `HandleWizardPhoto`), accepts `/done` to stop early once at least one photo is uploaded, and
+  then asks for the prompt describing what to compose/edit; a photo sent with a caption completes
+  "edit a photo" in a single message.
+* **Same post-generation flux as the rest of the bot:** the edited/composed image is stored on
+  disk and in `generated_images` (status `cached`, `variation_index = -1` since it isn't tied to
+  one of the 3 Create Post wizard LLM variations) and replied with the exact same
+  **💾 Keep for this post** / **🚫 Discard** + **🎬 Generate Video** buttons as `generateImage`.
+  Keeping it creates a `post_drafts` row directly from the prompt (rather than from an LLM-ideas
+  cache) and attaches the image, after which it flows through the existing **📄 View Posts** /
+  **🚀 Publish to Instagram** / **🕒 Schedule Post** / **🗑 Delete post** actions, and
+  **🎬 Generate Video** continues into the existing Wan 2.5 image-to-video flow, exactly per the
+  requirement that both new flows "have the same flux as default post generation."
+
 #### 📄 Post Listing & Deletion — **[x] Implemented**
 
 A new **📄 View Posts** entry on the client menu (`client_posts` callback) lists every

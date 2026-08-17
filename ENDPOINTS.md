@@ -139,6 +139,35 @@ generation or from the **🖼 Images** list.
 > orientation. Set `DALLE_IMAGE_SIZE=1024x1792` (portrait) if you want a native 9:16 output for
 > Instagram Reels/YouTube Shorts instead of a square/landscape source image.
 
+### Image generation from examples / image editing (per-client)
+
+Triggered by the **🖼 Generate from photos** or **✏️ Edit a photo** buttons on a client's menu.
+Both start `imageWizardState` (`startImageWizard`), a short photo-collection wizard that shares the
+same underlying vendor call — OpenAI's `images/edits` endpoint (`ports.ImageProvider.EditImage`,
+implemented by `internal/adapters/image/dalle.go`, always using `DALLE_EDIT_MODEL`/
+`DALLE_EDIT_IMAGE_SIZE` since dall-e-3 doesn't support this endpoint) — only the number of source
+images differs:
+
+1. **🖼 Generate from photos** asks for up to `ports.MaxEditImages` (5) example photos, composing a
+   final image out of all of them plus a prompt. **✏️ Edit a photo** asks for exactly 1 photo plus a
+   prompt describing what to change.
+2. Each uploaded photo (`update.Message.Photo`, handled by `handlePhotoMessage` in
+   `cmd/bot/main.go`) is downloaded via `ports.TelegramSender.DownloadFile` and appended to the
+   wizard's in-memory state (`HandleWizardPhoto`). Sending `/done` once at least one photo has been
+   uploaded moves straight to the prompt step without waiting for the max count; a photo sent with
+   a caption in the same message treats that caption as the prompt immediately, letting "edit a
+   photo" complete in a single message.
+3. The next free-text message is used as the prompt (`handleImageWizardText`/`finishImageWizard`),
+   which calls `EditImage` with the collected photos, then persists the result on disk and in
+   `generated_images` (status `cached`, with a sentinel `variation_index` of `-1` since it isn't
+   tied to one of the 3 Create Post wizard variations) — exactly mirroring `generateImage`'s reply:
+   the photo plus **💾 Keep for this post** / **🚫 Discard** and **🎬 Generate Video** buttons.
+4. From there the same flux as any other generated image applies: keeping it creates a post draft
+   (using the prompt as its caption) and attaches the image, after which it's listed/published/
+   scheduled/deleted like any other post (see "Post listing & deletion" and "Instagram publishing"
+   below), and **🎬 Generate Video** continues into the normal video flow.
+5. Send `/cancel` at any time to stop the wizard, same as the other wizards.
+
 ### Post listing & deletion (per-client)
 
 Triggered by the **📄 View Posts** entry on a client's menu.
@@ -202,7 +231,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 |---|---|---|---|
 | `set_language` | language code | `setLanguage` | Persists the chosen language to `users.preferred_language`, confirms the change, and re-sends the main menu keyboard translated into the new language. |
 | `client_list` | — | `sendClientList` | Re-renders the inline list of the user's clients (e.g. via the "⬅️ Back to clients" button). |
-| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **📄 View Posts**, **🖼 Images**, **🎬 Videos**, **🔗 Connect Instagram**, **⬅️ Back to clients**. |
+| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **📄 View Posts**, **🖼 Images**, **🎬 Videos**, **🖼 Generate from photos**, **✏️ Edit a photo**, **🔗 Connect Instagram**, **⬅️ Back to clients**. |
 | `client_generate` | client ID | `sendClientGenerate` | Starts the Create Post wizard for that client (see above). |
 | `client_profile` | client ID | `sendClientProfileFor` | Shows the client's profile (name, material, goals, platform, language, status) with **✏️ Edit**, **🗑 Remove**, **⬅️ Back** buttons. |
 | `client_edit` | client ID | `startEditWizard` | Starts the Edit Client wizard, pre-filled with the client's current values. |
@@ -226,6 +255,8 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `client_connect_instagram` | client ID | `startInstagramWizard` | Starts the 2-step wizard that collects and persists the client's Instagram Graph API account ID and access token (see "Instagram publishing" above). |
 | `post_publish` | post draft ID | `publishPostDraft` | Publishes the post draft to Instagram via `SocialPublisher`: an attached video takes precedence and is published as a Reel, otherwise the first attached image is published as a photo post; marks the draft `published` on success (see "Instagram publishing" above). |
 | `post_schedule` | post draft ID | `startScheduleWizard` | Starts the "Schedule Post" wizard, prompting for a future `YYYY-MM-DD HH:MM` (UTC) date/time; on confirmation the draft is marked `scheduled` and a `publish_post` job is enqueued to publish it (video-as-Reel or image) at that time. |
+| `client_img_from_examples` | client ID | `startImageWizard` (mode `imageWizardModeFromExamples`) | Starts the "Generate from photos" wizard, asking for up to `ports.MaxEditImages` (5) example photos plus a prompt (see "Image generation from examples / image editing" above). |
+| `client_img_edit` | client ID | `startImageWizard` (mode `imageWizardModeEdit`) | Starts the "Edit a photo" wizard, asking for 1 photo plus a prompt describing the edit. |
 
 ### Client profile sub-actions (nested under `client_profile`)
 
@@ -240,6 +271,8 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 - **📄 View Posts** → `client_posts:<id>` → saved posts list
 - **🖼 Images** → `client_images:<id>` → generated images list
 - **🎬 Videos** → `client_videos:<id>` → generated videos list
+- **🖼 Generate from photos** → `client_img_from_examples:<id>` → up-to-5-photos + prompt wizard
+- **✏️ Edit a photo** → `client_img_edit:<id>` → 1-photo + prompt wizard
 - **🔗 Connect Instagram** → `client_connect_instagram:<id>` → Instagram credentials wizard
 - **⬅️ Back to clients** → `client_list`
 

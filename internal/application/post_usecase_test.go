@@ -63,6 +63,10 @@ func (f *fakeTelegramSender) AnswerCallbackQuery(callbackID string, text string)
 	return nil
 }
 
+func (f *fakeTelegramSender) DownloadFile(fileID string) ([]byte, error) {
+	return []byte("fake-photo-bytes:" + fileID), nil
+}
+
 type fakeHealthRepository struct{}
 
 func (fakeHealthRepository) Ping(ctx context.Context) error { return nil }
@@ -476,6 +480,67 @@ func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublishe
 	)
 
 	return uc, tg, clients, postDrafts, generatedImages, users, publisher, objectStorage, generatedVideos
+}
+
+type fakeImageProvider struct {
+	editCalls []ports.ImageEditRequest
+	editErr   error
+}
+
+func (f *fakeImageProvider) Name() string { return ports.ImageProviderDALLE }
+
+func (f *fakeImageProvider) GenerateImage(ctx context.Context, req ports.ImageGenerationRequest) (*ports.GeneratedImageAsset, error) {
+	return &ports.GeneratedImageAsset{Data: []byte("fake-image-bytes"), ContentType: "image/png", Extension: ".png"}, nil
+}
+
+func (f *fakeImageProvider) EditImage(ctx context.Context, req ports.ImageEditRequest) (*ports.GeneratedImageAsset, error) {
+	f.editCalls = append(f.editCalls, req)
+	if f.editErr != nil {
+		return nil, f.editErr
+	}
+	return &ports.GeneratedImageAsset{Data: []byte("fake-edited-image-bytes"), ContentType: "image/png", Extension: ".png"}, nil
+}
+
+func newTestBotUseCaseWithImageProvider(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakeGeneratedImageRepository, *fakePostDraftRepository, *fakeUserRepository, *fakeImageProvider) {
+	t.Helper()
+
+	store, err := imagestore.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new image store: %v", err)
+	}
+	videoStore, err := imagestore.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("new video store: %v", err)
+	}
+
+	tg := &fakeTelegramSender{}
+	users := newFakeUserRepository()
+	clients := newFakeClientRepository()
+	postDrafts := newFakePostDraftRepository()
+	generatedImages := newFakeGeneratedImageRepository()
+	generatedVideos := newFakeGeneratedVideoRepository()
+	provider := &fakeImageProvider{}
+
+	uc := NewBotUseCase(
+		tg,
+		fakeHealthRepository{},
+		users,
+		fakeUserMessageRepository{},
+		clients,
+		fakeLLMProvider{},
+		postDrafts,
+		map[string]ports.ImageProvider{ports.ImageProviderDALLE: provider},
+		generatedImages,
+		store,
+		map[string]ports.VideoProvider{},
+		generatedVideos,
+		videoStore,
+		nil,
+		nil,
+		&fakeJobEnqueuer{},
+	)
+
+	return uc, tg, clients, generatedImages, postDrafts, users, provider
 }
 
 func writeTempImageFile(t *testing.T, dir string) string {
@@ -1401,4 +1466,213 @@ func TestInstagramWizard_ConnectsCredentialsAndEnablesPublish(t *testing.T) {
 	if !found {
 		t.Fatalf("expected a confirmation message to be sent")
 	}
+}
+
+func TestImageWizard_FromExamples_CollectsPhotosThenEditsAndOffersFullFlux(t *testing.T) {
+	uc, tg, clients, generatedImages, _, users, provider := newTestBotUseCaseWithImageProvider(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	_ = users
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	chatID := int64(100)
+	if err := uc.startImageWizard(ctx, chatID, tgUser, client.ID, imageWizardModeFromExamples); err != nil {
+		t.Fatalf("startImageWizard: %v", err)
+	}
+
+	for i := 0; i < ports.MaxEditImages; i++ {
+		handled, err := uc.HandleWizardPhoto(ctx, chatID, fmt.Sprintf("file-%d", i))
+		if err != nil {
+			t.Fatalf("HandleWizardPhoto: %v", err)
+		}
+		if !handled {
+			t.Fatalf("expected photo %d to be handled by the active image wizard", i)
+		}
+	}
+
+	handled, err := uc.HandleWizardText(ctx, chatID, "a cool composed banner")
+	if err != nil {
+		t.Fatalf("HandleWizardText: %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected the prompt text to be handled by the active image wizard")
+	}
+
+	if len(provider.editCalls) != 1 {
+		t.Fatalf("expected EditImage to be called once, got %d", len(provider.editCalls))
+	}
+	if len(provider.editCalls[0].Images) != ports.MaxEditImages {
+		t.Fatalf("expected %d images passed to EditImage, got %d", ports.MaxEditImages, len(provider.editCalls[0].Images))
+	}
+	if provider.editCalls[0].Prompt != "a cool composed banner" {
+		t.Fatalf("unexpected prompt passed to EditImage: %q", provider.editCalls[0].Prompt)
+	}
+
+	images, err := generatedImages.ListByClientID(ctx, client.ID)
+	if err != nil {
+		t.Fatalf("list generated images: %v", err)
+	}
+	if len(images) != 1 {
+		t.Fatalf("expected 1 generated image to be persisted, got %d", len(images))
+	}
+	if images[0].VariationIndex != imageVariationIndexStandalone {
+		t.Fatalf("expected standalone variation index %d, got %d", imageVariationIndexStandalone, images[0].VariationIndex)
+	}
+	if images[0].PostDraftID != nil {
+		t.Fatalf("expected image to not be attached to a post draft yet, got %v", *images[0].PostDraftID)
+	}
+
+	if tg.photos != 1 {
+		t.Fatalf("expected 1 photo reply, got %d", tg.photos)
+	}
+	lastRows := tg.rowsHistory[len(tg.rowsHistory)-1]
+	if len(lastRows) != 2 || len(lastRows[0]) != 2 {
+		t.Fatalf("expected Keep/Discard + Generate Video rows, got %#v", lastRows)
+	}
+
+	if _, ok := uc.getImageWizard(chatID); ok {
+		t.Fatalf("expected the image wizard to be cleared after finishing")
+	}
+}
+
+func TestImageWizard_Edit_SinglePhotoWithCaptionCompletesInOneMessage(t *testing.T) {
+	uc, _, clients, generatedImages, _, users, provider := newTestBotUseCaseWithImageProvider(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	_ = users
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	chatID := int64(200)
+	if err := uc.startImageWizard(ctx, chatID, tgUser, client.ID, imageWizardModeEdit); err != nil {
+		t.Fatalf("startImageWizard: %v", err)
+	}
+
+	// Mimics cmd/bot/main.go's handlePhotoMessage: a single photo+caption
+	// message feeds the photo first, then the caption as text.
+	handled, err := uc.HandleWizardPhoto(ctx, chatID, "file-1")
+	if err != nil {
+		t.Fatalf("HandleWizardPhoto: %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected the photo to be handled")
+	}
+
+	handled, err = uc.HandleWizardText(ctx, chatID, "make the sky purple")
+	if err != nil {
+		t.Fatalf("HandleWizardText: %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected the caption to be handled as the prompt")
+	}
+
+	if len(provider.editCalls) != 1 || len(provider.editCalls[0].Images) != 1 {
+		t.Fatalf("expected EditImage called once with exactly 1 image, got %#v", provider.editCalls)
+	}
+
+	images, err := generatedImages.ListByClientID(ctx, client.ID)
+	if err != nil {
+		t.Fatalf("list generated images: %v", err)
+	}
+	if len(images) != 1 {
+		t.Fatalf("expected 1 generated image to be persisted, got %d", len(images))
+	}
+}
+
+func TestImageWizard_Cancel(t *testing.T) {
+	uc, tg, clients, _, _, users, _ := newTestBotUseCaseWithImageProvider(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	_ = users
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	chatID := int64(300)
+	if err := uc.startImageWizard(ctx, chatID, tgUser, client.ID, imageWizardModeFromExamples); err != nil {
+		t.Fatalf("startImageWizard: %v", err)
+	}
+
+	handled, err := uc.HandleWizardText(ctx, chatID, "/cancel")
+	if err != nil {
+		t.Fatalf("HandleWizardText: %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected /cancel to be handled")
+	}
+	if _, ok := uc.getImageWizard(chatID); ok {
+		t.Fatalf("expected the image wizard to be cleared after /cancel")
+	}
+	if len(tg.messages) == 0 {
+		t.Fatalf("expected a cancellation confirmation message")
+	}
+}
+
+func TestKeepImage_StandaloneImageCreatesDraftFromPrompt(t *testing.T) {
+	uc, tg, clients, generatedImages, postDrafts, users, provider := newTestBotUseCaseWithImageProvider(t)
+	_ = provider
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 1}
+
+	user, _, err := uc.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		t.Fatalf("get or create user: %v", err)
+	}
+	_ = users
+	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	clients.clientsByID[client.ID] = client
+
+	imgPath := writeTempImageFile(t, t.TempDir())
+	img := &domain.GeneratedImage{
+		ClientID:       client.ID,
+		UserID:         user.ID,
+		VariationIndex: imageVariationIndexStandalone,
+		Provider:       ports.ImageProviderDALLE,
+		Prompt:         "a standalone edited image",
+		FilePath:       imgPath,
+		Status:         domain.ImageStatusCached,
+	}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create generated image: %v", err)
+	}
+
+	if err := uc.keepImage(ctx, 400, tgUser, fmt.Sprintf("%d", img.ID)); err != nil {
+		t.Fatalf("keepImage: %v", err)
+	}
+
+	drafts, err := postDrafts.ListByClientID(ctx, client.ID)
+	if err != nil {
+		t.Fatalf("list post drafts: %v", err)
+	}
+	if len(drafts) != 1 {
+		t.Fatalf("expected 1 post draft to be created, got %d", len(drafts))
+	}
+	if drafts[0].Caption != "a standalone edited image" {
+		t.Fatalf("expected draft caption to be the image prompt, got %q", drafts[0].Caption)
+	}
+
+	kept, err := generatedImages.FindByID(ctx, img.ID)
+	if err != nil {
+		t.Fatalf("find generated image: %v", err)
+	}
+	if kept.Status != domain.ImageStatusSaved || kept.PostDraftID == nil || *kept.PostDraftID != drafts[0].ID {
+		t.Fatalf("expected image to be attached to the new draft, got status=%q postDraftID=%v", kept.Status, kept.PostDraftID)
+	}
+
+	_ = tg
 }

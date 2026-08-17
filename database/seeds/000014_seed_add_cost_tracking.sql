@@ -1,1 +1,1 @@
--- Write seed statements here.
+-- No seed data required for cost tracking columns.

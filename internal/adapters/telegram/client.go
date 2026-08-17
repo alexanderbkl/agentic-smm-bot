@@ -2,6 +2,8 @@ package telegram
 
 import (
 	"fmt"
+	"io"
+	"net/http"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
@@ -91,6 +93,32 @@ func (c *Client) AnswerCallbackQuery(callbackID string, text string) error {
 		return fmt.Errorf("answer telegram callback query: %w", err)
 	}
 	return nil
+}
+
+// DownloadFile resolves fileID to its temporary Telegram CDN URL and
+// downloads its raw bytes, used to fetch photos the user uploaded (e.g. for
+// the "generate from examples"/"edit image" flows).
+func (c *Client) DownloadFile(fileID string) ([]byte, error) {
+	url, err := c.bot.GetFileDirectURL(fileID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve telegram file url: %w", err)
+	}
+
+	resp, err := http.Get(url)
+	if err != nil {
+		return nil, fmt.Errorf("download telegram file: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("download telegram file: unexpected status %d", resp.StatusCode)
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read telegram file body: %w", err)
+	}
+	return data, nil
 }
 
 func inlineKeyboard(rows [][]ports.InlineButton) tgbotapi.InlineKeyboardMarkup {

@@ -107,6 +107,11 @@ type BotUseCase struct {
 
 	scheduleWizardsMu sync.Mutex
 	scheduleWizards   map[int64]*scheduleWizardState
+
+	imageWizardsMu sync.Mutex
+	// imageWizards holds in-progress "Generate from examples"/"Edit image"
+	// conversations (collecting photos, then a prompt) keyed by chat ID.
+	imageWizards map[int64]*imageWizardState
 }
 
 func NewBotUseCase(
@@ -150,6 +155,7 @@ func NewBotUseCase(
 
 		instagramWizards: make(map[int64]*instagramWizardState),
 		scheduleWizards:  make(map[int64]*scheduleWizardState),
+		imageWizards:     make(map[int64]*imageWizardState),
 	}
 }
 

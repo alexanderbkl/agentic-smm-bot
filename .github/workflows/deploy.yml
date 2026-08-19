@@ -1,0 +1,79 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.22
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Run tests
+        run: make test
+
+      - name: Build binary
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bot ./cmd/bot
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-binary
+          path: bot
+          retention-days: 1
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: test-and-build
+    environment: ${{ github.ref_name == 'main' && 'production' || 'development' }}
+    steps:
+      - name: Download binary artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bot-binary
+
+      - name: Copy binary to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "bot"
+          target: "/opt/app-${{ github.ref_name }}"
+
+      - name: Deploy and configure systemd
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          envs: BOT_TOKEN,DB_URL
+          script: |
+            # Set permissions on the binary
+            chmod +x /opt/app-${{ github.ref_name }}/bot
+
+            # Run database migrations
+            migrate -path database/migrations -database "$DB_URL" up
+
+            # Create systemd drop-in directory
+            mkdir -p /etc/systemd/system/smm-bot-${{ github.ref_name }}.service.d/
+
+            # Create systemd override configuration with environment variables
+            cat > /etc/systemd/system/smm-bot-${{ github.ref_name }}.service.d/override.conf <<EOF
+            [Service]
+            Environment="TELEGRAM_BOT_TOKEN=$BOT_TOKEN"
+            Environment="DATABASE_URL=$DB_URL"
+            EOF
+
+            # Reload systemd and restart the service
+            systemctl daemon-reload
+            systemctl restart smm-bot-${{ github.ref_name }}.service

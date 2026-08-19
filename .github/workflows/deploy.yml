@@ -9,6 +9,8 @@ on:
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,6 +36,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: test-and-build
+    permissions: {}
     environment: ${{ github.ref_name == 'main' && 'production' || 'development' }}
     steps:
       - name: Download binary artifact

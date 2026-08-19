@@ -994,6 +994,30 @@ func TestGenerateVideo_Success(t *testing.T) {
 		t.Fatalf("generateVideo: %v", err)
 	}
 
+	// Verify wizard was started (message about prompt should have been sent)
+	if len(tg.messages) < 1 {
+		t.Fatalf("expected at least 1 message sent to start wizard, got %d", len(tg.messages))
+	}
+
+	// Now simulate user providing motion prompt
+	handled, err := uc.HandleWizardText(ctx, 100, "slow cinematic camera movement")
+	if err != nil {
+		t.Fatalf("HandleWizardText (prompt): %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected wizard to handle the prompt")
+	}
+
+	// Now simulate user providing negative prompt
+	handled, err = uc.HandleWizardText(ctx, 100, "blurry")
+	if err != nil {
+		t.Fatalf("HandleWizardText (negative prompt): %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected wizard to handle the negative prompt")
+	}
+
+	// After finishing the wizard, verify video was generated
 	if tg.videos != 1 {
 		t.Fatalf("expected 1 video sent, got %d", tg.videos)
 	}

@@ -116,6 +116,9 @@ type BotUseCase struct {
 	standaloneVideoWizardsMu sync.Mutex
 	standaloneVideoWizards   map[int64]*standaloneVideoWizardState
 
+	imageToVideoWizardsMu sync.Mutex
+	imageToVideoWizards   map[int64]*imageToVideoWizardState
+
 	postMediaUploadWizardsMu sync.Mutex
 	postMediaUploadWizards   map[int64]*postMediaUploadWizardState
 }
@@ -163,6 +166,7 @@ func NewBotUseCase(
 		scheduleWizards:        make(map[int64]*scheduleWizardState),
 		imageWizards:           make(map[int64]*imageWizardState),
 		standaloneVideoWizards: make(map[int64]*standaloneVideoWizardState),
+		imageToVideoWizards:    make(map[int64]*imageToVideoWizardState),
 		postMediaUploadWizards: make(map[int64]*postMediaUploadWizardState),
 	}
 }
@@ -235,7 +239,8 @@ func (u *BotUseCase) HandleMessageResponse(ctx context.Context, chatID int64, re
 
 // HandleUnrecognizedText replies to free-text input that didn't match any
 // known command, button, or in-progress wizard, in the user's preferred
-// language.
+// language. The response includes the main menu keyboard to guide the user
+// back to navigation.
 func (u *BotUseCase) HandleUnrecognizedText(ctx context.Context, chatID int64, tgUser TelegramUser, text string) error {
 	user, _, err := u.getOrCreateUser(ctx, tgUser)
 	if err != nil {
@@ -243,7 +248,9 @@ func (u *BotUseCase) HandleUnrecognizedText(ctx context.Context, chatID int64, t
 	}
 
 	lang := i18n.Normalize(user.PreferredLanguage)
-	return u.tg.SendMessage(chatID, i18n.T(lang, "message.no_valid_response", text))
+	msg := i18n.T(lang, "message.no_valid_response", text)
+	buttons := mainMenuButtons(lang)
+	return u.tg.SendMessageWithKeyboard(chatID, msg, buttons)
 }
 
 func (u *BotUseCase) HandleIncomingMessage(ctx context.Context, message domain.UserMessage) error {

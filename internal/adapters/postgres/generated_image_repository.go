@@ -34,6 +34,7 @@ func (r *GeneratedImageRepository) Create(ctx context.Context, image *domain.Gen
 		Provider:       image.Provider,
 		Prompt:         image.Prompt,
 		FilePath:       image.FilePath,
+		CostUSD:        image.CostUSD,
 		Status:         image.Status,
 	}
 
@@ -123,6 +124,7 @@ func toDomainGeneratedImage(record *model.GeneratedImage) *domain.GeneratedImage
 		Provider:       record.Provider,
 		Prompt:         record.Prompt,
 		FilePath:       record.FilePath,
+		CostUSD:        record.CostUSD,
 		Status:         record.Status,
 	}
 }

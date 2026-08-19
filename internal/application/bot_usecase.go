@@ -112,6 +112,12 @@ type BotUseCase struct {
 	// imageWizards holds in-progress "Generate from examples"/"Edit image"
 	// conversations (collecting photos, then a prompt) keyed by chat ID.
 	imageWizards map[int64]*imageWizardState
+
+	standaloneVideoWizardsMu sync.Mutex
+	standaloneVideoWizards   map[int64]*standaloneVideoWizardState
+
+	postMediaUploadWizardsMu sync.Mutex
+	postMediaUploadWizards   map[int64]*postMediaUploadWizardState
 }
 
 func NewBotUseCase(
@@ -153,9 +159,11 @@ func NewBotUseCase(
 		postWizards:     make(map[int64]*postWizardState),
 		postIdeas:       make(map[int64]*generatedPostIdeasState),
 
-		instagramWizards: make(map[int64]*instagramWizardState),
-		scheduleWizards:  make(map[int64]*scheduleWizardState),
-		imageWizards:     make(map[int64]*imageWizardState),
+		instagramWizards:       make(map[int64]*instagramWizardState),
+		scheduleWizards:        make(map[int64]*scheduleWizardState),
+		imageWizards:           make(map[int64]*imageWizardState),
+		standaloneVideoWizards: make(map[int64]*standaloneVideoWizardState),
+		postMediaUploadWizards: make(map[int64]*postMediaUploadWizardState),
 	}
 }
 

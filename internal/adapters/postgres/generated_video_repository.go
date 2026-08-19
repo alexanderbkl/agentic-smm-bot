@@ -34,6 +34,7 @@ func (r *GeneratedVideoRepository) Create(ctx context.Context, video *domain.Gen
 		Provider:         video.Provider,
 		Prompt:           video.Prompt,
 		FilePath:         video.FilePath,
+		CostUSD:          video.CostUSD,
 		Status:           video.Status,
 	}
 
@@ -123,6 +124,7 @@ func toDomainGeneratedVideo(record *model.GeneratedVideo) *domain.GeneratedVideo
 		Provider:         record.Provider,
 		Prompt:           record.Prompt,
 		FilePath:         record.FilePath,
+		CostUSD:          record.CostUSD,
 		Status:           record.Status,
 	}
 }

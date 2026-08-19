@@ -23,6 +23,7 @@ type GeneratedVideo struct {
 	Provider         string         `gorm:"column:provider;not null" json:"provider"`
 	Prompt           string         `gorm:"column:prompt;not null" json:"prompt"`
 	FilePath         string         `gorm:"column:file_path;not null" json:"file_path"`
+	CostUSD          *float64       `gorm:"column:cost_usd" json:"cost_usd"`
 	Status           string         `gorm:"column:status;not null;default:cached" json:"status"`
 	CreatedAt        time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt        time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`

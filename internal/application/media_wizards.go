@@ -34,6 +34,22 @@ type standaloneVideoWizardState struct {
 	negativePrompt string
 }
 
+type imageToVideoWizardStage int
+
+const (
+	imageToVideoWizardStageAwaitingPrompt imageToVideoWizardStage = iota
+	imageToVideoWizardStageAwaitingNegativePrompt
+)
+
+type imageToVideoWizardState struct {
+	imageID        int64
+	userID         int64
+	lang           i18n.Language
+	stage          imageToVideoWizardStage
+	prompt         string
+	negativePrompt string
+}
+
 type postMediaUploadWizardState struct {
 	clientID       int64
 	userID         int64
@@ -373,6 +389,136 @@ func (u *BotUseCase) clearStandaloneVideoWizard(chatID int64) {
 	u.standaloneVideoWizardsMu.Lock()
 	defer u.standaloneVideoWizardsMu.Unlock()
 	delete(u.standaloneVideoWizards, chatID)
+}
+
+func (u *BotUseCase) startImageToVideoWizard(ctx context.Context, chatID int64, imageID int64, tgUser TelegramUser) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+	u.setImageToVideoWizard(chatID, &imageToVideoWizardState{
+		imageID: imageID,
+		userID:  user.ID,
+		lang:    lang,
+		stage:   imageToVideoWizardStageAwaitingPrompt,
+	})
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.imagevideo.ask_prompt"))
+}
+
+func (u *BotUseCase) handleImageToVideoWizardText(ctx context.Context, chatID int64, text string) (bool, error) {
+	state, ok := u.getImageToVideoWizard(chatID)
+	if !ok {
+		return false, nil
+	}
+	trimmed := strings.TrimSpace(text)
+	if strings.EqualFold(trimmed, "/cancel") {
+		u.clearImageToVideoWizard(chatID)
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
+	}
+	switch state.stage {
+	case imageToVideoWizardStageAwaitingPrompt:
+		if strings.EqualFold(trimmed, "/skip") || trimmed == "" {
+			state.prompt = ports.DefaultMotionPrompt
+		} else {
+			state.prompt = trimmed
+		}
+		state.stage = imageToVideoWizardStageAwaitingNegativePrompt
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.imagevideo.ask_negative_prompt"))
+	case imageToVideoWizardStageAwaitingNegativePrompt:
+		if strings.EqualFold(trimmed, "/skip") {
+			trimmed = ""
+		}
+		state.negativePrompt = trimmed
+		u.clearImageToVideoWizard(chatID)
+		return true, u.finishImageToVideoWizard(ctx, chatID, state)
+	default:
+		return true, nil
+	}
+}
+
+func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64, state *imageToVideoWizardState) error {
+	provider, err := u.defaultVideoProvider()
+	if err != nil {
+		return err
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", providerDisplayName(provider.Name()))); err != nil {
+		return err
+	}
+
+	img, err := u.generatedImages.FindByID(ctx, state.imageID)
+	if err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(state.lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
+
+	imageURL, err := u.resolvePublicImageURL(ctx, *img)
+	if err != nil {
+		return errors.Join(fmt.Errorf("resolve public image url: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
+	}
+
+	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
+		Prompt:         state.prompt,
+		NegativePrompt: state.negativePrompt,
+		ImageURL:       imageURL,
+		Lang:           string(state.lang),
+	})
+	if err != nil {
+		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, state.prompt, err); handledErr == nil {
+			return nil
+		}
+		return errors.Join(fmt.Errorf("generate video: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
+	}
+
+	absPath, err := u.videoStore.Save(asset.Data, asset.Extension)
+	if err != nil {
+		return fmt.Errorf("save generated video to disk: %w", err)
+	}
+
+	record := &domain.GeneratedVideo{
+		ClientID:         img.ClientID,
+		UserID:           state.userID,
+		GeneratedImageID: &state.imageID,
+		VariationIndex:   img.VariationIndex,
+		Provider:         provider.Name(),
+		Prompt:           state.prompt,
+		FilePath:         absPath,
+		CostUSD:          asset.CostUSD,
+		Status:           domain.VideoStatusCached,
+	}
+	if err := u.generatedVideos.Create(ctx, record); err != nil {
+		return fmt.Errorf("persist generated video: %w", err)
+	}
+
+	caption := i18n.T(state.lang, "video.generated_caption", providerDisplayName(provider.Name()))
+	rows := [][]ports.InlineButton{
+		{
+			{Text: i18n.T(state.lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)},
+			{Text: i18n.T(state.lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)},
+		},
+	}
+	return u.tg.SendVideoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+}
+
+func (u *BotUseCase) setImageToVideoWizard(chatID int64, state *imageToVideoWizardState) {
+	u.imageToVideoWizardsMu.Lock()
+	defer u.imageToVideoWizardsMu.Unlock()
+	u.imageToVideoWizards[chatID] = state
+}
+
+func (u *BotUseCase) getImageToVideoWizard(chatID int64) (*imageToVideoWizardState, bool) {
+	u.imageToVideoWizardsMu.Lock()
+	defer u.imageToVideoWizardsMu.Unlock()
+	state, ok := u.imageToVideoWizards[chatID]
+	return state, ok
+}
+
+func (u *BotUseCase) clearImageToVideoWizard(chatID int64) {
+	u.imageToVideoWizardsMu.Lock()
+	defer u.imageToVideoWizardsMu.Unlock()
+	delete(u.imageToVideoWizards, chatID)
 }
 
 func (u *BotUseCase) setPostMediaUploadWizard(chatID int64, state *postMediaUploadWizardState) {

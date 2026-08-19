@@ -264,6 +264,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 		if handled, err := u.handleStandaloneVideoWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
+		if handled, err := u.handleImageToVideoWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
 		if handled, err := u.handlePostMediaUploadWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
@@ -1380,12 +1383,10 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 	return nil
 }
 
-// generateVideo handles cbVidGenerate taps: it calls the chosen
-// ports.VideoProvider (Wan 2.5 via fal.ai) with the tapped image turned
-// into a publicly reachable URL plus a fixed cinematic motion prompt,
-// persists the result to disk (under VIDEOS_STORAGE_DIR) and the
-// database, and replies with the video plus Keep/Discard buttons.
-// Mirrors generateImage.
+// generateVideo handles cbVidGenerate taps: it initiates the
+// imageToVideoWizard to collect custom motion prompts from the user.
+// The wizard then calls the chosen ports.VideoProvider (Wan 2.5 via fal.ai)
+// with the user's custom motion prompt.
 func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
 	user, _, err := u.getOrCreateUser(ctx, tgUser)
 	if err != nil {
@@ -1401,13 +1402,8 @@ func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser Tel
 	if err != nil {
 		return fmt.Errorf("parse image id from %q: %w", payload, err)
 	}
-	providerName := parts[1]
 
-	provider, ok := u.videoProviders[providerName]
-	if !ok {
-		return fmt.Errorf("unknown video provider: %q", providerName)
-	}
-
+	// Verify image exists
 	img, err := u.generatedImages.FindByID(ctx, imageID)
 	if err != nil {
 		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
@@ -1415,57 +1411,12 @@ func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser Tel
 		}
 		return fmt.Errorf("find generated image: %w", err)
 	}
+	_ = img // unused, but we checked existence
 
-	if err := u.tg.SendMessage(chatID, i18n.T(lang, "video.generating", providerDisplayName(provider.Name()))); err != nil {
-		return err
-	}
-
-	imageURL, err := u.resolvePublicImageURL(ctx, *img)
-	if err != nil {
-		return errors.Join(fmt.Errorf("resolve public image url: %w", err), u.tg.SendMessage(chatID, i18n.T(lang, "video.generation_failed")))
-	}
-
-	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
-		Prompt:   ports.DefaultMotionPrompt,
-		ImageURL: imageURL,
-		Lang:     string(lang),
-	})
-	if err != nil {
-		if handledErr := u.handleModerationGenerationError(ctx, chatID, lang, ports.DefaultMotionPrompt, err); handledErr == nil {
-			return nil
-		}
-		return errors.Join(fmt.Errorf("generate video: %w", err), u.tg.SendMessage(chatID, i18n.T(lang, "video.generation_failed")))
-	}
-
-	absPath, err := u.videoStore.Save(asset.Data, asset.Extension)
-	if err != nil {
-		return fmt.Errorf("save generated video to disk: %w", err)
-	}
-
-	record := &domain.GeneratedVideo{
-		ClientID:         img.ClientID,
-		UserID:           user.ID,
-		GeneratedImageID: &imageID,
-		VariationIndex:   img.VariationIndex,
-		Provider:         provider.Name(),
-		Prompt:           ports.DefaultMotionPrompt,
-		FilePath:         absPath,
-		CostUSD:          asset.CostUSD,
-		Status:           domain.VideoStatusCached,
-	}
-	if err := u.generatedVideos.Create(ctx, record); err != nil {
-		return fmt.Errorf("persist generated video: %w", err)
-	}
-
-	caption := i18n.T(lang, "video.generated_caption", providerDisplayName(provider.Name()))
-	rows := [][]ports.InlineButton{
-		{
-			{Text: i18n.T(lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)},
-			{Text: i18n.T(lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)},
-		},
-	}
-	return u.tg.SendVideoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+	// Start the image-to-video wizard to collect motion prompts
+	return u.startImageToVideoWizard(ctx, chatID, imageID, tgUser)
 }
+
 
 // keepVideo handles cbVidKeep taps: it persists the post draft the video
 // belongs to (if it wasn't saved yet) and links the video to it, mirroring

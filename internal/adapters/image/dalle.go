@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -188,7 +191,11 @@ func (p *DALLEProvider) EditImage(ctx context.Context, req ports.ImageEditReques
 		if filename == "" {
 			filename = fmt.Sprintf("image-%d.png", i+1)
 		}
-		part, err := writer.CreateFormFile(imageField, filename)
+		contentType := detectImageMIMEType(img.Data, filename)
+		part, err := writer.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {fmt.Sprintf(`form-data; name=%q; filename=%q`, imageField, filename)},
+			"Content-Type":        {contentType},
+		})
 		if err != nil {
 			return nil, fmt.Errorf("create dall-e edit image part: %w", err)
 		}
@@ -245,6 +252,33 @@ func (p *DALLEProvider) EditImage(ctx context.Context, req ports.ImageEditReques
 		Extension:   ".png",
 		CostUSD:     extractCostUSD(resp.Header),
 	}, nil
+}
+
+func detectImageMIMEType(data []byte, filename string) string {
+	if ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), "."); ext != "" {
+		if mt := mime.TypeByExtension("." + ext); mt != "" {
+			if mt == "image/jpeg" || mt == "image/png" || mt == "image/webp" {
+				if len(data) == 0 || http.DetectContentType(data) == mt || http.DetectContentType(data) == "application/octet-stream" || http.DetectContentType(data) == "text/plain; charset=utf-8" {
+					return mt
+				}
+			}
+		}
+	}
+
+	if len(data) == 0 {
+		return "image/png"
+	}
+
+	if mt := http.DetectContentType(data); mt != "application/octet-stream" && mt != "text/plain; charset=utf-8" {
+		return mt
+	}
+
+	if ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), "."); ext != "" {
+		if mt := mime.TypeByExtension("." + ext); mt != "" {
+			return mt
+		}
+	}
+	return "image/png"
 }
 
 func extractCostUSD(headers http.Header) *float64 {

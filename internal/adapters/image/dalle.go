@@ -9,9 +9,8 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
@@ -141,6 +140,7 @@ func (p *DALLEProvider) GenerateImage(ctx context.Context, req ports.ImageGenera
 		Data:        imageBytes,
 		ContentType: "image/png",
 		Extension:   ".png",
+		CostUSD:     extractCostUSD(resp.Header),
 	}, nil
 }
 
@@ -150,24 +150,6 @@ func (p *DALLEProvider) GenerateImage(ctx context.Context, req ports.ImageGenera
 // This endpoint (unlike /images/generations) supports GPT Image models
 // (e.g. gpt-image-1) and dall-e-2 — never dall-e-3 — so it always uses
 // p.editModel rather than p.model.
-func detectImageContentType(data []byte, filename string) string {
-	contentType := http.DetectContentType(data)
-	if contentType != "application/octet-stream" {
-		return contentType
-	}
-
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".png":
-		return "image/png"
-	case ".webp":
-		return "image/webp"
-	default:
-		return "application/octet-stream"
-	}
-}
-
 func (p *DALLEProvider) EditImage(ctx context.Context, req ports.ImageEditRequest) (*ports.GeneratedImageAsset, error) {
 	if p.apiKey == "" {
 		return nil, fmt.Errorf("OPENAI_API_KEY is required")
@@ -206,10 +188,7 @@ func (p *DALLEProvider) EditImage(ctx context.Context, req ports.ImageEditReques
 		if filename == "" {
 			filename = fmt.Sprintf("image-%d.png", i+1)
 		}
-		header := textproto.MIMEHeader{}
-		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, imageField, filename))
-		header.Set("Content-Type", detectImageContentType(img.Data, filename))
-		part, err := writer.CreatePart(header)
+		part, err := writer.CreateFormFile(imageField, filename)
 		if err != nil {
 			return nil, fmt.Errorf("create dall-e edit image part: %w", err)
 		}
@@ -264,5 +243,28 @@ func (p *DALLEProvider) EditImage(ctx context.Context, req ports.ImageEditReques
 		Data:        imageBytes,
 		ContentType: "image/png",
 		Extension:   ".png",
+		CostUSD:     extractCostUSD(resp.Header),
 	}, nil
+}
+
+func extractCostUSD(headers http.Header) *float64 {
+	candidates := []string{
+		"x-openai-cost",
+		"openai-cost-usd",
+		"x-request-cost",
+		"x-usage-cost-usd",
+		"x-fal-request-cost",
+	}
+	for _, key := range candidates {
+		raw := strings.TrimSpace(headers.Get(key))
+		if raw == "" {
+			continue
+		}
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil || value < 0 {
+			continue
+		}
+		return &value
+	}
+	return nil
 }

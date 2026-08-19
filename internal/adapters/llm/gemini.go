@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
@@ -98,4 +99,74 @@ func (p *GeminiProvider) GeneratePostIdeas(ctx context.Context, req ports.PostId
 	}
 
 	return parsePostIdeasResponse(completion.Candidates[0].Content.Parts[0].Text)
+}
+
+func (p *GeminiProvider) ExplainModeration(ctx context.Context, req ports.ModerationExplanationRequest) (string, error) {
+	if p.apiKey == "" {
+		return "", fmt.Errorf("GEMINI_API_KEY is required")
+	}
+
+	endpoint := fmt.Sprintf(
+		"https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s",
+		url.PathEscape(p.model),
+		url.QueryEscape(p.apiKey),
+	)
+	body := map[string]any{
+		"system_instruction": map[string]any{
+			"parts": []map[string]string{{"text": req.SystemPrompt}},
+		},
+		"contents": []map[string]any{
+			{
+				"role":  "user",
+				"parts": []map[string]string{{"text": req.UserPrompt}},
+			},
+		},
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return "", fmt.Errorf("marshal gemini moderation explanation request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("build gemini moderation explanation request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := p.httpClient.Do(httpReq)
+	if err != nil {
+		return "", fmt.Errorf("call gemini moderation explanation: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read gemini moderation explanation response: %w", err)
+	}
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("gemini moderation explanation returned status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var completion struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(respBody, &completion); err != nil {
+		return "", fmt.Errorf("decode gemini moderation explanation: %w", err)
+	}
+	if len(completion.Candidates) == 0 || len(completion.Candidates[0].Content.Parts) == 0 {
+		return "", fmt.Errorf("gemini moderation explanation returned no content")
+	}
+
+	text := strings.TrimSpace(completion.Candidates[0].Content.Parts[0].Text)
+	if text == "" {
+		return "", fmt.Errorf("gemini moderation explanation returned empty text")
+	}
+	return text, nil
 }

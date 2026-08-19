@@ -28,6 +28,13 @@ type PostIdeasResponse struct {
 	Variations [3]PostVariation
 }
 
+type ModerationExplanationRequest struct {
+	SystemPrompt string
+	UserPrompt   string
+	Lang         string
+}
+
 type LLMProvider interface {
 	GeneratePostIdeas(ctx context.Context, req PostIdeasRequest) (*PostIdeasResponse, error)
+	ExplainModeration(ctx context.Context, req ModerationExplanationRequest) (string, error)
 }

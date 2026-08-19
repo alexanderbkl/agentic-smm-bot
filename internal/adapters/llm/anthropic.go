@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
@@ -88,4 +89,62 @@ func (p *AnthropicProvider) GeneratePostIdeas(ctx context.Context, req ports.Pos
 	}
 
 	return nil, fmt.Errorf("anthropic returned no text content")
+}
+
+func (p *AnthropicProvider) ExplainModeration(ctx context.Context, req ports.ModerationExplanationRequest) (string, error) {
+	if p.apiKey == "" {
+		return "", fmt.Errorf("ANTHROPIC_API_KEY is required")
+	}
+
+	body := map[string]any{
+		"model":      p.model,
+		"max_tokens": 600,
+		"system":     req.SystemPrompt,
+		"messages": []map[string]string{
+			{"role": "user", "content": req.UserPrompt},
+		},
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return "", fmt.Errorf("marshal anthropic moderation explanation request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, anthropicURL, bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("build anthropic moderation explanation request: %w", err)
+	}
+	httpReq.Header.Set("x-api-key", p.apiKey)
+	httpReq.Header.Set("anthropic-version", "2023-06-01")
+	httpReq.Header.Set("content-type", "application/json")
+
+	resp, err := p.httpClient.Do(httpReq)
+	if err != nil {
+		return "", fmt.Errorf("call anthropic moderation explanation: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read anthropic moderation explanation response: %w", err)
+	}
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("anthropic moderation explanation returned status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var completion struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(respBody, &completion); err != nil {
+		return "", fmt.Errorf("decode anthropic moderation explanation: %w", err)
+	}
+	for _, item := range completion.Content {
+		if item.Type == "text" && strings.TrimSpace(item.Text) != "" {
+			return item.Text, nil
+		}
+	}
+
+	return "", fmt.Errorf("anthropic moderation explanation returned no text content")
 }

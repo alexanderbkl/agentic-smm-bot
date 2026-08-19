@@ -8,6 +8,8 @@ type VideoGenerationRequest struct {
 	// Prompt describes the desired camera/environmental motion (not the
 	// scene content itself, which is already baked into ImageURL).
 	Prompt string
+	// NegativePrompt describes what to avoid in motion generation.
+	NegativePrompt string
 	// ImageURL must be a publicly reachable HTTPS URL: fal.ai's queue API
 	// fetches the source image itself, it cannot accept local file paths
 	// or raw bytes.
@@ -21,6 +23,7 @@ type GeneratedVideoAsset struct {
 	Data        []byte
 	ContentType string
 	Extension   string
+	CostUSD     *float64
 }
 
 // VideoProvider is the hexagonal port for turning a source image plus a

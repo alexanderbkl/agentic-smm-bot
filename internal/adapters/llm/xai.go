@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
@@ -86,4 +87,62 @@ func (p *XAIProvider) GeneratePostIdeas(ctx context.Context, req ports.PostIdeas
 	}
 
 	return parsePostIdeasResponse(completion.Choices[0].Message.Content)
+}
+
+func (p *XAIProvider) ExplainModeration(ctx context.Context, req ports.ModerationExplanationRequest) (string, error) {
+	if p.apiKey == "" {
+		return "", fmt.Errorf("XAI_API_KEY is required")
+	}
+
+	body := map[string]any{
+		"model": p.model,
+		"messages": []map[string]string{
+			{"role": "system", "content": req.SystemPrompt},
+			{"role": "user", "content": req.UserPrompt},
+		},
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return "", fmt.Errorf("marshal xai moderation explanation request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, xaiURL, bytes.NewReader(payload))
+	if err != nil {
+		return "", fmt.Errorf("build xai moderation explanation request: %w", err)
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := p.httpClient.Do(httpReq)
+	if err != nil {
+		return "", fmt.Errorf("call xai moderation explanation: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read xai moderation explanation response: %w", err)
+	}
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("xai moderation explanation returned status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var completion struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &completion); err != nil {
+		return "", fmt.Errorf("decode xai moderation explanation response: %w", err)
+	}
+	if len(completion.Choices) == 0 {
+		return "", fmt.Errorf("xai moderation explanation returned no choices")
+	}
+	text := strings.TrimSpace(completion.Choices[0].Message.Content)
+	if text == "" {
+		return "", fmt.Errorf("xai moderation explanation returned empty text")
+	}
+	return text, nil
 }

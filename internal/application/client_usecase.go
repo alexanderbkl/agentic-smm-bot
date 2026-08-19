@@ -2211,13 +2211,19 @@ func isModerationError(err error) bool {
 		return false
 	}
 	text := strings.ToLower(err.Error())
-	if !(strings.Contains(text, "status 400") || strings.Contains(text, "status 403")) {
+	statusMatches := strings.Contains(text, "status 400") ||
+		strings.Contains(text, "status 403") ||
+		strings.Contains(text, "status 422")
+	if !statusMatches {
 		return false
 	}
 	return strings.Contains(text, "moderation") ||
 		strings.Contains(text, "safety") ||
 		strings.Contains(text, "policy") ||
-		strings.Contains(text, "content filter")
+		strings.Contains(text, "content filter") ||
+		strings.Contains(text, "content_policy_violation") ||
+		strings.Contains(text, "flagged by a content checker") ||
+		strings.Contains(text, "content could not be processed")
 }
 
 func (u *BotUseCase) handleModerationGenerationError(ctx context.Context, chatID int64, lang i18n.Language, prompt string, cause error) error {

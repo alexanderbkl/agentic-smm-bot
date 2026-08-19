@@ -437,6 +437,13 @@ func formatVidGenPayload(imageID int64, provider string) string {
 	return fmt.Sprintf("%d:%s", imageID, provider)
 }
 
+func TestIsModerationErrorDetectsFalContentPolicyViolation(t *testing.T) {
+	err := errors.New(`fal.ai returned status 422: {"detail":[{"loc":["body","prompt"],"msg":"The content could not be processed because it contained material flagged by a content checker.","type":"content_policy_violation"}]}`)
+	if !isModerationError(err) {
+		t.Fatalf("expected Fal content policy violation to be recognized as a moderation error: %v", err)
+	}
+}
+
 // --- test setup --------------------------------------------------------------
 
 func newTestBotUseCase(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeClientRepository, *fakePostDraftRepository, *fakeGeneratedImageRepository, *fakeUserRepository, *fakeGeneratedVideoRepository) {

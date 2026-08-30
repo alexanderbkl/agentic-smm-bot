@@ -58,11 +58,36 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           DB_URL: ${{ secrets.DB_URL }}
+          POSTGRES_PORT: ${{ secrets.POSTGRES_PORT }}
+          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+          POSTGRES_SSLMODE: ${{ secrets.POSTGRES_SSLMODE }}
+          POSTGRES_HOST: ${{ secrets.POSTGRES_HOST }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          LLM_PROVIDER: ${{ secrets.LLM_PROVIDER }}
+          OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
+          DALLE_MODEL: ${{ secrets.DALLE_MODEL }}
+          DALLE_IMAGE_SIZE: ${{ secrets.DALLE_IMAGE_SIZE }}
+          IMAGES_STORAGE_DIR: ${{ secrets.IMAGES_STORAGE_DIR }}
+          WAN_VIDEO_MODEL: ${{ secrets.WAN_VIDEO_MODEL }}
+          WAN_VIDEO_RESOLUTION: ${{ secrets.WAN_VIDEO_RESOLUTION }}
+          WAN_VIDEO_DURATION: ${{ secrets.WAN_VIDEO_DURATION }}
+          VIDEOS_STORAGE_DIR: ${{ secrets.VIDEOS_STORAGE_DIR }}
+          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+          S3_PUBLIC_BASE_URL: ${{ secrets.S3_PUBLIC_BASE_URL }}
+          S3_REGION: ${{ secrets.S3_REGION }}
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          S3_USE_PATH_STYLE: ${{ secrets.S3_USE_PATH_STYLE }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          envs: BOT_TOKEN,DB_URL
+          envs: BOT_TOKEN,DB_URL,POSTGRES_PORT,POSTGRES_DB,POSTGRES_USER,POSTGRES_SSLMODE,POSTGRES_HOST,POSTGRES_PASSWORD,OPENAI_API_KEY,FAL_KEY,S3_ACCESS_KEY_ID,S3_SECRET_ACCESS_KEY,DATABASE_URL,LLM_PROVIDER,OPENAI_MODEL,DALLE_MODEL,DALLE_IMAGE_SIZE,IMAGES_STORAGE_DIR,WAN_VIDEO_MODEL,WAN_VIDEO_RESOLUTION,WAN_VIDEO_DURATION,VIDEOS_STORAGE_DIR,S3_ENDPOINT,S3_PUBLIC_BASE_URL,S3_REGION,S3_BUCKET,S3_USE_PATH_STYLE
           script: |
             # Set permissions on the binary
             chmod +x /opt/app-${{ github.ref_name }}/bot
@@ -97,7 +122,32 @@ jobs:
             cat > /etc/systemd/system/smm-bot-${{ github.ref_name }}.service.d/override.conf <<EOF
             [Service]
             Environment="TELEGRAM_BOT_TOKEN=$BOT_TOKEN"
-            Environment="DATABASE_URL=$DB_URL"
+            Environment="DATABASE_URL=$DATABASE_URL"
+            Environment="DB_URL=$DB_URL"
+            Environment="POSTGRES_PORT=$POSTGRES_PORT"
+            Environment="POSTGRES_DB=$POSTGRES_DB"
+            Environment="POSTGRES_USER=$POSTGRES_USER"
+            Environment="POSTGRES_SSLMODE=$POSTGRES_SSLMODE"
+            Environment="POSTGRES_HOST=$POSTGRES_HOST"
+            Environment="POSTGRES_PASSWORD=$POSTGRES_PASSWORD"
+            Environment="OPENAI_API_KEY=$OPENAI_API_KEY"
+            Environment="FAL_KEY=$FAL_KEY"
+            Environment="S3_ACCESS_KEY_ID=$S3_ACCESS_KEY_ID"
+            Environment="S3_SECRET_ACCESS_KEY=$S3_SECRET_ACCESS_KEY"
+            Environment="LLM_PROVIDER=$LLM_PROVIDER"
+            Environment="OPENAI_MODEL=$OPENAI_MODEL"
+            Environment="DALLE_MODEL=$DALLE_MODEL"
+            Environment="DALLE_IMAGE_SIZE=$DALLE_IMAGE_SIZE"
+            Environment="IMAGES_STORAGE_DIR=$IMAGES_STORAGE_DIR"
+            Environment="WAN_VIDEO_MODEL=$WAN_VIDEO_MODEL"
+            Environment="WAN_VIDEO_RESOLUTION=$WAN_VIDEO_RESOLUTION"
+            Environment="WAN_VIDEO_DURATION=$WAN_VIDEO_DURATION"
+            Environment="VIDEOS_STORAGE_DIR=$VIDEOS_STORAGE_DIR"
+            Environment="S3_ENDPOINT=$S3_ENDPOINT"
+            Environment="S3_PUBLIC_BASE_URL=$S3_PUBLIC_BASE_URL"
+            Environment="S3_REGION=$S3_REGION"
+            Environment="S3_BUCKET=$S3_BUCKET"
+            Environment="S3_USE_PATH_STYLE=$S3_USE_PATH_STYLE"
             EOF
   
             # Reload systemd, enable it to start on boot, and restart the service

@@ -6,6 +6,8 @@
 # set -a && source .env && set +a && migration-up
 # run gen:
 # set -a && source .env && set +a && gen
+# DETATCHED RUN:
+# nohup bash -lc 'set -a && source .env && set +a && make run' > bot.log 2>&1 &
 
 APP_NAME=agentic-smm-bot
 MIGRATIONS_DIR=database/migrations

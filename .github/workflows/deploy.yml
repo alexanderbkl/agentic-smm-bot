@@ -44,13 +44,13 @@ jobs:
         with:
           name: bot-binary
 
-      - name: Copy binary to VPS
+      - name: Copy binary and migrations to VPS
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          source: "bot"
+          source: "bot,database/migrations"
           target: "/opt/app-${{ github.ref_name }}"
 
       - name: Deploy and configure systemd
@@ -66,20 +66,41 @@ jobs:
           script: |
             # Set permissions on the binary
             chmod +x /opt/app-${{ github.ref_name }}/bot
+            
+            # Navigate to the app directory so relative paths work
+            cd /opt/app-${{ github.ref_name }}
 
             # Run database migrations
             migrate -path database/migrations -database "$DB_URL" up
-
-            # Create systemd drop-in directory
+  
+            # 1. Create the base systemd service file (Required for first deployment)
+            cat > /etc/systemd/system/smm-bot-${{ github.ref_name }}.service <<EOF
+            [Unit]
+            Description=SMM Bot (${{ github.ref_name }})
+            After=network.target
+  
+            [Service]
+            Type=simple
+            WorkingDirectory=/opt/app-${{ github.ref_name }}
+            ExecStart=/opt/app-${{ github.ref_name }}/bot
+            Restart=always
+            RestartSec=5
+  
+            [Install]
+            WantedBy=multi-user.target
+            EOF
+  
+            # 2. Create systemd drop-in directory for secrets
             mkdir -p /etc/systemd/system/smm-bot-${{ github.ref_name }}.service.d/
-
-            # Create systemd override configuration with environment variables
+  
+            # 3. Create systemd override configuration with environment variables
             cat > /etc/systemd/system/smm-bot-${{ github.ref_name }}.service.d/override.conf <<EOF
             [Service]
             Environment="TELEGRAM_BOT_TOKEN=$BOT_TOKEN"
             Environment="DATABASE_URL=$DB_URL"
             EOF
-
-            # Reload systemd and restart the service
+  
+            # Reload systemd, enable it to start on boot, and restart the service
             systemctl daemon-reload
+            systemctl enable smm-bot-${{ github.ref_name }}.service
             systemctl restart smm-bot-${{ github.ref_name }}.service

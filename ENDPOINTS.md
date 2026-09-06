@@ -22,6 +22,26 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
 
 ## Latest flow updates
 
+- Added **TikTok publishing**: **🔗 Connect TikTok** (`client_connect_tiktok`) credentials wizard and
+  **🚀 Publish to TikTok** (`post_publish_tiktok`) button, implemented by
+  `internal/adapters/publisher/tiktok.go` (TikTok Content Posting API v2, submit-then-poll, mirroring
+  the Instagram adapter). See "TikTok publishing" below.
+- Image/video generation (`img_gen`, `client_img_edit`/`client_img_from_examples` prompts, the
+  standalone video/image-to-video wizards, and the new standalone image wizard) now runs in a
+  background goroutine: the handler replies with **"⏳ Generating…"** immediately so the Telegram
+  long-poll loop is never blocked, and the finished photo/video (or an error message) is pushed to
+  the chat asynchronously once generation completes.
+- Added standalone (detached, not tied to any post draft) image generation: **🎨 Generate Image**
+  (`client_img_gen_standalone`) on the client menu prompts for a text-only prompt and saves the
+  result to `generated_images` with `post_draft_id = NULL` and status `saved`; replies with
+  **📎 Attach to New Draft** (reuses `img_keep`, which already creates a fresh draft for
+  standalone images) instead of forcing a post to be created up front.
+- `generated_images.cost_usd` / `generated_videos.cost_usd` are now computed deterministically
+  instead of read from provider HTTP response headers: OpenAI/DALL-E costs come from a static
+  model/size pricing matrix (`internal/adapters/image/pricing.go`), and fal.ai Wan 2.5 video costs
+  come from `unit_price × WAN_VIDEO_DURATION`, fetched from fal.ai's pricing endpoint and cached
+  in-memory with a TTL (falls back to a static/env-configurable unit price on fetch failure; see
+  `internal/adapters/video/pricing.go`).
 - Post variation image button is now generic **🎨 Generate Image** and routes through whichever `ports.ImageProvider` adapter is active.
 - Added **📤 Upload media** action in post-variation cards (`post_upload_media`) to attach user-uploaded image/video directly to the created draft (`provider=user_upload`).
 - Added standalone video wizard from client menu: **🎬 Generate standalone video** (`client_video_standalone`) supporting image upload or short video upload (last-frame extraction) + prompt/negative prompt.
@@ -227,6 +247,34 @@ attached image or video.
    applies the exact same video-takes-precedence-as-Reel publish logic at the scheduled time (see
    `internal/adapters/jobs/publish_post.go`).
 
+### TikTok publishing (per-client)
+
+Publishing to TikTok requires the client to have TikTok Content Posting API credentials connected
+(**🔗 Connect TikTok** on the client menu) and the post draft to have an attached **video** (TikTok's
+Content Posting API only accepts video uploads, unlike Instagram which also accepts a still image).
+
+1. **🔗 Connect TikTok** (`client_connect_tiktok`) starts a 2-step wizard
+   (`startTikTokWizard`/`handleTikTokWizardText`) that prompts for the TikTok account's `open_id`,
+   then the long-lived Content Posting API access token, and persists both via
+   `ClientRepository.UpdateTikTokCredentials` (`clients.tiktok_open_id` / `tiktok_access_token` /
+   `tiktok_token_expires_at`). Send `/cancel` at any time to stop, same as the other wizards.
+2. Once a post draft has a video attached, its listing (`client_posts`) also shows a
+   **🚀 Publish to TikTok** (`post_publish_tiktok`) button alongside **🚀 Publish to Instagram**.
+3. Tapping **🚀 Publish to TikTok** (`publishPostDraft` with `platform=tiktok`) checks the post
+   isn't already published, that the client has TikTok credentials
+   (`domain.Client.HasTikTokCredentials`), that a video is attached, and that a `SocialPublisher` is
+   configured for TikTok, then uploads the video to a publicly reachable URL via `ObjectStorage`
+   (required, same as Instagram) and calls `SocialPublisher.PublishPost`
+   (`internal/adapters/publisher/tiktok.go`), which submits the video via
+   `POST /post/publish/video/init/` (`source_info.source=PULL_FROM_URL`) and then polls
+   `POST /post/publish/status/fetch/` until the async publish completes or fails, mirroring the
+   submit-then-poll pattern used by the Instagram adapter. On success the post draft's status is
+   flipped to `published` and the bot replies with the returned TikTok `publish_id`.
+4. Scheduled posts (**🕒 Schedule Post**) always publish to Instagram; TikTok scheduling isn't
+   wired into the schedule wizard yet, but the `publish_post` River job itself already supports a
+   `platform` field so it can be extended to schedule TikTok publishes in the future (see
+   `internal/adapters/jobs/publish_post.go`).
+
 ---
 
 ## Inline keyboard callback actions
@@ -239,7 +287,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 |---|---|---|---|
 | `set_language` | language code | `setLanguage` | Persists the chosen language to `users.preferred_language`, confirms the change, and re-sends the main menu keyboard translated into the new language. |
 | `client_list` | — | `sendClientList` | Re-renders the inline list of the user's clients (e.g. via the "⬅️ Back to clients" button). |
-| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **📄 View Posts**, **🖼 Images**, **🎬 Videos**, **🖼 Generate from photos**, **✏️ Edit a photo**, **🔗 Connect Instagram**, **⬅️ Back to clients**. |
+| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **📄 View Posts**, **🖼 Images**, **🎬 Videos**, **🖼 Generate from photos**, **✏️ Edit a photo**, **🎨 Generate Image**, **🎬 Generate standalone video**, **🔗 Connect Instagram**, **🔗 Connect TikTok**, **⬅️ Back to clients**. |
 | `client_generate` | client ID | `sendClientGenerate` | Starts the Create Post wizard for that client (see above). |
 | `client_profile` | client ID | `sendClientProfileFor` | Shows the client's profile (name, material, goals, platform, language, status) with **✏️ Edit**, **🗑 Remove**, **⬅️ Back** buttons. |
 | `client_edit` | client ID | `startEditWizard` | Starts the Edit Client wizard, pre-filled with the client's current values. |
@@ -261,10 +309,13 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `vid_delete` | generated video ID | `removeVideo` (discard=false) | Deletes an already-`saved` video: removes the DB row and the file on disk. |
 | `vid_discard` | generated video ID | `removeVideo` (discard=true) | Drops a video still only sitting in the wizard's `cached` state: same DB row + file deletion as `vid_delete`, exposed as a distinct action/label for videos never attached to a saved post. |
 | `client_connect_instagram` | client ID | `startInstagramWizard` | Starts the 2-step wizard that collects and persists the client's Instagram Graph API account ID and access token (see "Instagram publishing" above). |
-| `post_publish` | post draft ID | `publishPostDraft` | Publishes the post draft to Instagram via `SocialPublisher`: an attached video takes precedence and is published as a Reel, otherwise the first attached image is published as a photo post; marks the draft `published` on success (see "Instagram publishing" above). |
+| `client_connect_tiktok` | client ID | `startTikTokWizard` | Starts the 2-step wizard that collects and persists the client's TikTok `open_id` and Content Posting API access token (see "TikTok publishing" above). |
+| `post_publish` | post draft ID | `publishPostDraft` (platform `instagram`) | Publishes the post draft to Instagram via `SocialPublisher`: an attached video takes precedence and is published as a Reel, otherwise the first attached image is published as a photo post; marks the draft `published` on success (see "Instagram publishing" above). |
+| `post_publish_tiktok` | post draft ID | `publishPostDraft` (platform `tiktok`) | Publishes the post draft's attached video to TikTok via `SocialPublisher` (video-only; the button/post requires an attached video); marks the draft `published` on success (see "TikTok publishing" above). |
 | `post_schedule` | post draft ID | `startScheduleWizard` | Starts the "Schedule Post" wizard, prompting for a future `YYYY-MM-DD HH:MM` (UTC) date/time; on confirmation the draft is marked `scheduled` and a `publish_post` job is enqueued to publish it (video-as-Reel or image) at that time. |
 | `client_img_from_examples` | client ID | `startImageWizard` (mode `imageWizardModeFromExamples`) | Starts the "Generate from photos" wizard, asking for up to `ports.MaxEditImages` (5) example photos plus a prompt (see "Image generation from examples / image editing" above). |
 | `client_img_edit` | client ID | `startImageWizard` (mode `imageWizardModeEdit`) | Starts the "Edit a photo" wizard, asking for 1 photo plus a prompt describing the edit. |
+| `client_img_gen_standalone` | client ID | `startStandaloneImageWizard` | Starts the "Generate Image" (detached, from-scratch) wizard: prompts for a text prompt, calls the default `ImageProvider.GenerateImage` in the background (see "Non-blocking media generation" above), and saves the result to `generated_images` with `post_draft_id = NULL` and status `saved`; replies with **📎 Attach to New Draft** (reusing `img_keep`), **🚫 Discard**, and **🎬 Generate Video** buttons. |
 
 ### Client profile sub-actions (nested under `client_profile`)
 
@@ -281,14 +332,20 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 - **🎬 Videos** → `client_videos:<id>` → generated videos list
 - **🖼 Generate from photos** → `client_img_from_examples:<id>` → up-to-5-photos + prompt wizard
 - **✏️ Edit a photo** → `client_img_edit:<id>` → 1-photo + prompt wizard
+- **🎨 Generate Image** (standalone, detached from any post) → `client_img_gen_standalone:<id>` → text-prompt-only wizard
+- **🎬 Generate standalone video** → `client_video_standalone:<id>` → image/video-upload + prompt wizard
 - **🔗 Connect Instagram** → `client_connect_instagram:<id>` → Instagram credentials wizard
+- **🔗 Connect TikTok** → `client_connect_tiktok:<id>` → TikTok credentials wizard
 - **⬅️ Back to clients** → `client_list`
 
 ### Post variation sub-actions (nested under each generated variation)
 
 - **💾 Save** → `post_save:<variationIndex>:<clientID>`
 - **🔄 Regenerate** → `post_regen:<clientID>`
-- **🎨 DALL-E** → `img_gen:<variationIndex>:<clientID>:dalle`
+- **🎨 Generate Image** → `img_gen:<variationIndex>:<clientID>:<provider>` — the label and `<provider>`
+  are driven by whichever `ports.ImageProvider` is configured (e.g. `dalle`); the UI no longer
+  hardcodes a vendor/model name (see `config.Config.DisplayImageProviderName` /
+  `DISPLAY_IMAGE_PROVIDER_NAME`).
 
 ### Generated image sub-actions (nested under a generated image, right after generation or in the `client_images` list)
 
@@ -308,6 +365,8 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 - **🗑 Delete post** → `post_remove:<postDraftID>` → confirmation → `post_remove_confirm:<postDraftID>`
 - **🚀 Publish to Instagram** (only while the post isn't `published` and has an attached image or
   video) → `post_publish:<postDraftID>`
+- **🚀 Publish to TikTok** (only while the post isn't `published`; TikTok requires an attached
+  video) → `post_publish_tiktok:<postDraftID>`
 - **🕒 Schedule Post** (only while the post isn't `published`/`scheduled` and has an attached image
   or video) → `post_schedule:<postDraftID>`
 

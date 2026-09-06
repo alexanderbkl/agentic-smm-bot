@@ -70,6 +70,11 @@ func main() {
 	}
 
 	socialPublisher := publisher.NewInstagramAdapter(cfg.InstagramAPIVersion)
+	tiktokPublisher := publisher.NewTikTokAdapter()
+	publishers := map[string]ports.SocialPublisher{
+		ports.PublisherInstagram: socialPublisher,
+		ports.PublisherTikTok:    tiktokPublisher,
+	}
 
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -77,7 +82,7 @@ func main() {
 	}
 
 	publishPostWorker := &jobs.PublishPostWorker{
-		Publisher:       socialPublisher,
+		Publishers:      publishers,
 		PostDrafts:      postgres.NewPostDraftRepository(db),
 		GeneratedImages: postgres.NewGeneratedImageRepository(db),
 		GeneratedVideos: postgres.NewGeneratedVideoRepository(db),
@@ -102,12 +107,13 @@ func main() {
 		llm.NewLLMProvider(cfg.LLMProvider),
 		postgres.NewPostDraftRepository(db),
 		image.NewImageProviders(),
+		cfg.DisplayImageProviderName,
 		postgres.NewGeneratedImageRepository(db),
 		imageStore,
 		video.NewVideoProviders(),
 		postgres.NewGeneratedVideoRepository(db),
 		videoStore,
-		socialPublisher,
+		publishers,
 		objectStorage,
 		jobEnqueuer,
 	)

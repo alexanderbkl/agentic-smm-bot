@@ -89,6 +89,27 @@ type instagramWizardState struct {
 	lang       i18n.Language
 }
 
+// tiktokWizardField enumerates the questions asked while connecting a
+// client's TikTok account, in the order they are asked, mirroring
+// instagramWizardField.
+type tiktokWizardField int
+
+const (
+	fieldTikTokOpenID tiktokWizardField = iota
+	fieldTikTokAccessToken
+)
+
+var tiktokWizardFieldOrder = []tiktokWizardField{fieldTikTokOpenID, fieldTikTokAccessToken}
+
+// tiktokWizardState tracks the in-progress "Connect TikTok" conversation
+// for a single chat, mirroring instagramWizardState.
+type tiktokWizardState struct {
+	clientID   int64
+	fieldIndex int
+	openID     string
+	lang       i18n.Language
+}
+
 // scheduleWizardState tracks the in-progress "Schedule Post" conversation
 // for a single chat, which asks for a single free-text date/time answer.
 // Like the other wizard states, it lives only in memory: it is a
@@ -135,6 +156,13 @@ const (
 	// token), which publishPostDraft later reads via
 	// domain.Client.HasInstagramCredentials.
 	cbClientConnectInstagram = "client_connect_instagram"
+	// cbClientConnectTikTok starts the wizard that collects and persists a
+	// client's TikTok Content Posting API credentials (open_id + access
+	// token), mirroring cbClientConnectInstagram.
+	cbClientConnectTikTok = "client_connect_tiktok"
+	// cbPostPublishTikTok triggers publishing a saved post draft to TikTok,
+	// mirroring cbPostPublish (which targets Instagram).
+	cbPostPublishTikTok = "post_publish_tiktok"
 	// cbSetLanguage is the callback action used by the /language picker;
 	// unlike the other actions above its payload is a language code, not a
 	// numeric client ID.
@@ -152,6 +180,11 @@ const (
 	cbClientImageFromExamples = "client_img_from_examples"
 	cbClientImageEdit         = "client_img_edit"
 	cbClientVideoStandalone   = "client_video_standalone"
+	// cbClientImageGenerate starts the standalone "Generate Image" wizard:
+	// a detached text-prompt-only ports.ImageProvider.GenerateImage call
+	// not tied to any post draft/post idea variation (unlike cbImgGenerate,
+	// which generates from a cached LLM variation's image prompt).
+	cbClientImageGenerate = "client_img_gen_standalone"
 )
 
 // imageWizardMode distinguishes the two photo-driven image wizards: one
@@ -273,6 +306,12 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 		if handled, err := u.handleImageWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
+		if handled, err := u.handleStandaloneImageWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handleTikTokWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
 		return u.handleInstagramWizardText(ctx, chatID, text)
 	}
 	return true, u.handlePostWizardText(ctx, chatID, strings.TrimSpace(text), postState)
@@ -330,6 +369,64 @@ func (u *BotUseCase) finishInstagramWizard(ctx context.Context, chatID int64, st
 	}
 
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "client.instagram_connected")); err != nil {
+		return err
+	}
+	return u.sendClientProfile(ctx, chatID, state.clientID, state.lang)
+}
+
+// handleTikTokWizardText feeds free-text input into an in-progress
+// "Connect TikTok" wizard, if one is active for the chat, mirroring
+// handleInstagramWizardText.
+func (u *BotUseCase) handleTikTokWizardText(ctx context.Context, chatID int64, text string) (handled bool, err error) {
+	state, ok := u.getTikTokWizard(chatID)
+	if !ok {
+		return false, nil
+	}
+
+	trimmed := strings.TrimSpace(text)
+	if strings.EqualFold(trimmed, "/cancel") {
+		u.clearTikTokWizard(chatID)
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
+	}
+
+	switch tiktokWizardFieldOrder[state.fieldIndex] {
+	case fieldTikTokOpenID:
+		state.openID = trimmed
+		state.fieldIndex++
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.tiktok.prompt_token"))
+	case fieldTikTokAccessToken:
+		u.clearTikTokWizard(chatID)
+		return true, u.finishTikTokWizard(ctx, chatID, state, trimmed)
+	default:
+		return true, fmt.Errorf("unknown tiktok wizard field index: %d", state.fieldIndex)
+	}
+}
+
+// startTikTokWizard begins the "Connect TikTok" conversation for a client,
+// prompting for the first field (open_id), mirroring startInstagramWizard.
+func (u *BotUseCase) startTikTokWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+
+	u.setTikTokWizard(chatID, &tiktokWizardState{clientID: client.ID, lang: lang})
+	prompt := i18n.T(lang, "wizard.tiktok.start") + "\n\n" + i18n.T(lang, "wizard.tiktok.prompt_account")
+	return u.tg.SendMessage(chatID, prompt)
+}
+
+// finishTikTokWizard persists the collected TikTok Content Posting API
+// credentials for the client, letting publishPostDraft publish to it
+// afterwards, mirroring finishInstagramWizard.
+func (u *BotUseCase) finishTikTokWizard(ctx context.Context, chatID int64, state *tiktokWizardState, accessToken string) error {
+	if err := u.clients.UpdateTikTokCredentials(ctx, state.clientID, state.openID, accessToken, nil); err != nil {
+		if errors.Is(err, domain.ErrClientNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(state.lang, "client.not_found_removed"))
+		}
+		return fmt.Errorf("update client tiktok credentials: %w", err)
+	}
+
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "client.tiktok_connected")); err != nil {
 		return err
 	}
 	return u.sendClientProfile(ctx, chatID, state.clientID, state.lang)
@@ -482,7 +579,14 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			err = parseErr
 			break
 		}
-		err = u.publishPostDraft(ctx, cb.ChatID, cb.TelegramUser, id)
+		err = u.publishPostDraft(ctx, cb.ChatID, cb.TelegramUser, id, ports.PublisherInstagram)
+	case cbPostPublishTikTok:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.publishPostDraft(ctx, cb.ChatID, cb.TelegramUser, id, ports.PublisherTikTok)
 	case cbClientConnectInstagram:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -490,6 +594,13 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.startInstagramWizard(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbClientConnectTikTok:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.startTikTokWizard(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbPostSchedule:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -518,6 +629,13 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.startStandaloneVideoWizard(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbClientImageGenerate:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.startStandaloneImageWizard(ctx, cb.ChatID, cb.TelegramUser, id)
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -582,8 +700,10 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.view_videos"), CallbackData: fmt.Sprintf("%s:%d", cbClientVideos, client.ID)}},
 		{{Text: i18n.T(lang, "button.image_from_examples"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageFromExamples, client.ID)}},
 		{{Text: i18n.T(lang, "button.edit_image"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageEdit, client.ID)}},
+		{{Text: i18n.T(lang, "button.generate_image_standalone"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageGenerate, client.ID)}},
 		{{Text: i18n.T(lang, "button.generate_standalone_video"), CallbackData: fmt.Sprintf("%s:%d", cbClientVideoStandalone, client.ID)}},
 		{{Text: i18n.T(lang, "button.connect_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectInstagram, client.ID)}},
+		{{Text: i18n.T(lang, "button.connect_tiktok"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectTikTok, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
 	}
 
@@ -752,6 +872,25 @@ func (u *BotUseCase) clearInstagramWizard(chatID int64) {
 	u.instagramWizardsMu.Lock()
 	defer u.instagramWizardsMu.Unlock()
 	delete(u.instagramWizards, chatID)
+}
+
+func (u *BotUseCase) setTikTokWizard(chatID int64, state *tiktokWizardState) {
+	u.tiktokWizardsMu.Lock()
+	defer u.tiktokWizardsMu.Unlock()
+	u.tiktokWizards[chatID] = state
+}
+
+func (u *BotUseCase) getTikTokWizard(chatID int64) (*tiktokWizardState, bool) {
+	u.tiktokWizardsMu.Lock()
+	defer u.tiktokWizardsMu.Unlock()
+	state, ok := u.tiktokWizards[chatID]
+	return state, ok
+}
+
+func (u *BotUseCase) clearTikTokWizard(chatID int64) {
+	u.tiktokWizardsMu.Lock()
+	defer u.tiktokWizardsMu.Unlock()
+	delete(u.tiktokWizards, chatID)
 }
 
 func (u *BotUseCase) setScheduleWizard(chatID int64, state *scheduleWizardState) {
@@ -1016,26 +1155,39 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 	}
 	prompt := cache.variations[variationIndex].ImagePrompt
 
-	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", providerDisplayName(provider.Name()))); err != nil {
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {
 		return err
 	}
 
+	u.runAsync(func() {
+		u.generateImageAsync(ctx, chatID, lang, provider, variationIndex, clientID, user.ID, prompt)
+	})
+	return nil
+}
+
+// generateImageAsync performs the actual ports.ImageProvider.GenerateImage
+// call and persistence/reply, run on a background goroutine by
+// generateImage (see runAsync) so the Telegram handler that triggered it
+// isn't blocked on the provider round-trip.
+func (u *BotUseCase) generateImageAsync(ctx context.Context, chatID int64, lang i18n.Language, provider ports.ImageProvider, variationIndex int, clientID, userID int64, prompt string) {
 	asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{Prompt: prompt, Lang: string(lang)})
 	if err != nil {
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, lang, prompt, err); handledErr == nil {
-			return nil
+			return
 		}
-		return errors.Join(fmt.Errorf("generate image: %w", err), u.tg.SendMessage(chatID, i18n.T(lang, "image.generation_failed")))
+		_ = errors.Join(fmt.Errorf("generate image: %w", err), u.tg.SendMessage(chatID, i18n.T(lang, "image.generation_failed")))
+		return
 	}
 
 	absPath, err := u.imageStore.Save(asset.Data, asset.Extension)
 	if err != nil {
-		return fmt.Errorf("save generated image to disk: %w", err)
+		_ = u.tg.SendMessage(chatID, i18n.T(lang, "image.generation_failed"))
+		return
 	}
 
 	record := &domain.GeneratedImage{
 		ClientID:       clientID,
-		UserID:         user.ID,
+		UserID:         userID,
 		VariationIndex: variationIndex,
 		Provider:       provider.Name(),
 		Prompt:         prompt,
@@ -1044,10 +1196,11 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 		Status:         domain.ImageStatusCached,
 	}
 	if err := u.generatedImages.Create(ctx, record); err != nil {
-		return fmt.Errorf("persist generated image: %w", err)
+		_ = u.tg.SendMessage(chatID, i18n.T(lang, "image.generation_failed"))
+		return
 	}
 
-	caption := i18n.T(lang, "image.generated_caption", providerDisplayName(provider.Name()))
+	caption := i18n.T(lang, "image.generated_caption", u.providerDisplayName(provider.Name()))
 	rows := [][]ports.InlineButton{
 		{
 			{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
@@ -1057,7 +1210,7 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 			{Text: i18n.T(lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
 		},
 	}
-	return u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+	_ = u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
 }
 
 // startImageWizard begins the "Generate from examples"/"Edit image"
@@ -1175,10 +1328,20 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 		return fmt.Errorf("image provider %q not configured", ports.ImageProviderDALLE)
 	}
 
-	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", providerDisplayName(provider.Name()))); err != nil {
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {
 		return err
 	}
 
+	u.runAsync(func() {
+		u.finishImageWizardAsync(ctx, chatID, state, provider, prompt)
+	})
+	return nil
+}
+
+// finishImageWizardAsync performs the actual ports.ImageProvider.EditImage
+// call and persistence/reply, run on a background goroutine by
+// finishImageWizard (see runAsync).
+func (u *BotUseCase) finishImageWizardAsync(ctx context.Context, chatID int64, state *imageWizardState, provider ports.ImageProvider, prompt string) {
 	asset, err := provider.EditImage(ctx, ports.ImageEditRequest{
 		Prompt: prompt,
 		Lang:   string(state.lang),
@@ -1186,14 +1349,16 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 	})
 	if err != nil {
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, prompt, err); handledErr == nil {
-			return nil
+			return
 		}
-		return errors.Join(fmt.Errorf("edit image: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed")))
+		_ = errors.Join(fmt.Errorf("edit image: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed")))
+		return
 	}
 
 	absPath, err := u.imageStore.Save(asset.Data, asset.Extension)
 	if err != nil {
-		return fmt.Errorf("save edited image to disk: %w", err)
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed"))
+		return
 	}
 
 	record := &domain.GeneratedImage{
@@ -1207,10 +1372,11 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 		Status:         domain.ImageStatusCached,
 	}
 	if err := u.generatedImages.Create(ctx, record); err != nil {
-		return fmt.Errorf("persist edited image: %w", err)
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed"))
+		return
 	}
 
-	caption := i18n.T(state.lang, "image.generated_caption", providerDisplayName(provider.Name()))
+	caption := i18n.T(state.lang, "image.generated_caption", u.providerDisplayName(provider.Name()))
 	rows := [][]ports.InlineButton{
 		{
 			{Text: i18n.T(state.lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
@@ -1219,7 +1385,7 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 			{Text: i18n.T(state.lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
 		},
 	}
-	return u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+	_ = u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
 }
 
 // keepImage handles cbImgKeep taps: it persists the post draft the image
@@ -1351,7 +1517,7 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 			continue
 		}
 
-		caption := i18n.T(lang, "image.list_caption", providerDisplayName(img.Provider), img.Status, img.Prompt)
+		caption := i18n.T(lang, "image.list_caption", u.providerDisplayName(img.Provider), img.Status, img.Prompt)
 		videoBtnRow := []ports.InlineButton{
 			{Text: i18n.T(lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, img.ID, ports.VideoProviderWan25)},
 		}
@@ -1416,7 +1582,6 @@ func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser Tel
 	// Start the image-to-video wizard to collect motion prompts
 	return u.startImageToVideoWizard(ctx, chatID, imageID, tgUser)
 }
-
 
 // keepVideo handles cbVidKeep taps: it persists the post draft the video
 // belongs to (if it wasn't saved yet) and links the video to it, mirroring
@@ -1546,7 +1711,7 @@ func (u *BotUseCase) sendClientVideos(ctx context.Context, chatID int64, tgUser 
 			continue
 		}
 
-		caption := i18n.T(lang, "video.list_caption", providerDisplayName(vid.Provider), vid.Status, vid.Prompt)
+		caption := i18n.T(lang, "video.list_caption", u.providerDisplayName(vid.Provider), vid.Status, vid.Prompt)
 		var rows [][]ports.InlineButton
 		if vid.Status == domain.VideoStatusSaved {
 			rows = [][]ports.InlineButton{
@@ -1671,6 +1836,7 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 	if draft.Status != domain.PostDraftStatusPublished {
 		actionsRow := []ports.InlineButton{
 			{Text: i18n.T(lang, "button.publish_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublish, draft.ID)},
+			{Text: i18n.T(lang, "button.publish_tiktok"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublishTikTok, draft.ID)},
 		}
 		if draft.Status != domain.PostDraftStatusScheduled {
 			actionsRow = append(actionsRow, ports.InlineButton{
@@ -1865,7 +2031,7 @@ func (u *BotUseCase) removeClientAssets(ctx context.Context, clientID int64) err
 // (uploading it through ports.ObjectStorage if configured), calls the
 // publisher, marks the draft as published, and replies with the Instagram
 // media ID.
-func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
+func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64, platform string) error {
 	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
 	if err != nil {
 		return u.replyPostNotFound(chatID, lang, err)
@@ -1880,11 +2046,20 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 		return u.replyClientNotFound(chatID, lang, err)
 	}
 
-	if !client.HasInstagramCredentials() {
-		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
+	switch platform {
+	case ports.PublisherTikTok:
+		if !client.HasTikTokCredentials() {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
+		}
+	default:
+		platform = ports.PublisherInstagram
+		if !client.HasInstagramCredentials() {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
+		}
 	}
 
-	if u.publisher == nil {
+	publisher := u.publishers[platform]
+	if publisher == nil {
 		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_not_configured"))
 	}
 
@@ -1899,6 +2074,10 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 	}
 
 	if len(videos) == 0 && len(images) == 0 {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_media"))
+	}
+
+	if platform == ports.PublisherTikTok && len(videos) == 0 {
 		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_media"))
 	}
 
@@ -1923,11 +2102,11 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 	}
 	opts.Caption = caption
 
-	mediaID, err := u.publisher.PublishPost(ctx, client, opts)
+	mediaID, err := publisher.PublishPost(ctx, client, opts)
 	if err != nil {
 		return errors.Join(
 			u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_failed")),
-			fmt.Errorf("publish post to instagram: %w", err),
+			fmt.Errorf("publish post to %s: %w", platform, err),
 		)
 	}
 
@@ -2130,10 +2309,16 @@ func orDash(value string) string {
 }
 
 // providerDisplayName maps an ports.ImageProvider name to a human-friendly
-// label for messages/captions (e.g. "dalle" -> "DALL-E").
-func providerDisplayName(provider string) string {
+// label for messages/captions (e.g. "dalle" -> "DALL-E"). The DALL-E label
+// can be overridden via config.Config.DisplayImageProviderName
+// (DISPLAY_IMAGE_PROVIDER_NAME) so the UI isn't hardcoded to a specific
+// vendor/model name (e.g. when swapping in "gpt-image-2").
+func (u *BotUseCase) providerDisplayName(provider string) string {
 	switch provider {
 	case ports.ImageProviderDALLE:
+		if u.imageProviderDisplayName != "" {
+			return u.imageProviderDisplayName
+		}
 		return "DALL-E"
 	case ports.MediaProviderUserUpload:
 		return "User Upload"

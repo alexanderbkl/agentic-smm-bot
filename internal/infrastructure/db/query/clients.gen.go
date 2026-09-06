@@ -14,7 +14,6 @@ import (
 	"gorm.io/gen"
 	"gorm.io/gen/field"
 
-
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 )
 
@@ -40,6 +39,9 @@ func newClient(db *gorm.DB, opts ...gen.DOOption) client {
 	_client.InstagramAccountID = field.NewString(tableName, "instagram_account_id")
 	_client.InstagramAccessToken = field.NewString(tableName, "instagram_access_token")
 	_client.InstagramTokenExpiresAt = field.NewTime(tableName, "instagram_token_expires_at")
+	_client.TikTokOpenID = field.NewString(tableName, "tiktok_open_id")
+	_client.TikTokAccessToken = field.NewString(tableName, "tiktok_access_token")
+	_client.TikTokTokenExpiresAt = field.NewTime(tableName, "tiktok_token_expires_at")
 
 	_client.fillFieldMap()
 
@@ -64,6 +66,9 @@ type client struct {
 	InstagramAccountID      field.String
 	InstagramAccessToken    field.String
 	InstagramTokenExpiresAt field.Time
+	TikTokOpenID            field.String
+	TikTokAccessToken       field.String
+	TikTokTokenExpiresAt    field.Time
 
 	fieldMap map[string]field.Expr
 }
@@ -94,6 +99,9 @@ func (c *client) updateTableName(table string) *client {
 	c.InstagramAccountID = field.NewString(table, "instagram_account_id")
 	c.InstagramAccessToken = field.NewString(table, "instagram_access_token")
 	c.InstagramTokenExpiresAt = field.NewTime(table, "instagram_token_expires_at")
+	c.TikTokOpenID = field.NewString(table, "tiktok_open_id")
+	c.TikTokAccessToken = field.NewString(table, "tiktok_access_token")
+	c.TikTokTokenExpiresAt = field.NewTime(table, "tiktok_token_expires_at")
 
 	c.fillFieldMap()
 
@@ -118,7 +126,7 @@ func (c *client) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (c *client) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 14)
+	c.fieldMap = make(map[string]field.Expr, 17)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["user_id"] = c.UserID
 	c.fieldMap["name"] = c.Name
@@ -133,6 +141,9 @@ func (c *client) fillFieldMap() {
 	c.fieldMap["instagram_account_id"] = c.InstagramAccountID
 	c.fieldMap["instagram_access_token"] = c.InstagramAccessToken
 	c.fieldMap["instagram_token_expires_at"] = c.InstagramTokenExpiresAt
+	c.fieldMap["tiktok_open_id"] = c.TikTokOpenID
+	c.fieldMap["tiktok_access_token"] = c.TikTokAccessToken
+	c.fieldMap["tiktok_token_expires_at"] = c.TikTokTokenExpiresAt
 }
 
 func (c client) clone(db *gorm.DB) client {

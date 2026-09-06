@@ -19,4 +19,8 @@ type ClientRepository interface {
 	// credentials used by ports.SocialPublisher to publish on behalf of
 	// this client.
 	UpdateInstagramCredentials(ctx context.Context, id int64, accountID string, accessToken string, expiresAt *time.Time) error
+	// UpdateTikTokCredentials persists the TikTok Content Posting API
+	// credentials used by ports.SocialPublisher to publish on behalf of
+	// this client, mirroring UpdateInstagramCredentials.
+	UpdateTikTokCredentials(ctx context.Context, id int64, openID string, accessToken string, expiresAt *time.Time) error
 }

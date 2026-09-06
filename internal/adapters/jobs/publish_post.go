@@ -34,6 +34,12 @@ const QueueDefault = "default"
 type PublishPostArgs struct {
 	PostDraftID int64 `json:"post_draft_id"`
 	ChatID      int64 `json:"chat_id"`
+	// Platform selects which ports.SocialPublisher (keyed by
+	// ports.PublisherInstagram/ports.PublisherTikTok) to publish through.
+	// Left empty for jobs enqueued before this field existed, in which
+	// case the worker defaults to ports.PublisherInstagram for backward
+	// compatibility with already-persisted River jobs.
+	Platform string `json:"platform,omitempty"`
 }
 
 // Kind implements river.JobArgs.
@@ -55,7 +61,7 @@ func (PublishPostArgs) InsertOpts() river.InsertOpts {
 type PublishPostWorker struct {
 	river.WorkerDefaults[PublishPostArgs]
 
-	Publisher       ports.SocialPublisher
+	Publishers      map[string]ports.SocialPublisher
 	PostDrafts      ports.PostDraftRepository
 	GeneratedImages ports.GeneratedImageRepository
 	GeneratedVideos ports.GeneratedVideoRepository
@@ -96,9 +102,29 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 		return fmt.Errorf("find client %d: %w", draft.ClientID, err)
 	}
 
-	if !client.HasInstagramCredentials() {
-		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials"))
-		return fmt.Errorf("client %d has no instagram credentials", client.ID)
+	platform := job.Args.Platform
+	if platform == "" {
+		platform = ports.PublisherInstagram
+	}
+
+	switch platform {
+	case ports.PublisherTikTok:
+		if !client.HasTikTokCredentials() {
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials"))
+			return fmt.Errorf("client %d has no tiktok credentials", client.ID)
+		}
+	default:
+		platform = ports.PublisherInstagram
+		if !client.HasInstagramCredentials() {
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials"))
+			return fmt.Errorf("client %d has no instagram credentials", client.ID)
+		}
+	}
+
+	publisher := w.Publishers[platform]
+	if publisher == nil {
+		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_not_configured"))
+		return fmt.Errorf("no publisher configured for platform %q", platform)
 	}
 
 	videos, err := w.GeneratedVideos.ListByPostDraftID(ctx, draft.ID)
@@ -144,10 +170,10 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 	}
 	opts.Caption = caption
 
-	mediaID, err := w.Publisher.PublishPost(ctx, client, opts)
+	mediaID, err := publisher.PublishPost(ctx, client, opts)
 	if err != nil {
 		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
-		return fmt.Errorf("publish post to instagram: %w", err)
+		return fmt.Errorf("publish post to %s: %w", platform, err)
 	}
 
 	if err := w.PostDrafts.UpdateStatus(ctx, draft.ID, domain.PostDraftStatusPublished); err != nil {

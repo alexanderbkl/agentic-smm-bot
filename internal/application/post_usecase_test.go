@@ -158,6 +158,17 @@ func (f *fakeClientRepository) UpdateInstagramCredentials(ctx context.Context, i
 	return nil
 }
 
+func (f *fakeClientRepository) UpdateTikTokCredentials(ctx context.Context, id int64, openID string, accessToken string, expiresAt *time.Time) error {
+	c, ok := f.clientsByID[id]
+	if !ok {
+		return domain.ErrClientNotFound
+	}
+	c.TikTokOpenID = &openID
+	c.TikTokAccessToken = &accessToken
+	c.TikTokTokenExpiresAt = expiresAt
+	return nil
+}
+
 type fakePostDraftRepository struct {
 	draftsByID map[int64]*domain.PostDraft
 	nextID     int64
@@ -471,6 +482,11 @@ func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublishe
 	generatedImages := newFakeGeneratedImageRepository()
 	generatedVideos := newFakeGeneratedVideoRepository()
 
+	publishers := map[string]ports.SocialPublisher{}
+	if publisher != nil {
+		publishers[ports.PublisherInstagram] = publisher
+	}
+
 	uc := NewBotUseCase(
 		tg,
 		fakeHealthRepository{},
@@ -480,15 +496,17 @@ func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublishe
 		fakeLLMProvider{},
 		postDrafts,
 		map[string]ports.ImageProvider{},
+		"",
 		generatedImages,
 		store,
 		map[string]ports.VideoProvider{},
 		generatedVideos,
 		videoStore,
-		publisher,
+		publishers,
 		objectStorage,
 		&fakeJobEnqueuer{},
 	)
+	uc.syncAsyncMediaGeneration = true
 
 	return uc, tg, clients, postDrafts, generatedImages, users, publisher, objectStorage, generatedVideos
 }
@@ -541,6 +559,7 @@ func newTestBotUseCaseWithImageProvider(t *testing.T) (*BotUseCase, *fakeTelegra
 		fakeLLMProvider{},
 		postDrafts,
 		map[string]ports.ImageProvider{ports.ImageProviderDALLE: provider},
+		"",
 		generatedImages,
 		store,
 		map[string]ports.VideoProvider{},
@@ -550,6 +569,7 @@ func newTestBotUseCaseWithImageProvider(t *testing.T) (*BotUseCase, *fakeTelegra
 		nil,
 		&fakeJobEnqueuer{},
 	)
+	uc.syncAsyncMediaGeneration = true
 
 	return uc, tg, clients, generatedImages, postDrafts, users, provider
 }
@@ -1097,7 +1117,7 @@ func TestPublishPostDraft_Success(t *testing.T) {
 		t.Fatalf("create image: %v", err)
 	}
 
-	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID, ports.PublisherInstagram); err != nil {
 		t.Fatalf("publishPostDraft: %v", err)
 	}
 
@@ -1152,7 +1172,7 @@ func TestPublishPostDraft_PublishesVideoAsReel(t *testing.T) {
 		t.Fatalf("create video: %v", err)
 	}
 
-	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID, ports.PublisherInstagram); err != nil {
 		t.Fatalf("publishPostDraft: %v", err)
 	}
 
@@ -1216,7 +1236,7 @@ func TestPublishPostDraft_PrefersVideoOverImageWhenBothAttached(t *testing.T) {
 		t.Fatalf("create video: %v", err)
 	}
 
-	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID, ports.PublisherInstagram); err != nil {
 		t.Fatalf("publishPostDraft: %v", err)
 	}
 
@@ -1252,7 +1272,7 @@ func TestPublishPostDraft_MissingMedia(t *testing.T) {
 		t.Fatalf("create draft: %v", err)
 	}
 
-	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID, ports.PublisherInstagram); err != nil {
 		t.Fatalf("publishPostDraft: %v", err)
 	}
 
@@ -1402,7 +1422,7 @@ func TestPublishPostDraft_MissingCredentials(t *testing.T) {
 		t.Fatalf("create image: %v", err)
 	}
 
-	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+	if err := uc.publishPostDraft(ctx, 100, tgUser, draft.ID, ports.PublisherInstagram); err != nil {
 		t.Fatalf("publishPostDraft: %v", err)
 	}
 
@@ -1485,7 +1505,7 @@ func TestInstagramWizard_ConnectsCredentialsAndEnablesPublish(t *testing.T) {
 		t.Fatalf("create image: %v", err)
 	}
 
-	if err := uc.publishPostDraft(ctx, chatID, tgUser, draft.ID); err != nil {
+	if err := uc.publishPostDraft(ctx, chatID, tgUser, draft.ID, ports.PublisherInstagram); err != nil {
 		t.Fatalf("publishPostDraft: %v", err)
 	}
 	if len(fakePub.calls) != 1 {

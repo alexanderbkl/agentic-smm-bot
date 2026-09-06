@@ -28,6 +28,13 @@ type Config struct {
 	DalleModel       string
 	DalleImageSize   string
 	ImagesStorageDir string
+	// DisplayImageProviderName overrides the human-friendly provider name
+	// shown in Telegram UI text/buttons (e.g. "🎨 Generated with %s") that
+	// would otherwise hardcode "DALL-E", so operators can swap the
+	// configured ports.ImageProvider (e.g. to "gpt-image-2") without a
+	// code change. Empty means fall back to the built-in default per
+	// provider.
+	DisplayImageProviderName string
 
 	FalAPIKey          string
 	WanVideoModel      string
@@ -75,6 +82,10 @@ func Load() Config {
 		// base image.
 		DalleImageSize:   getenv("DALLE_IMAGE_SIZE", "1024x1024"),
 		ImagesStorageDir: getenv("IMAGES_STORAGE_DIR", "../images"),
+		// DISPLAY_IMAGE_PROVIDER_NAME lets operators rebrand the UI label
+		// used for generated-image messages without a code change (e.g.
+		// when DALLE_MODEL is set to "gpt-image-2").
+		DisplayImageProviderName: getenv("DISPLAY_IMAGE_PROVIDER_NAME", ""),
 
 		FalAPIKey: getenv("FAL_KEY", ""),
 		// WanVideoModel is fal.ai's Wan 2.5 image-to-video model endpoint id.

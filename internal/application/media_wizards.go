@@ -50,6 +50,12 @@ type imageToVideoWizardState struct {
 	negativePrompt string
 }
 
+type standaloneImageWizardState struct {
+	clientID int64
+	userID   int64
+	lang     i18n.Language
+}
+
 type postMediaUploadWizardState struct {
 	clientID       int64
 	userID         int64
@@ -160,7 +166,7 @@ func (u *BotUseCase) finishStandaloneVideoWizard(ctx context.Context, chatID int
 	if err != nil {
 		return err
 	}
-	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", providerDisplayName(provider.Name()))); err != nil {
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(provider.Name()))); err != nil {
 		return err
 	}
 	imageURL, err := u.resolvePublicImageURL(ctx, domain.GeneratedImage{
@@ -170,6 +176,17 @@ func (u *BotUseCase) finishStandaloneVideoWizard(ctx context.Context, chatID int
 	if err != nil {
 		return err
 	}
+
+	u.runAsync(func() {
+		u.finishStandaloneVideoWizardAsync(ctx, chatID, state, provider, imageURL)
+	})
+	return nil
+}
+
+// finishStandaloneVideoWizardAsync performs the actual
+// ports.VideoProvider.GenerateVideo call and persistence/reply, run on a
+// background goroutine by finishStandaloneVideoWizard (see runAsync).
+func (u *BotUseCase) finishStandaloneVideoWizardAsync(ctx context.Context, chatID int64, state *standaloneVideoWizardState, provider ports.VideoProvider, imageURL string) {
 	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
 		Prompt:         state.prompt,
 		NegativePrompt: state.negativePrompt,
@@ -178,13 +195,15 @@ func (u *BotUseCase) finishStandaloneVideoWizard(ctx context.Context, chatID int
 	})
 	if err != nil {
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, state.prompt, err); handledErr == nil {
-			return nil
+			return
 		}
-		return errors.Join(fmt.Errorf("generate standalone video: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
+		_ = errors.Join(fmt.Errorf("generate standalone video: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
+		return
 	}
 	absPath, err := u.videoStore.Save(asset.Data, asset.Extension)
 	if err != nil {
-		return fmt.Errorf("save generated video to disk: %w", err)
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
+		return
 	}
 	record := &domain.GeneratedVideo{
 		ClientID:       state.clientID,
@@ -197,16 +216,142 @@ func (u *BotUseCase) finishStandaloneVideoWizard(ctx context.Context, chatID int
 		Status:         domain.VideoStatusCached,
 	}
 	if err := u.generatedVideos.Create(ctx, record); err != nil {
-		return fmt.Errorf("persist generated standalone video: %w", err)
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
+		return
 	}
-	caption := i18n.T(state.lang, "video.generated_caption", providerDisplayName(provider.Name()))
+	caption := i18n.T(state.lang, "video.generated_caption", u.providerDisplayName(provider.Name()))
 	rows := [][]ports.InlineButton{
 		{
 			{Text: i18n.T(state.lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)},
 			{Text: i18n.T(state.lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)},
 		},
 	}
-	return u.tg.SendVideoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+	_ = u.tg.SendVideoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+}
+
+// startStandaloneImageWizard begins the "Generate Image" (from scratch,
+// detached from any post draft) conversation, prompting for the text
+// prompt to generate the image from, mirroring startStandaloneVideoWizard.
+func (u *BotUseCase) startStandaloneImageWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	u.setStandaloneImageWizard(chatID, &standaloneImageWizardState{
+		clientID: clientID,
+		userID:   user.ID,
+		lang:     lang,
+	})
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.standalone_image.start"))
+}
+
+// handleStandaloneImageWizardText consumes the free-text prompt for an
+// in-progress standalone image generation wizard, if one is active for the
+// chat. Generation runs in a background goroutine (see Feature 3 non
+// -blocking media generation) so the Telegram long-poll loop is not
+// blocked while the image provider call is in flight.
+func (u *BotUseCase) handleStandaloneImageWizardText(ctx context.Context, chatID int64, text string) (bool, error) {
+	state, ok := u.getStandaloneImageWizard(chatID)
+	if !ok {
+		return false, nil
+	}
+	trimmed := strings.TrimSpace(text)
+	if strings.EqualFold(trimmed, "/cancel") {
+		u.clearStandaloneImageWizard(chatID)
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
+	}
+	u.clearStandaloneImageWizard(chatID)
+
+	provider, ok := u.imageProviders[ports.ImageProviderDALLE]
+	if !ok {
+		return true, fmt.Errorf("image provider %q not configured", ports.ImageProviderDALLE)
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {
+		return true, err
+	}
+
+	u.runAsync(func() {
+		u.finishStandaloneImageWizard(context.Background(), chatID, state, provider, trimmed)
+	})
+	return true, nil
+}
+
+// finishStandaloneImageWizard calls ports.ImageProvider.GenerateImage with
+// the wizard's collected prompt (no source photos, unlike finishImageWizard)
+// and persists the result with PostDraftID left nil and Status explicitly
+// set to domain.ImageStatusSaved, per the "standalone detached image
+// generation" requirement. It replies with Attach-to-new-draft/Discard/
+// Generate-video buttons instead of the usual Keep/Discard pair, since the
+// image isn't tied to any post draft yet.
+func (u *BotUseCase) finishStandaloneImageWizard(ctx context.Context, chatID int64, state *standaloneImageWizardState, provider ports.ImageProvider, prompt string) {
+	asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{
+		Prompt: prompt,
+		Lang:   string(state.lang),
+	})
+	if err != nil {
+		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, prompt, err); handledErr == nil {
+			return
+		}
+		_ = errors.Join(fmt.Errorf("generate standalone image: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed")))
+		return
+	}
+
+	absPath, err := u.imageStore.Save(asset.Data, asset.Extension)
+	if err != nil {
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed"))
+		return
+	}
+
+	record := &domain.GeneratedImage{
+		ClientID:       state.clientID,
+		UserID:         state.userID,
+		PostDraftID:    nil,
+		VariationIndex: imageVariationIndexStandalone,
+		Provider:       provider.Name(),
+		Prompt:         prompt,
+		FilePath:       absPath,
+		CostUSD:        asset.CostUSD,
+		Status:         domain.ImageStatusSaved,
+	}
+	if err := u.generatedImages.Create(ctx, record); err != nil {
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed"))
+		return
+	}
+
+	caption := i18n.T(state.lang, "image.generated_caption", u.providerDisplayName(provider.Name()))
+	rows := [][]ports.InlineButton{
+		{
+			{Text: i18n.T(state.lang, "button.attach_new_draft"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
+			{Text: i18n.T(state.lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
+		},
+		{
+			{Text: i18n.T(state.lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
+		},
+	}
+	_ = u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+}
+
+func (u *BotUseCase) setStandaloneImageWizard(chatID int64, state *standaloneImageWizardState) {
+	u.standaloneImageWizardsMu.Lock()
+	defer u.standaloneImageWizardsMu.Unlock()
+	u.standaloneImageWizards[chatID] = state
+}
+
+func (u *BotUseCase) getStandaloneImageWizard(chatID int64) (*standaloneImageWizardState, bool) {
+	u.standaloneImageWizardsMu.Lock()
+	defer u.standaloneImageWizardsMu.Unlock()
+	state, ok := u.standaloneImageWizards[chatID]
+	return state, ok
+}
+
+func (u *BotUseCase) clearStandaloneImageWizard(chatID int64) {
+	u.standaloneImageWizardsMu.Lock()
+	defer u.standaloneImageWizardsMu.Unlock()
+	delete(u.standaloneImageWizards, chatID)
 }
 
 func (u *BotUseCase) startPostMediaUploadWizard(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
@@ -442,7 +587,7 @@ func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64,
 	if err != nil {
 		return err
 	}
-	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", providerDisplayName(provider.Name()))); err != nil {
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(provider.Name()))); err != nil {
 		return err
 	}
 
@@ -459,6 +604,16 @@ func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64,
 		return errors.Join(fmt.Errorf("resolve public image url: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
 	}
 
+	u.runAsync(func() {
+		u.finishImageToVideoWizardAsync(ctx, chatID, state, provider, img, imageURL)
+	})
+	return nil
+}
+
+// finishImageToVideoWizardAsync performs the actual
+// ports.VideoProvider.GenerateVideo call and persistence/reply, run on a
+// background goroutine by finishImageToVideoWizard (see runAsync).
+func (u *BotUseCase) finishImageToVideoWizardAsync(ctx context.Context, chatID int64, state *imageToVideoWizardState, provider ports.VideoProvider, img *domain.GeneratedImage, imageURL string) {
 	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
 		Prompt:         state.prompt,
 		NegativePrompt: state.negativePrompt,
@@ -467,14 +622,16 @@ func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64,
 	})
 	if err != nil {
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, state.prompt, err); handledErr == nil {
-			return nil
+			return
 		}
-		return errors.Join(fmt.Errorf("generate video: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
+		_ = errors.Join(fmt.Errorf("generate video: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
+		return
 	}
 
 	absPath, err := u.videoStore.Save(asset.Data, asset.Extension)
 	if err != nil {
-		return fmt.Errorf("save generated video to disk: %w", err)
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
+		return
 	}
 
 	record := &domain.GeneratedVideo{
@@ -489,17 +646,18 @@ func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64,
 		Status:           domain.VideoStatusCached,
 	}
 	if err := u.generatedVideos.Create(ctx, record); err != nil {
-		return fmt.Errorf("persist generated video: %w", err)
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
+		return
 	}
 
-	caption := i18n.T(state.lang, "video.generated_caption", providerDisplayName(provider.Name()))
+	caption := i18n.T(state.lang, "video.generated_caption", u.providerDisplayName(provider.Name()))
 	rows := [][]ports.InlineButton{
 		{
 			{Text: i18n.T(state.lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)},
 			{Text: i18n.T(state.lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)},
 		},
 	}
-	return u.tg.SendVideoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+	_ = u.tg.SendVideoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
 }
 
 func (u *BotUseCase) setImageToVideoWizard(chatID int64, state *imageToVideoWizardState) {

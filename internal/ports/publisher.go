@@ -23,11 +23,20 @@ type PublishOptions struct {
 
 // SocialPublisher is the hexagonal port for publishing a generated post to
 // a social platform on behalf of a client. Each concrete platform (Meta's
-// Instagram Graph API, ...) implements this interface as its own adapter
-// under internal/adapters/publisher, keeping the domain/application layers
-// decoupled from any vendor SDK.
+// Instagram Graph API, TikTok's Content Posting API, ...) implements this
+// interface as its own adapter under internal/adapters/publisher, keeping
+// the domain/application layers decoupled from any vendor SDK.
 type SocialPublisher interface {
 	// PublishPost publishes opts to the given client's account, returning
 	// the platform's identifier for the created post.
 	PublishPost(ctx context.Context, client *domain.Client, opts PublishOptions) (publishedMediaID string, err error)
 }
+
+// Publisher platform name constants shared between the application layer
+// (for selecting which configured SocialPublisher to use/building
+// callback data) and cmd/bot/main.go (for wiring up the
+// map[string]SocialPublisher passed to application.NewBotUseCase).
+const (
+	PublisherInstagram = "instagram"
+	PublisherTikTok    = "tiktok"
+)

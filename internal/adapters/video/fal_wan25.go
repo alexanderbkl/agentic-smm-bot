@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -108,7 +107,6 @@ type queueSubmitResponse struct {
 	RequestID   string `json:"request_id"`
 	StatusURL   string `json:"status_url"`
 	ResponseURL string `json:"response_url"`
-	CostUSD     *float64
 }
 
 // queueStatusResponse is fal.ai's response when polling statusURL.
@@ -163,7 +161,7 @@ func (p *FalWan25Provider) GenerateVideo(ctx context.Context, req ports.VideoGen
 		Data:        data,
 		ContentType: contentType,
 		Extension:   extensionFor(contentType, output.Video.FileName),
-		CostUSD:     submitted.CostUSD,
+		CostUSD:     p.calculateVideoCostUSD(ctx),
 	}, nil
 }
 
@@ -198,11 +196,9 @@ func (p *FalWan25Provider) submit(ctx context.Context, req ports.VideoGeneration
 	p.setHeaders(httpReq)
 
 	var out queueSubmitResponse
-	headers, err := p.do(httpReq, &out)
-	if err != nil {
+	if _, err := p.do(httpReq, &out); err != nil {
 		return nil, fmt.Errorf("submit wan 2.5 video job: %w", err)
 	}
-	out.CostUSD = extractCostUSD(headers)
 	if out.StatusURL == "" || out.ResponseURL == "" {
 		return nil, fmt.Errorf("wan 2.5 did not return tracking URLs")
 	}
@@ -316,27 +312,6 @@ func pickNegativePrompt(negativePrompt string) string {
 		return defaultNegativePrompt
 	}
 	return trimmed
-}
-
-func extractCostUSD(headers http.Header) *float64 {
-	candidates := []string{
-		"x-fal-request-cost",
-		"x-request-cost",
-		"x-openai-cost",
-		"openai-cost-usd",
-	}
-	for _, key := range candidates {
-		raw := strings.TrimSpace(headers.Get(key))
-		if raw == "" {
-			continue
-		}
-		value, err := strconv.ParseFloat(raw, 64)
-		if err != nil || value < 0 {
-			continue
-		}
-		return &value
-	}
-	return nil
 }
 
 // extensionFor derives a file extension for the downloaded video, preferring

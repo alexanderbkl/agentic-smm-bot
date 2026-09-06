@@ -32,8 +32,18 @@ type Client struct {
 	// InstagramTokenExpiresAt records when InstagramAccessToken expires,
 	// if known, so callers can warn/refresh ahead of expiry.
 	InstagramTokenExpiresAt *time.Time
-	CreatedAt               time.Time
-	UpdatedAt               time.Time
+	// TikTokOpenID is the TikTok user's open_id, the account identifier
+	// used as the Content Posting API's publishing target. Nil means
+	// TikTok publishing hasn't been configured for this client yet.
+	TikTokOpenID *string
+	// TikTokAccessToken is the TikTok access token authorized to publish
+	// on behalf of TikTokOpenID via the Content Posting API.
+	TikTokAccessToken *string
+	// TikTokTokenExpiresAt records when TikTokAccessToken expires, if
+	// known, so callers can warn/refresh ahead of expiry.
+	TikTokTokenExpiresAt *time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
 }
 
 // HasInstagramCredentials reports whether the client has both an Instagram
@@ -42,4 +52,12 @@ type Client struct {
 func (c Client) HasInstagramCredentials() bool {
 	return c.InstagramAccountID != nil && *c.InstagramAccountID != "" &&
 		c.InstagramAccessToken != nil && *c.InstagramAccessToken != ""
+}
+
+// HasTikTokCredentials reports whether the client has both a TikTok
+// open_id and access token configured, i.e. is ready to publish via
+// ports.SocialPublisher.
+func (c Client) HasTikTokCredentials() bool {
+	return c.TikTokOpenID != nil && *c.TikTokOpenID != "" &&
+		c.TikTokAccessToken != nil && *c.TikTokAccessToken != ""
 }

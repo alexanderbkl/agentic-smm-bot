@@ -28,6 +28,9 @@ type Client struct {
 	InstagramAccountID      *string        `gorm:"column:instagram_account_id" json:"instagram_account_id"`
 	InstagramAccessToken    *string        `gorm:"column:instagram_access_token" json:"instagram_access_token"`
 	InstagramTokenExpiresAt *time.Time     `gorm:"column:instagram_token_expires_at" json:"instagram_token_expires_at"`
+	TikTokOpenID            *string        `gorm:"column:tiktok_open_id" json:"tiktok_open_id"`
+	TikTokAccessToken       *string        `gorm:"column:tiktok_access_token" json:"tiktok_access_token"`
+	TikTokTokenExpiresAt    *time.Time     `gorm:"column:tiktok_token_expires_at" json:"tiktok_token_expires_at"`
 }
 
 // TableName Client's table name

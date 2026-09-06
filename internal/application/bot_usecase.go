@@ -77,10 +77,19 @@ type BotUseCase struct {
 	imageProviders  map[string]ports.ImageProvider
 	generatedImages ports.GeneratedImageRepository
 	imageStore      *imagestore.Store
-	videoProviders  map[string]ports.VideoProvider
-	generatedVideos ports.GeneratedVideoRepository
-	videoStore      *imagestore.Store
-	publisher       ports.SocialPublisher
+	// imageProviderDisplayName overrides the human-friendly label used for
+	// ports.ImageProviderDALLE in UI text/buttons (see providerDisplayName),
+	// set from config.Config.DisplayImageProviderName
+	// (DISPLAY_IMAGE_PROVIDER_NAME). Empty means use the built-in default.
+	imageProviderDisplayName string
+	videoProviders           map[string]ports.VideoProvider
+	generatedVideos          ports.GeneratedVideoRepository
+	videoStore               *imagestore.Store
+	// publishers holds every configured ports.SocialPublisher, keyed by
+	// ports.PublisherInstagram/ports.PublisherTikTok, so "Publish to
+	// Instagram"/"Publish to TikTok" can each select the right adapter.
+	// A missing/nil entry means that platform hasn't been configured.
+	publishers map[string]ports.SocialPublisher
 	// objectStorage is optional: if nil, publishing falls back to failing
 	// with a clear error rather than trying to hand Meta a local file
 	// path it can't reach.
@@ -105,6 +114,9 @@ type BotUseCase struct {
 	instagramWizardsMu sync.Mutex
 	instagramWizards   map[int64]*instagramWizardState
 
+	tiktokWizardsMu sync.Mutex
+	tiktokWizards   map[int64]*tiktokWizardState
+
 	scheduleWizardsMu sync.Mutex
 	scheduleWizards   map[int64]*scheduleWizardState
 
@@ -112,6 +124,12 @@ type BotUseCase struct {
 	// imageWizards holds in-progress "Generate from examples"/"Edit image"
 	// conversations (collecting photos, then a prompt) keyed by chat ID.
 	imageWizards map[int64]*imageWizardState
+
+	standaloneImageWizardsMu sync.Mutex
+	// standaloneImageWizards holds in-progress "Generate Image" (detached,
+	// text-prompt-only, not tied to a post draft) conversations keyed by
+	// chat ID.
+	standaloneImageWizards map[int64]*standaloneImageWizardState
 
 	standaloneVideoWizardsMu sync.Mutex
 	standaloneVideoWizards   map[int64]*standaloneVideoWizardState
@@ -121,6 +139,31 @@ type BotUseCase struct {
 
 	postMediaUploadWizardsMu sync.Mutex
 	postMediaUploadWizards   map[int64]*postMediaUploadWizardState
+
+	// syncAsyncMediaGeneration forces runAsync to execute synchronously
+	// instead of spawning a goroutine. It exists purely so unit tests can
+	// assert on the outcome of image/video generation without needing to
+	// poll/sleep for a background goroutine to finish; production code
+	// always leaves this false so the Telegram long-poll loop is never
+	// blocked on ports.ImageProvider/ports.VideoProvider calls (see
+	// runAsync).
+	syncAsyncMediaGeneration bool
+}
+
+// runAsync runs fn on a new goroutine, unless syncAsyncMediaGeneration is
+// set (test-only), in which case it runs fn synchronously. It is used to
+// wrap every long-running ports.ImageProvider.GenerateImage/EditImage and
+// ports.VideoProvider.GenerateVideo call so the Telegram handler that
+// triggered it can return immediately (its own "⏳ Generating..." message
+// already sent) and the long-polling cycle completes, keeping the bot
+// responsive to other commands while media generates in the background.
+// The result/error is later pushed to the chat via u.tg from inside fn.
+func (u *BotUseCase) runAsync(fn func()) {
+	if u.syncAsyncMediaGeneration {
+		fn()
+		return
+	}
+	go fn()
 }
 
 func NewBotUseCase(
@@ -132,39 +175,43 @@ func NewBotUseCase(
 	llm ports.LLMProvider,
 	postDrafts ports.PostDraftRepository,
 	imageProviders map[string]ports.ImageProvider,
+	imageProviderDisplayName string,
 	generatedImages ports.GeneratedImageRepository,
 	imageStore *imagestore.Store,
 	videoProviders map[string]ports.VideoProvider,
 	generatedVideos ports.GeneratedVideoRepository,
 	videoStore *imagestore.Store,
-	publisher ports.SocialPublisher,
+	publishers map[string]ports.SocialPublisher,
 	objectStorage ports.ObjectStorage,
 	jobs ports.JobEnqueuer,
 ) *BotUseCase {
 	return &BotUseCase{
-		tg:              tg,
-		health:          health,
-		users:           users,
-		messages:        messages,
-		clients:         clients,
-		wizards:         make(map[int64]*clientWizardState),
-		llm:             llm,
-		postDrafts:      postDrafts,
-		imageProviders:  imageProviders,
-		generatedImages: generatedImages,
-		imageStore:      imageStore,
-		videoProviders:  videoProviders,
-		generatedVideos: generatedVideos,
-		videoStore:      videoStore,
-		publisher:       publisher,
-		objectStorage:   objectStorage,
-		jobs:            jobs,
-		postWizards:     make(map[int64]*postWizardState),
-		postIdeas:       make(map[int64]*generatedPostIdeasState),
+		tg:                       tg,
+		health:                   health,
+		users:                    users,
+		messages:                 messages,
+		clients:                  clients,
+		wizards:                  make(map[int64]*clientWizardState),
+		llm:                      llm,
+		postDrafts:               postDrafts,
+		imageProviders:           imageProviders,
+		imageProviderDisplayName: imageProviderDisplayName,
+		generatedImages:          generatedImages,
+		imageStore:               imageStore,
+		videoProviders:           videoProviders,
+		generatedVideos:          generatedVideos,
+		videoStore:               videoStore,
+		publishers:               publishers,
+		objectStorage:            objectStorage,
+		jobs:                     jobs,
+		postWizards:              make(map[int64]*postWizardState),
+		postIdeas:                make(map[int64]*generatedPostIdeasState),
 
 		instagramWizards:       make(map[int64]*instagramWizardState),
+		tiktokWizards:          make(map[int64]*tiktokWizardState),
 		scheduleWizards:        make(map[int64]*scheduleWizardState),
 		imageWizards:           make(map[int64]*imageWizardState),
+		standaloneImageWizards: make(map[int64]*standaloneImageWizardState),
 		standaloneVideoWizards: make(map[int64]*standaloneVideoWizardState),
 		imageToVideoWizards:    make(map[int64]*imageToVideoWizardState),
 		postMediaUploadWizards: make(map[int64]*postMediaUploadWizardState),

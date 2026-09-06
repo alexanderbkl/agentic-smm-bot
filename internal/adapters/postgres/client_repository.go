@@ -123,6 +123,33 @@ func (r *ClientRepository) UpdateInstagramCredentials(ctx context.Context, id in
 	return nil
 }
 
+// UpdateTikTokCredentials persists the TikTok Content Posting API
+// credentials (open_id, access token, and optional expiry) used to
+// publish on behalf of the client, mirroring
+// UpdateInstagramCredentials.
+func (r *ClientRepository) UpdateTikTokCredentials(ctx context.Context, id int64, openID string, accessToken string, expiresAt *time.Time) error {
+	c := r.q.Client
+	assigns := []field.AssignExpr{
+		c.TikTokOpenID.Value(openID),
+		c.TikTokAccessToken.Value(accessToken),
+	}
+	if expiresAt != nil {
+		assigns = append(assigns, c.TikTokTokenExpiresAt.Value(*expiresAt))
+	} else {
+		assigns = append(assigns, c.TikTokTokenExpiresAt.Null())
+	}
+
+	result, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(assigns...)
+	if err != nil {
+		return fmt.Errorf("update client tiktok credentials: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrClientNotFound
+	}
+
+	return nil
+}
+
 func toDomainClient(m *model.Client) *domain.Client {
 	return &domain.Client{
 		ID:                      m.ID,
@@ -136,6 +163,9 @@ func toDomainClient(m *model.Client) *domain.Client {
 		InstagramAccountID:      m.InstagramAccountID,
 		InstagramAccessToken:    m.InstagramAccessToken,
 		InstagramTokenExpiresAt: m.InstagramTokenExpiresAt,
+		TikTokOpenID:            m.TikTokOpenID,
+		TikTokAccessToken:       m.TikTokAccessToken,
+		TikTokTokenExpiresAt:    m.TikTokTokenExpiresAt,
 		CreatedAt:               m.CreatedAt,
 		UpdatedAt:               m.UpdatedAt,
 	}

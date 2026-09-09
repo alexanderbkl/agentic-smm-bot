@@ -1,0 +1,712 @@
+package application
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"database/sql"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+)
+
+// ErrForbidden is returned by WebUseCase methods when the authenticated
+// user does not own the resource they're trying to access (e.g. a client
+// or post draft belonging to a different Telegram user), so the HTTP
+// handler can map it to a 403 instead of leaking a 404/500.
+var ErrForbidden = errors.New("forbidden")
+
+// WebUseCase implements the same business rules as BotUseCase (client
+// management, LLM content generation, image/video generation, publishing)
+// but as a stateless driving adapter for internal/adapters/httpapi instead
+// of Telegram's chat-based wizards: every method takes the authenticated
+// user's ID plus a plain request payload and returns a plain result,
+// leaving all HTTP/JSON concerns to the httpapi package.
+type WebUseCase struct {
+	users      ports.UserRepository
+	clients    ports.ClientRepository
+	llm        ports.LLMProvider
+	postDrafts ports.PostDraftRepository
+
+	imageProviders  map[string]ports.ImageProvider
+	generatedImages ports.GeneratedImageRepository
+	imageStore      *imagestore.Store
+
+	videoProviders  map[string]ports.VideoProvider
+	generatedVideos ports.GeneratedVideoRepository
+	videoStore      *imagestore.Store
+
+	publishers    map[string]ports.SocialPublisher
+	objectStorage ports.ObjectStorage
+	jobs          ports.JobEnqueuer
+
+	loginTokens ports.LoginTokenRepository
+}
+
+func NewWebUseCase(
+	users ports.UserRepository,
+	clients ports.ClientRepository,
+	llm ports.LLMProvider,
+	postDrafts ports.PostDraftRepository,
+	imageProviders map[string]ports.ImageProvider,
+	generatedImages ports.GeneratedImageRepository,
+	imageStore *imagestore.Store,
+	videoProviders map[string]ports.VideoProvider,
+	generatedVideos ports.GeneratedVideoRepository,
+	videoStore *imagestore.Store,
+	publishers map[string]ports.SocialPublisher,
+	objectStorage ports.ObjectStorage,
+	jobs ports.JobEnqueuer,
+	loginTokens ports.LoginTokenRepository,
+) *WebUseCase {
+	return &WebUseCase{
+		users:           users,
+		clients:         clients,
+		llm:             llm,
+		postDrafts:      postDrafts,
+		imageProviders:  imageProviders,
+		generatedImages: generatedImages,
+		imageStore:      imageStore,
+		videoProviders:  videoProviders,
+		generatedVideos: generatedVideos,
+		videoStore:      videoStore,
+		publishers:      publishers,
+		objectStorage:   objectStorage,
+		jobs:            jobs,
+		loginTokens:     loginTokens,
+	}
+}
+
+// GenerateOpaqueToken returns a URL-safe random token suitable for a
+// one-time Web UI login link (see domain.LoginToken), shared by
+// BotUseCase.HandleWebLoginButton (which creates the token) and this
+// package's login exchange flow (which redeems it).
+func GenerateOpaqueToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate random token: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// ExchangeLoginToken redeems a one-time Web UI login token minted by
+// BotUseCase.HandleWebLoginButton, returning the Telegram user it belongs
+// to. The token is marked used atomically with the validity check so it
+// cannot be replayed.
+func (w *WebUseCase) ExchangeLoginToken(ctx context.Context, tokenStr string) (*domain.User, error) {
+	tokenStr = strings.TrimSpace(tokenStr)
+	if tokenStr == "" {
+		return nil, fmt.Errorf("%w: token is required", ErrForbidden)
+	}
+
+	token, err := w.loginTokens.FindByToken(ctx, tokenStr)
+	if err != nil {
+		return nil, err
+	}
+	if !token.IsValid(time.Now()) {
+		if token.UsedAt != nil {
+			return nil, domain.ErrLoginTokenUsed
+		}
+		return nil, domain.ErrLoginTokenExpired
+	}
+
+	if err := w.loginTokens.MarkUsed(ctx, token.ID); err != nil {
+		return nil, fmt.Errorf("mark login token used: %w", err)
+	}
+
+	user, err := w.users.FindByID(ctx, token.UserID)
+	if err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+// --- Clients ---------------------------------------------------------
+
+// ClientInput carries the client onboarding wizard fields (Name →
+// Material → Goals → Platform → Language) submitted via the web UI's
+// multi-step modal.
+type ClientInput struct {
+	Name     string
+	Material string
+	Goals    string
+	Platform string
+	Language string
+}
+
+func (w *WebUseCase) ListClients(ctx context.Context, userID int64) ([]domain.Client, error) {
+	return w.clients.ListByUserID(ctx, userID)
+}
+
+func (w *WebUseCase) CreateClient(ctx context.Context, userID int64, in ClientInput) (*domain.Client, error) {
+	client := &domain.Client{
+		UserID:   userID,
+		Name:     strings.TrimSpace(in.Name),
+		Material: strings.TrimSpace(in.Material),
+		Goals:    strings.TrimSpace(in.Goals),
+		Platform: strings.TrimSpace(in.Platform),
+		Language: strings.TrimSpace(in.Language),
+		Status:   domain.ClientStatusActive,
+	}
+	if err := w.clients.Create(ctx, client); err != nil {
+		return nil, fmt.Errorf("create client: %w", err)
+	}
+	return client, nil
+}
+
+func (w *WebUseCase) GetClient(ctx context.Context, userID, clientID int64) (*domain.Client, error) {
+	return w.loadOwnedClient(ctx, userID, clientID)
+}
+
+func (w *WebUseCase) UpdateClient(ctx context.Context, userID, clientID int64, in ClientInput) (*domain.Client, error) {
+	client, err := w.loadOwnedClient(ctx, userID, clientID)
+	if err != nil {
+		return nil, err
+	}
+
+	if v := strings.TrimSpace(in.Name); v != "" {
+		client.Name = v
+	}
+	if v := strings.TrimSpace(in.Material); v != "" {
+		client.Material = v
+	}
+	if v := strings.TrimSpace(in.Goals); v != "" {
+		client.Goals = v
+	}
+	if v := strings.TrimSpace(in.Platform); v != "" {
+		client.Platform = v
+	}
+	if v := strings.TrimSpace(in.Language); v != "" {
+		client.Language = v
+	}
+
+	if err := w.clients.Update(ctx, client); err != nil {
+		return nil, fmt.Errorf("update client: %w", err)
+	}
+	return client, nil
+}
+
+func (w *WebUseCase) DeleteClient(ctx context.Context, userID, clientID int64) error {
+	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
+		return err
+	}
+	return w.clients.Delete(ctx, clientID)
+}
+
+// loadOwnedClient fetches clientID and verifies it belongs to userID,
+// returning ErrForbidden if it belongs to someone else (rather than
+// leaking whether the client ID exists at all to other users).
+func (w *WebUseCase) loadOwnedClient(ctx context.Context, userID, clientID int64) (*domain.Client, error) {
+	client, err := w.clients.FindByID(ctx, clientID)
+	if err != nil {
+		return nil, err
+	}
+	if client.UserID != userID {
+		return nil, ErrForbidden
+	}
+	return client, nil
+}
+
+// --- LLM content engine ------------------------------------------------
+
+// GeneratePostIdeas mirrors the "Create Post" wizard: it calls the
+// configured ports.LLMProvider with clientID's system prompt plus topic,
+// returning the 3 caption/hashtags/image-prompt variations rendered as
+// distinct AI message blocks by the web UI.
+func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int64, topic string, lang string) ([3]ports.PostVariation, error) {
+	var zero [3]ports.PostVariation
+	client, err := w.loadOwnedClient(ctx, userID, clientID)
+	if err != nil {
+		return zero, err
+	}
+
+	ideas, err := w.llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
+		ClientSystemPrompt: buildClientSystemPrompt(*client),
+		UserTopic:          strings.TrimSpace(topic),
+		Lang:               lang,
+	})
+	if err != nil {
+		return zero, fmt.Errorf("generate post ideas: %w", err)
+	}
+	return ideas.Variations, nil
+}
+
+// --- Post drafts ---------------------------------------------------------
+
+func (w *WebUseCase) SaveDraft(ctx context.Context, userID, clientID int64, variationIndex int, variation ports.PostVariation) (*domain.PostDraft, error) {
+	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
+		return nil, err
+	}
+
+	draft := &domain.PostDraft{
+		ClientID:    clientID,
+		UserID:      userID,
+		Variation:   variationIndex,
+		Caption:     variation.Caption,
+		Hashtags:    strings.Join(variation.Hashtags, " "),
+		ImagePrompt: variation.ImagePrompt,
+		Status:      domain.PostDraftStatusDraft,
+	}
+	if err := w.postDrafts.Create(ctx, draft); err != nil {
+		return nil, fmt.Errorf("create draft: %w", err)
+	}
+	return draft, nil
+}
+
+func (w *WebUseCase) ListDrafts(ctx context.Context, userID, clientID int64) ([]domain.PostDraft, error) {
+	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
+		return nil, err
+	}
+	return w.postDrafts.ListByClientID(ctx, clientID)
+}
+
+func (w *WebUseCase) loadOwnedDraft(ctx context.Context, userID, draftID int64) (*domain.PostDraft, error) {
+	draft, err := w.postDrafts.FindByID(ctx, draftID)
+	if err != nil {
+		return nil, err
+	}
+	if draft.UserID != userID {
+		return nil, ErrForbidden
+	}
+	return draft, nil
+}
+
+func (w *WebUseCase) GetDraft(ctx context.Context, userID, draftID int64) (*domain.PostDraft, error) {
+	return w.loadOwnedDraft(ctx, userID, draftID)
+}
+
+func (w *WebUseCase) DeleteDraft(ctx context.Context, userID, draftID int64) error {
+	if _, err := w.loadOwnedDraft(ctx, userID, draftID); err != nil {
+		return err
+	}
+	return w.postDrafts.Delete(ctx, draftID)
+}
+
+// ErrPublishMissingMedia is returned by PublishDraft when the draft has no
+// attached image/video to publish, or (for TikTok specifically) no video.
+var ErrPublishMissingMedia = errors.New("post draft has no media to publish")
+
+// ErrPublishNotConfigured is returned by PublishDraft when platform isn't
+// configured (no ports.SocialPublisher wired) or the client is missing
+// credentials for it.
+var ErrPublishNotConfigured = errors.New("publishing not configured for this platform/client")
+
+// PublishDraft publishes a saved post draft to Instagram or TikTok,
+// mirroring BotUseCase.publishPostDraft: it resolves a publicly reachable
+// media URL (via ports.ObjectStorage), calls the platform's
+// ports.SocialPublisher, and marks the draft published.
+func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, platform string) (publishedMediaID string, err error) {
+	draft, err := w.loadOwnedDraft(ctx, userID, draftID)
+	if err != nil {
+		return "", err
+	}
+	if draft.Status == domain.PostDraftStatusPublished {
+		return "", fmt.Errorf("post draft already published")
+	}
+
+	client, err := w.clients.FindByID(ctx, draft.ClientID)
+	if err != nil {
+		return "", err
+	}
+
+	switch platform {
+	case ports.PublisherTikTok:
+		if !client.HasTikTokCredentials() {
+			return "", ErrPublishNotConfigured
+		}
+	default:
+		platform = ports.PublisherInstagram
+		if !client.HasInstagramCredentials() {
+			return "", ErrPublishNotConfigured
+		}
+	}
+
+	publisher := w.publishers[platform]
+	if publisher == nil {
+		return "", ErrPublishNotConfigured
+	}
+
+	videos, err := w.generatedVideos.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		return "", fmt.Errorf("list videos for post draft: %w", err)
+	}
+	images, err := w.generatedImages.ListByPostDraftID(ctx, draft.ID)
+	if err != nil {
+		return "", fmt.Errorf("list images for post draft: %w", err)
+	}
+	if len(videos) == 0 && len(images) == 0 {
+		return "", ErrPublishMissingMedia
+	}
+	if platform == ports.PublisherTikTok && len(videos) == 0 {
+		return "", ErrPublishMissingMedia
+	}
+
+	opts := ports.PublishOptions{}
+	if len(videos) > 0 {
+		videoURL, err := w.resolvePublicVideoURL(ctx, videos[0])
+		if err != nil {
+			return "", fmt.Errorf("resolve public video url: %w", err)
+		}
+		opts.VideoURL = videoURL
+	} else {
+		imageURL, err := w.resolvePublicImageURL(ctx, images[0])
+		if err != nil {
+			return "", fmt.Errorf("resolve public image url: %w", err)
+		}
+		opts.ImageURL = imageURL
+	}
+
+	caption := strings.TrimSpace(draft.Caption)
+	if hashtags := strings.TrimSpace(draft.Hashtags); hashtags != "" {
+		caption = caption + "\n\n" + hashtags
+	}
+	opts.Caption = caption
+
+	mediaID, err := publisher.PublishPost(ctx, client, opts)
+	if err != nil {
+		return "", fmt.Errorf("publish post to %s: %w", platform, err)
+	}
+
+	if err := w.postDrafts.UpdateStatus(ctx, draft.ID, domain.PostDraftStatusPublished); err != nil {
+		return "", fmt.Errorf("update post draft status: %w", err)
+	}
+	return mediaID, nil
+}
+
+// ScheduleDraft queues a saved post draft for later publishing via the
+// background job queue, notifying chatID (the user's Telegram private
+// chat, whose ID equals their Telegram user ID) once the job runs.
+func (w *WebUseCase) ScheduleDraft(ctx context.Context, userID, draftID int64, scheduledAt time.Time, chatID int64) error {
+	if _, err := w.loadOwnedDraft(ctx, userID, draftID); err != nil {
+		return err
+	}
+	if w.jobs == nil {
+		return fmt.Errorf("scheduling not configured: no job queue adapter wired")
+	}
+	if !scheduledAt.After(time.Now().UTC()) {
+		return fmt.Errorf("scheduled_at must be in the future")
+	}
+
+	return w.postDrafts.Schedule(ctx, draftID, scheduledAt, chatID, func(ctx context.Context, tx *sql.Tx) (int64, error) {
+		return w.jobs.EnqueuePublishPost(ctx, tx, draftID, chatID, scheduledAt)
+	})
+}
+
+// --- Images --------------------------------------------------------------
+
+// defaultImageProvider picks ports.ImageProviderDALLE if configured,
+// otherwise any single configured provider (deterministically, by name),
+// mirroring the web UI's single generic "🎨 Generate Image" action (unlike
+// Telegram, which offers one button per configured provider).
+func defaultImageProvider(providers map[string]ports.ImageProvider) ports.ImageProvider {
+	if p, ok := providers[ports.ImageProviderDALLE]; ok {
+		return p
+	}
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if len(names) == 0 {
+		return nil
+	}
+	return providers[names[0]]
+}
+
+// GenerateImage creates a domain.GeneratedImage row in
+// domain.ImageStatusGenerating up front and kicks off the actual
+// ports.ImageProvider call on a background goroutine, so the HTTP handler
+// can return immediately with the row's ID for the client to poll via
+// GetImage, mirroring how fal.ai's Wan 2.5 video generation is polled
+// below (image generation is normally fast, but the same async contract
+// keeps the web API's media endpoints consistent).
+func (w *WebUseCase) GenerateImage(ctx context.Context, userID, clientID int64, prompt string, variationIndex int, lang string) (*domain.GeneratedImage, error) {
+	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
+		return nil, err
+	}
+	provider := defaultImageProvider(w.imageProviders)
+	if provider == nil {
+		return nil, fmt.Errorf("no image provider configured")
+	}
+
+	record := &domain.GeneratedImage{
+		ClientID:       clientID,
+		UserID:         userID,
+		VariationIndex: variationIndex,
+		Provider:       provider.Name(),
+		Prompt:         prompt,
+		Status:         domain.ImageStatusGenerating,
+	}
+	if err := w.generatedImages.Create(ctx, record); err != nil {
+		return nil, fmt.Errorf("create generated image: %w", err)
+	}
+
+	go w.generateImageAsync(context.WithoutCancel(ctx), record.ID, provider, prompt, lang)
+
+	return record, nil
+}
+
+func (w *WebUseCase) generateImageAsync(ctx context.Context, imageID int64, provider ports.ImageProvider, prompt, lang string) {
+	asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{Prompt: prompt, Lang: lang})
+	if err != nil {
+		_ = w.generatedImages.UpdateResult(ctx, imageID, "", nil, domain.ImageStatusFailed)
+		return
+	}
+
+	absPath, err := w.imageStore.Save(asset.Data, asset.Extension)
+	if err != nil {
+		_ = w.generatedImages.UpdateResult(ctx, imageID, "", nil, domain.ImageStatusFailed)
+		return
+	}
+
+	_ = w.generatedImages.UpdateResult(ctx, imageID, absPath, asset.CostUSD, domain.ImageStatusCached)
+}
+
+func (w *WebUseCase) ListImages(ctx context.Context, userID, clientID int64) ([]domain.GeneratedImage, error) {
+	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
+		return nil, err
+	}
+	return w.generatedImages.ListByClientID(ctx, clientID)
+}
+
+func (w *WebUseCase) loadOwnedImage(ctx context.Context, userID, imageID int64) (*domain.GeneratedImage, error) {
+	img, err := w.generatedImages.FindByID(ctx, imageID)
+	if err != nil {
+		return nil, err
+	}
+	if img.UserID != userID {
+		return nil, ErrForbidden
+	}
+	return img, nil
+}
+
+func (w *WebUseCase) GetImage(ctx context.Context, userID, imageID int64) (*domain.GeneratedImage, error) {
+	return w.loadOwnedImage(ctx, userID, imageID)
+}
+
+// KeepImage attaches a generated image to an already-saved post draft
+// (the web UI's 💾 Keep action), mirroring GeneratedImageRepository's
+// AttachToPostDraft semantics used by the Telegram bot.
+func (w *WebUseCase) KeepImage(ctx context.Context, userID, imageID, postDraftID int64) error {
+	if _, err := w.loadOwnedImage(ctx, userID, imageID); err != nil {
+		return err
+	}
+	if _, err := w.loadOwnedDraft(ctx, userID, postDraftID); err != nil {
+		return err
+	}
+	return w.generatedImages.AttachToPostDraft(ctx, imageID, postDraftID)
+}
+
+// DiscardImage deletes a generated image's DB row and its on-disk file
+// (the web UI's 🚫 Discard action).
+func (w *WebUseCase) DiscardImage(ctx context.Context, userID, imageID int64) error {
+	img, err := w.loadOwnedImage(ctx, userID, imageID)
+	if err != nil {
+		return err
+	}
+	if err := w.generatedImages.Delete(ctx, imageID); err != nil {
+		return err
+	}
+	if img.FilePath != "" {
+		_ = imagestore.Delete(img.FilePath)
+	}
+	return nil
+}
+
+// --- Videos ----------------------------------------------------------
+
+// GenerateVideo kicks off image-to-video generation from a previously
+// generated (and still-owned) image, mirroring
+// BotUseCase.generateVideoAsync. fal.ai's Wan 2.5 queue API has no
+// webhook, so the row is created in domain.VideoStatusGenerating and the
+// VideoProvider call (which itself polls fal.ai synchronously for up to
+// ~3 minutes) runs on a background goroutine; the web UI polls GetVideo
+// until the status changes.
+func (w *WebUseCase) GenerateVideo(ctx context.Context, userID, imageID int64, lang string) (*domain.GeneratedVideo, error) {
+	img, err := w.loadOwnedImage(ctx, userID, imageID)
+	if err != nil {
+		return nil, err
+	}
+
+	provider, ok := w.videoProviders[ports.VideoProviderWan25]
+	if !ok || provider == nil {
+		return nil, fmt.Errorf("no video provider configured")
+	}
+
+	imageURL, err := w.resolvePublicImageURL(ctx, *img)
+	if err != nil {
+		return nil, err
+	}
+
+	record := &domain.GeneratedVideo{
+		ClientID:         img.ClientID,
+		UserID:           userID,
+		GeneratedImageID: &img.ID,
+		VariationIndex:   img.VariationIndex,
+		Provider:         provider.Name(),
+		Prompt:           ports.DefaultMotionPrompt,
+		Status:           domain.VideoStatusGenerating,
+	}
+	if err := w.generatedVideos.Create(ctx, record); err != nil {
+		return nil, fmt.Errorf("create generated video: %w", err)
+	}
+
+	go w.generateVideoAsync(context.WithoutCancel(ctx), record.ID, provider, imageURL, lang)
+
+	return record, nil
+}
+
+func (w *WebUseCase) generateVideoAsync(ctx context.Context, videoID int64, provider ports.VideoProvider, imageURL, lang string) {
+	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
+		Prompt:   ports.DefaultMotionPrompt,
+		ImageURL: imageURL,
+		Lang:     lang,
+	})
+	if err != nil {
+		_ = w.generatedVideos.UpdateResult(ctx, videoID, "", nil, domain.VideoStatusFailed)
+		return
+	}
+
+	absPath, err := w.videoStore.Save(asset.Data, asset.Extension)
+	if err != nil {
+		_ = w.generatedVideos.UpdateResult(ctx, videoID, "", nil, domain.VideoStatusFailed)
+		return
+	}
+
+	_ = w.generatedVideos.UpdateResult(ctx, videoID, absPath, asset.CostUSD, domain.VideoStatusCached)
+}
+
+func (w *WebUseCase) ListVideos(ctx context.Context, userID, clientID int64) ([]domain.GeneratedVideo, error) {
+	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
+		return nil, err
+	}
+	return w.generatedVideos.ListByClientID(ctx, clientID)
+}
+
+func (w *WebUseCase) loadOwnedVideo(ctx context.Context, userID, videoID int64) (*domain.GeneratedVideo, error) {
+	vid, err := w.generatedVideos.FindByID(ctx, videoID)
+	if err != nil {
+		return nil, err
+	}
+	if vid.UserID != userID {
+		return nil, ErrForbidden
+	}
+	return vid, nil
+}
+
+func (w *WebUseCase) GetVideo(ctx context.Context, userID, videoID int64) (*domain.GeneratedVideo, error) {
+	return w.loadOwnedVideo(ctx, userID, videoID)
+}
+
+func (w *WebUseCase) KeepVideo(ctx context.Context, userID, videoID, postDraftID int64) error {
+	if _, err := w.loadOwnedVideo(ctx, userID, videoID); err != nil {
+		return err
+	}
+	if _, err := w.loadOwnedDraft(ctx, userID, postDraftID); err != nil {
+		return err
+	}
+	return w.generatedVideos.AttachToPostDraft(ctx, videoID, postDraftID)
+}
+
+func (w *WebUseCase) DiscardVideo(ctx context.Context, userID, videoID int64) error {
+	vid, err := w.loadOwnedVideo(ctx, userID, videoID)
+	if err != nil {
+		return err
+	}
+	if err := w.generatedVideos.Delete(ctx, videoID); err != nil {
+		return err
+	}
+	if vid.FilePath != "" {
+		_ = imagestore.Delete(vid.FilePath)
+	}
+	return nil
+}
+
+// --- Media file access -------------------------------------------------
+
+// OpenImageFile returns the absolute on-disk path and content type for a
+// generated image owned by userID, for internal/adapters/httpapi's
+// GET /api/v1/media/images/{id} handler to stream.
+func (w *WebUseCase) OpenImageFile(ctx context.Context, userID, imageID int64) (path string, contentType string, err error) {
+	img, err := w.loadOwnedImage(ctx, userID, imageID)
+	if err != nil {
+		return "", "", err
+	}
+	if img.FilePath == "" {
+		return "", "", fmt.Errorf("image not ready")
+	}
+	return img.FilePath, contentTypeForExt(filepath.Ext(img.FilePath), "image/png"), nil
+}
+
+// OpenVideoFile mirrors OpenImageFile for generated videos.
+func (w *WebUseCase) OpenVideoFile(ctx context.Context, userID, videoID int64) (path string, contentType string, err error) {
+	vid, err := w.loadOwnedVideo(ctx, userID, videoID)
+	if err != nil {
+		return "", "", err
+	}
+	if vid.FilePath == "" {
+		return "", "", fmt.Errorf("video not ready")
+	}
+	return vid.FilePath, contentTypeForExt(filepath.Ext(vid.FilePath), "video/mp4"), nil
+}
+
+func contentTypeForExt(ext, fallback string) string {
+	switch strings.ToLower(ext) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".png":
+		return "image/png"
+	case ".mov":
+		return "video/quicktime"
+	case ".webm":
+		return "video/webm"
+	case ".mp4":
+		return "video/mp4"
+	default:
+		return fallback
+	}
+}
+
+// resolvePublicImageURL mirrors BotUseCase.resolvePublicImageURL: neither
+// Meta's Graph API nor fal.ai's Wan 2.5 queue API can fetch local file
+// paths, so a ports.ObjectStorage adapter must be configured to produce a
+// publicly reachable HTTPS URL.
+func (w *WebUseCase) resolvePublicImageURL(ctx context.Context, img domain.GeneratedImage) (string, error) {
+	if w.objectStorage == nil {
+		return "", fmt.Errorf("no object storage adapter configured: cannot produce a public URL for a local image; configure S3_BUCKET/S3_PUBLIC_BASE_URL")
+	}
+
+	data, err := os.ReadFile(img.FilePath)
+	if err != nil {
+		return "", fmt.Errorf("read generated image file: %w", err)
+	}
+
+	key := fmt.Sprintf("generated-images/%d/%s", img.ClientID, filepath.Base(img.FilePath))
+	return w.objectStorage.UploadPublic(ctx, key, data, contentTypeForExt(filepath.Ext(img.FilePath), "image/png"))
+}
+
+// resolvePublicVideoURL mirrors resolvePublicImageURL for videos.
+func (w *WebUseCase) resolvePublicVideoURL(ctx context.Context, vid domain.GeneratedVideo) (string, error) {
+	if w.objectStorage == nil {
+		return "", fmt.Errorf("no object storage adapter configured: cannot produce a public URL for a local video; configure S3_BUCKET/S3_PUBLIC_BASE_URL")
+	}
+
+	data, err := os.ReadFile(vid.FilePath)
+	if err != nil {
+		return "", fmt.Errorf("read generated video file: %w", err)
+	}
+
+	key := fmt.Sprintf("generated-videos/%d/%s", vid.ClientID, filepath.Base(vid.FilePath))
+	return w.objectStorage.UploadPublic(ctx, key, data, contentTypeForExt(filepath.Ext(vid.FilePath), "video/mp4"))
+}

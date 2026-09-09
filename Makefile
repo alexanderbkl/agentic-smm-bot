@@ -14,7 +14,7 @@ MIGRATIONS_DIR=database/migrations
 SEEDS_DIR=database/seeds
 GEN_DATABASE_URL ?= $(DATABASE_URL)
 
-.PHONY: deps gen run test migration-up migration-down migration-new seed
+.PHONY: deps gen run run-webapi test migration-up migration-down migration-new seed
 
 deps:
 	go mod tidy
@@ -25,6 +25,9 @@ gen:
 
 run:
 	go run ./cmd/bot
+
+run-webapi:
+	go run ./cmd/webapi
 
 test:
 	go test ./...

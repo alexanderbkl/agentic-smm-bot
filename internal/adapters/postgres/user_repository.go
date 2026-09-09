@@ -33,6 +33,19 @@ func (r *UserRepository) FindByTelegramID(ctx context.Context, telegramID int64)
 	return toDomainUser(found), nil
 }
 
+func (r *UserRepository) FindByID(ctx context.Context, id int64) (*domain.User, error) {
+	u := r.q.User
+	found, err := u.WithContext(ctx).Where(u.ID.Eq(id)).First()
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrUserNotFound
+		}
+		return nil, fmt.Errorf("find user by id: %w", err)
+	}
+
+	return toDomainUser(found), nil
+}
+
 func (r *UserRepository) Create(ctx context.Context, user *domain.User) error {
 	u := r.q.User
 	record := &model.User{

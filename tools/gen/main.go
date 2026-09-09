@@ -101,6 +101,12 @@ func main() {
 			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullablePostDraftSchedulingFields)))
 			continue
 		}
+		if tableName == "web_login_tokens" {
+			// web_login_tokens.used_at is nullable: it's only set once the
+			// one-time Web UI login token has been redeemed.
+			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableWebLoginTokenFields)))
+			continue
+		}
 		tableModels = append(tableModels, g.GenerateModel(tableName))
 	}
 
@@ -118,26 +124,31 @@ func fail(format string, args ...interface{}) {
 }
 
 // nullableInstagramFields renders the clients table's nullable Instagram
-// credential columns as pointer types (instead of gen's default zero-value
-// scalars) so repository code can distinguish "not configured" from a real
-// zero value.
+// and TikTok credential columns as pointer types (instead of gen's default
+// zero-value scalars) so repository code can distinguish "not configured"
+// from a real zero value.
 func nullableInstagramFields(f gen.Field) gen.Field {
 	switch f.ColumnName {
-	case "instagram_account_id", "instagram_access_token":
+	case "instagram_account_id", "instagram_access_token",
+		"tiktok_open_id", "tiktok_access_token":
 		f.Type = "*string"
-	case "instagram_token_expires_at":
+	case "instagram_token_expires_at", "tiktok_token_expires_at":
 		f.Type = "*time.Time"
 	}
 	return f
 }
 
 // nullablePostDraftIDField renders the generated_images table's nullable
-// post_draft_id column as a pointer type (instead of gen's default zero-value
-// int64) so repository code can leave it NULL until the image is attached to
-// a saved post draft.
+// post_draft_id and cost_usd columns as pointer types (instead of gen's
+// default zero-value scalars) so repository code can leave post_draft_id
+// NULL until the image is attached to a saved post draft, and distinguish
+// "cost unknown" from a real $0 cost.
 func nullablePostDraftIDField(f gen.Field) gen.Field {
-	if f.ColumnName == "post_draft_id" {
+	switch f.ColumnName {
+	case "post_draft_id":
 		f.Type = "*int64"
+	case "cost_usd":
+		f.Type = "*float64"
 	}
 	return f
 }
@@ -155,14 +166,27 @@ func nullablePostDraftSchedulingFields(f gen.Field) gen.Field {
 	return f
 }
 
+// nullableWebLoginTokenFields renders the web_login_tokens table's nullable
+// used_at column as a pointer type so repository code can tell "not yet
+// redeemed" apart from a real zero value.
+func nullableWebLoginTokenFields(f gen.Field) gen.Field {
+	if f.ColumnName == "used_at" {
+		f.Type = "*time.Time"
+	}
+	return f
+}
+
 // nullableGeneratedVideoFields renders the generated_videos table's
-// nullable post_draft_id and generated_image_id columns as pointer types so
-// repository code can leave them NULL until the video is attached to a
-// saved post draft, or when its source image has been deleted.
+// nullable post_draft_id, generated_image_id, and cost_usd columns as
+// pointer types so repository code can leave them NULL until the video is
+// attached to a saved post draft, when its source image has been deleted,
+// or when the cost is unknown.
 func nullableGeneratedVideoFields(f gen.Field) gen.Field {
 	switch f.ColumnName {
 	case "post_draft_id", "generated_image_id":
 		f.Type = "*int64"
+	case "cost_usd":
+		f.Type = "*float64"
 	}
 	return f
 }

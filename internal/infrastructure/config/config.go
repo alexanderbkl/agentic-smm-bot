@@ -51,6 +51,21 @@ type Config struct {
 	S3AccessKeyID   string
 	S3SecretKey     string
 	S3UsePathStyle  bool
+
+	// WebUIBaseURL is the origin of the Next.js web frontend (e.g.
+	// "https://app.example.com"), used to build the one-time "Web UI
+	// Login" link sent by BotUseCase.HandleWebLoginButton. Empty disables
+	// the feature (see MenuKeyWebLogin).
+	WebUIBaseURL string
+	// WebAPIPort is the TCP port cmd/webapi listens on.
+	WebAPIPort string
+	// JWTSecret signs/verifies the web frontend's session tokens (see
+	// internal/adapters/auth). Required for cmd/webapi to start.
+	JWTSecret string
+	// WebAPICORSOrigin sets the Access-Control-Allow-Origin the httpapi
+	// layer returns, so the Next.js dev/prod origin can call the API from
+	// a browser. Empty disables CORS headers.
+	WebAPICORSOrigin string
 }
 
 func Load() Config {
@@ -105,6 +120,11 @@ func Load() Config {
 		S3AccessKeyID:   getenv("S3_ACCESS_KEY_ID", ""),
 		S3SecretKey:     getenv("S3_SECRET_ACCESS_KEY", ""),
 		S3UsePathStyle:  mustParseBool(getenv("S3_USE_PATH_STYLE", "false")),
+
+		WebUIBaseURL:     getenv("WEB_UI_BASE_URL", ""),
+		WebAPIPort:       getenv("WEB_API_PORT", "8080"),
+		JWTSecret:        getenv("JWT_SECRET", ""),
+		WebAPICORSOrigin: getenv("WEB_API_CORS_ORIGIN", ""),
 	}
 }
 

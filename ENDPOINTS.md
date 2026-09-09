@@ -54,6 +54,7 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
 |---|---|---|
 | `/start` | `BotUseCase.HandleStart` | Auth & onboarding entry point. Looks up (or creates) the user by `telegram_id`, updates `last_seen`, and replies with a greeting plus the persistent main menu keyboard, all rendered in the user's preferred language. |
 | `/language` | `BotUseCase.HandleLanguageButton` | Shows an inline keyboard listing every supported language (see below). Equivalent to tapping the **🌐 Language** menu button. |
+| `/weblogin` | `BotUseCase.HandleWebLoginButton` | Mints a one-time, 10-minute-lived login token and replies with a link to the Next.js web frontend (`{WEB_UI_BASE_URL}/login?token=...`). Equivalent to tapping the **🌐 Web UI Login** menu button. See [`API.md`](./API.md) for the web REST API this authenticates against. |
 | `/create_post` | `BotUseCase.HandleCreatePostCommand` | Shortcut that delegates to the same client list shown by **My Clients** (`HandleMyClientsButton`), since post creation requires an active client. |
 | `/cancel` | handled inline inside `BotUseCase.HandleWizardText` | Cancels any in-progress "New Client"/"Edit Client" wizard for the current chat and confirms the cancellation. Only meaningful while a client wizard is active. |
 | `/skip` | handled inline inside `BotUseCase.handlePostWizardText` | Sent as the topic reply during the "Create Post" wizard to skip giving a topic and let the LLM pick one freely. |
@@ -69,6 +70,7 @@ Rendered by `mainMenuButtons` after `/start` or a language change, matched via
 | **📋 My Clients** (`menu.my_clients`) | `BotUseCase.HandleMyClientsButton` | Lists the user's clients as an inline keyboard (one button per client, `client_menu:<id>`). If none exist, replies that there are no clients yet. |
 | **📝 Create Post** (`menu.create_post`) | `BotUseCase.HandleCreatePostCommand` | Same as `/create_post`: shows the client list to pick which client to generate content for. |
 | **🌐 Language** (`menu.language`) | `BotUseCase.HandleLanguageButton` | Same as `/language`. |
+| **🌐 Web UI Login** (`menu.web_login`) | `BotUseCase.HandleWebLoginButton` | Same as `/weblogin`. Replies "not configured" if `WEB_UI_BASE_URL` is unset. |
 
 > **Note:** the **☎️ Support** menu button (`menu.support`) is currently rendered as part of the
 > main menu keyboard but has **no dedicated handler** wired in `cmd/bot/main.go`; tapping it falls

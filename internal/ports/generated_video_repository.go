@@ -19,5 +19,12 @@ type GeneratedVideoRepository interface {
 	// AttachToPostDraft marks a video as saved and links it to the given
 	// post draft.
 	AttachToPostDraft(ctx context.Context, id int64, postDraftID int64) error
+	// UpdateResult finalizes a row created up front in
+	// domain.VideoStatusGenerating (see internal/adapters/httpapi, which
+	// generates videos asynchronously and polls fal.ai internally so the
+	// HTTP handler can return immediately), setting the resulting file
+	// path, cost, and terminal status (domain.VideoStatusCached or
+	// domain.VideoStatusFailed) once the VideoProvider call completes.
+	UpdateResult(ctx context.Context, id int64, filePath string, costUSD *float64, status string) error
 	Delete(ctx context.Context, id int64) error
 }

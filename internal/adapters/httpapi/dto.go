@@ -1,0 +1,220 @@
+package httpapi
+
+import (
+	"time"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+)
+
+// --- Auth ------------------------------------------------------------
+
+type authExchangeRequest struct {
+	Token string `json:"token"`
+}
+
+type authExchangeResponse struct {
+	AccessToken string    `json:"access_token"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+// --- Clients -----------------------------------------------------------
+
+type clientDTO struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Material  string    `json:"material"`
+	Goals     string    `json:"goals"`
+	Platform  string    `json:"platform"`
+	Language  string    `json:"language"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func toClientDTO(c domain.Client) clientDTO {
+	return clientDTO{
+		ID:        c.ID,
+		Name:      c.Name,
+		Material:  c.Material,
+		Goals:     c.Goals,
+		Platform:  c.Platform,
+		Language:  c.Language,
+		Status:    c.Status,
+		CreatedAt: c.CreatedAt,
+	}
+}
+
+func toClientDTOs(clients []domain.Client) []clientDTO {
+	out := make([]clientDTO, 0, len(clients))
+	for _, c := range clients {
+		out = append(out, toClientDTO(c))
+	}
+	return out
+}
+
+type clientListResponse struct {
+	Clients []clientDTO `json:"clients"`
+}
+
+type clientRequest struct {
+	Name     string `json:"name"`
+	Material string `json:"material"`
+	Goals    string `json:"goals"`
+	Platform string `json:"platform"`
+	Language string `json:"language"`
+}
+
+func (r clientRequest) toInput() application.ClientInput {
+	return application.ClientInput{
+		Name:     r.Name,
+		Material: r.Material,
+		Goals:    r.Goals,
+		Platform: r.Platform,
+		Language: r.Language,
+	}
+}
+
+// --- LLM content engine -------------------------------------------------
+
+type postIdeasRequest struct {
+	ClientID int64  `json:"client_id"`
+	Topic    string `json:"topic"`
+	Language string `json:"language"`
+}
+
+type postVariationDTO struct {
+	Caption     string   `json:"caption"`
+	Hashtags    []string `json:"hashtags"`
+	ImagePrompt string   `json:"image_prompt,omitempty"`
+}
+
+func toPostVariationDTO(v ports.PostVariation) postVariationDTO {
+	return postVariationDTO{Caption: v.Caption, Hashtags: v.Hashtags, ImagePrompt: v.ImagePrompt}
+}
+
+type postIdeasResponse struct {
+	Variations [3]postVariationDTO `json:"variations"`
+}
+
+// --- Post drafts ---------------------------------------------------------
+
+type postDraftDTO struct {
+	ID          int64      `json:"id"`
+	ClientID    int64      `json:"client_id"`
+	Variation   int        `json:"variation_index"`
+	Caption     string     `json:"caption"`
+	Hashtags    []string   `json:"hashtags"`
+	ImagePrompt string     `json:"image_prompt,omitempty"`
+	Status      string     `json:"status"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+}
+
+func toPostDraftDTO(d domain.PostDraft) postDraftDTO {
+	var hashtags []string
+	if d.Hashtags != "" {
+		hashtags = splitHashtags(d.Hashtags)
+	}
+	return postDraftDTO{
+		ID:          d.ID,
+		ClientID:    d.ClientID,
+		Variation:   d.Variation,
+		Caption:     d.Caption,
+		Hashtags:    hashtags,
+		ImagePrompt: d.ImagePrompt,
+		Status:      d.Status,
+		CreatedAt:   d.CreatedAt,
+		ScheduledAt: d.ScheduledAt,
+	}
+}
+
+func toPostDraftDTOs(drafts []domain.PostDraft) []postDraftDTO {
+	out := make([]postDraftDTO, 0, len(drafts))
+	for _, d := range drafts {
+		out = append(out, toPostDraftDTO(d))
+	}
+	return out
+}
+
+type postListResponse struct {
+	Posts []postDraftDTO `json:"posts"`
+}
+
+type createPostRequest struct {
+	ClientID       int64    `json:"client_id"`
+	VariationIndex int      `json:"variation_index"`
+	Caption        string   `json:"caption"`
+	Hashtags       []string `json:"hashtags"`
+	ImagePrompt    string   `json:"image_prompt,omitempty"`
+}
+
+type publishRequest struct {
+	Platform string `json:"platform"`
+}
+
+type publishResponse struct {
+	MediaID string `json:"media_id"`
+}
+
+type scheduleRequest struct {
+	ScheduledAt time.Time `json:"scheduled_at"`
+}
+
+// --- Images/Videos -------------------------------------------------------
+
+type generateImageRequest struct {
+	ClientID       int64  `json:"client_id"`
+	Prompt         string `json:"prompt"`
+	VariationIndex int    `json:"variation_index"`
+	Language       string `json:"language"`
+}
+
+type mediaDTO struct {
+	ID        int64     `json:"id"`
+	ClientID  int64     `json:"client_id"`
+	Status    string    `json:"status"`
+	URL       *string   `json:"url"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type imageListResponse struct {
+	Images []mediaDTO `json:"images"`
+}
+
+type videoListResponse struct {
+	Videos []mediaDTO `json:"videos"`
+}
+
+type generateVideoRequest struct {
+	ImageID  int64  `json:"image_id"`
+	Language string `json:"language"`
+}
+
+type keepRequest struct {
+	PostDraftID int64 `json:"post_draft_id"`
+}
+
+// splitHashtags splits a space-separated hashtags string (as stored by
+// application.WebUseCase.SaveDraft, mirroring BotUseCase's convention)
+// back into a slice for JSON responses.
+func splitHashtags(s string) []string {
+	var out []string
+	start := -1
+	for i, r := range s {
+		if r == ' ' || r == '\n' || r == '\t' {
+			if start >= 0 {
+				out = append(out, s[start:i])
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		out = append(out, s[start:])
+	}
+	return out
+}

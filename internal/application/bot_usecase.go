@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
@@ -40,9 +41,10 @@ const (
 	MenuKeyCreatePost = "menu.create_post"
 	MenuKeySupport    = "menu.support"
 	MenuKeyLanguage   = "menu.language"
+	MenuKeyWebLogin   = "menu.web_login"
 )
 
-var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage}
+var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin}
 
 // mainMenuButtons renders the persistent reply keyboard labels in lang.
 func mainMenuButtons(lang i18n.Language) []string {
@@ -148,6 +150,17 @@ type BotUseCase struct {
 	// blocked on ports.ImageProvider/ports.VideoProvider calls (see
 	// runAsync).
 	syncAsyncMediaGeneration bool
+
+	// loginTokens issues the one-time tokens used by HandleWebLoginButton
+	// to bridge a Telegram user to an authenticated Web UI session (see
+	// application.WebUseCase.ExchangeLoginToken). Optional: if nil, the
+	// web login button replies that the feature isn't configured.
+	loginTokens ports.LoginTokenRepository
+	// webUIBaseURL is the origin the one-time login link is built against,
+	// e.g. "https://app.example.com" (WEB_UI_BASE_URL). Optional: if
+	// empty, the web login button replies that the feature isn't
+	// configured.
+	webUIBaseURL string
 }
 
 // runAsync runs fn on a new goroutine, unless syncAsyncMediaGeneration is
@@ -184,6 +197,8 @@ func NewBotUseCase(
 	publishers map[string]ports.SocialPublisher,
 	objectStorage ports.ObjectStorage,
 	jobs ports.JobEnqueuer,
+	loginTokens ports.LoginTokenRepository,
+	webUIBaseURL string,
 ) *BotUseCase {
 	return &BotUseCase{
 		tg:                       tg,
@@ -204,6 +219,8 @@ func NewBotUseCase(
 		publishers:               publishers,
 		objectStorage:            objectStorage,
 		jobs:                     jobs,
+		loginTokens:              loginTokens,
+		webUIBaseURL:             webUIBaseURL,
 		postWizards:              make(map[int64]*postWizardState),
 		postIdeas:                make(map[int64]*generatedPostIdeasState),
 
@@ -306,6 +323,40 @@ func (u *BotUseCase) HandleIncomingMessage(ctx context.Context, message domain.U
 	}
 
 	return nil
+}
+
+// HandleWebLoginButton mints a one-time login token (application.
+// GenerateOpaqueToken, persisted via ports.LoginTokenRepository) and
+// replies with a Web UI login link built from webUIBaseURL, letting the
+// user authenticate the web frontend as themselves without a password
+// (see application.WebUseCase.ExchangeLoginToken, which redeems it).
+func (u *BotUseCase) HandleWebLoginButton(ctx context.Context, chatID int64, tgUser TelegramUser) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	if u.loginTokens == nil || u.webUIBaseURL == "" {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "weblogin.not_configured"))
+	}
+
+	tokenStr, err := GenerateOpaqueToken()
+	if err != nil {
+		return fmt.Errorf("generate login token: %w", err)
+	}
+
+	token := &domain.LoginToken{
+		Token:     tokenStr,
+		UserID:    user.ID,
+		ExpiresAt: time.Now().Add(domain.LoginTokenValidity),
+	}
+	if err := u.loginTokens.Create(ctx, token); err != nil {
+		return fmt.Errorf("create login token: %w", err)
+	}
+
+	link := fmt.Sprintf("%s/login?token=%s", strings.TrimRight(u.webUIBaseURL, "/"), tokenStr)
+	return u.tg.SendMessage(chatID, i18n.T(lang, "weblogin.link", link))
 }
 
 func (u *BotUseCase) getOrCreateUser(ctx context.Context, tgUser TelegramUser) (*domain.User, bool, error) {

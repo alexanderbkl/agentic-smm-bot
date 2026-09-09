@@ -116,6 +116,8 @@ func main() {
 		publishers,
 		objectStorage,
 		jobEnqueuer,
+		postgres.NewLoginTokenRepository(db),
+		cfg.WebUIBaseURL,
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -180,6 +182,15 @@ func main() {
 
 			if err := useCase.HandleLanguageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle language failed: %v", err)
+			}
+		case strings.EqualFold(text, "/weblogin"), application.MatchesMenuButton(text, application.MenuKeyWebLogin):
+			if from == nil {
+				log.Printf("handle web login failed: missing sender info")
+				continue
+			}
+
+			if err := useCase.HandleWebLoginButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle web login failed: %v", err)
 			}
 		case application.MatchesMenuButton(text, application.MenuKeyNewClient):
 			if from == nil {

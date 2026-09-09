@@ -1,0 +1,109 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { LoaderCircle, LogIn } from "lucide-react";
+import { useAuth } from "@/contexts/auth-context";
+import { useToast } from "@/contexts/toast-context";
+import { ApiError, publicApiFetch } from "@/lib/api";
+import type { AuthExchangeResponse } from "@/types/api";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { login, isAuthenticated } = useAuth();
+  const { notify } = useToast();
+  const [token, setToken] = useState(searchParams.get("token") ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const queryToken = searchParams.get("token");
+  const autoExchangeStartedRef = useRef(false);
+
+  const exchangeToken = useCallback(async (value: string) => {
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const response = await publicApiFetch<AuthExchangeResponse>("/auth/exchange", {
+        method: "POST",
+        body: JSON.stringify({ token: value }),
+      });
+      login(response.access_token);
+      notify("Login successful.", "success");
+      router.replace("/");
+    } catch (caughtError) {
+      const message =
+        caughtError instanceof ApiError
+          ? caughtError.message
+          : "Token exchange failed. The link may be expired, used, or invalid.";
+      setError(message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [login, notify, router]);
+
+  useEffect(() => {
+    if (!queryToken || isAuthenticated || autoExchangeStartedRef.current) {
+      return;
+    }
+
+    autoExchangeStartedRef.current = true;
+    void exchangeToken(queryToken);
+  }, [exchangeToken, isAuthenticated, queryToken]);
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!token.trim()) {
+      setError("Paste the one-time token from Telegram to continue.");
+      return;
+    }
+
+    await exchangeToken(token.trim());
+  };
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-8 text-foreground">
+      <div className="w-full max-w-lg rounded-[var(--radius)] border border-border bg-sidebar p-8">
+        <p className="text-xs uppercase tracking-[0.2em] text-foreground/50">Agentic SMM</p>
+        <h1 className="mt-3 text-3xl font-semibold">Web UI login</h1>
+        <p className="mt-3 text-sm leading-6 text-foreground/70">
+          Use the Telegram bot&apos;s <span className="font-medium text-foreground">🌐 Web UI Login</span> button to receive a secure one-time login link. If the link opens with a token, we will exchange it automatically.
+        </p>
+
+        <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
+          <label className="block text-sm font-medium text-foreground" htmlFor="token">
+            One-time token
+          </label>
+          <textarea
+            className="min-h-28 w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-3 text-sm text-foreground outline-none transition-colors focus:border-[var(--accent)]"
+            id="token"
+            onChange={(event) => setToken(event.target.value)}
+            placeholder="Paste the token from Telegram"
+            value={token}
+          />
+
+          {error ? (
+            <div className="rounded-[var(--radius-control)] border border-[var(--destructive)] bg-[color-mix(in_srgb,var(--destructive)_10%,var(--bg))] px-4 py-3 text-sm text-[var(--destructive)]">
+              {error}
+            </div>
+          ) : null}
+
+          <button
+            className="inline-flex w-full items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-3 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            disabled={isSubmitting}
+            type="submit"
+          >
+            {isSubmitting ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
+            Exchange token and continue
+          </button>
+        </form>
+
+        <div className="mt-6 rounded-[var(--radius-control)] border border-border bg-background p-4 text-sm text-foreground/65">
+          <p className="font-medium text-foreground">Need a fresh link?</p>
+          <p className="mt-2 leading-6">
+            Return to the Telegram bot, tap <span className="font-medium text-foreground">🌐 Web UI Login</span>, and open the new link right away. Expired, used, or invalid tokens are rejected for safety.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

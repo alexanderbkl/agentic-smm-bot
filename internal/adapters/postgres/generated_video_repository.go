@@ -9,6 +9,7 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/query"
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gen/field"
 	"gorm.io/gorm"
 )
 
@@ -98,6 +99,28 @@ func (r *GeneratedVideoRepository) AttachToPostDraft(ctx context.Context, id int
 			return domain.ErrPostDraftNotFound
 		}
 		return fmt.Errorf("attach generated video to post draft: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrGeneratedVideoNotFound
+	}
+	return nil
+}
+
+func (r *GeneratedVideoRepository) UpdateResult(ctx context.Context, id int64, filePath string, costUSD *float64, status string) error {
+	gv := r.q.GeneratedVideo
+	assigns := []field.AssignExpr{
+		gv.FilePath.Value(filePath),
+		gv.Status.Value(status),
+	}
+	if costUSD != nil {
+		assigns = append(assigns, gv.CostUSD.Value(*costUSD))
+	} else {
+		assigns = append(assigns, gv.CostUSD.Null())
+	}
+
+	result, err := gv.WithContext(ctx).Where(gv.ID.Eq(id)).UpdateSimple(assigns...)
+	if err != nil {
+		return fmt.Errorf("update generated video result: %w", err)
 	}
 	if result.RowsAffected == 0 {
 		return domain.ErrGeneratedVideoNotFound

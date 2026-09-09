@@ -317,6 +317,17 @@ func (f *fakeGeneratedImageRepository) AttachToPostDraft(ctx context.Context, id
 	return nil
 }
 
+func (f *fakeGeneratedImageRepository) UpdateResult(ctx context.Context, id int64, filePath string, costUSD *float64, status string) error {
+	img, ok := f.imagesByID[id]
+	if !ok {
+		return domain.ErrGeneratedImageNotFound
+	}
+	img.FilePath = filePath
+	img.CostUSD = costUSD
+	img.Status = status
+	return nil
+}
+
 func (f *fakeGeneratedImageRepository) Delete(ctx context.Context, id int64) error {
 	if _, ok := f.imagesByID[id]; !ok {
 		return domain.ErrGeneratedImageNotFound
@@ -379,6 +390,17 @@ func (f *fakeGeneratedVideoRepository) AttachToPostDraft(ctx context.Context, id
 	}
 	vid.PostDraftID = &postDraftID
 	vid.Status = domain.VideoStatusSaved
+	return nil
+}
+
+func (f *fakeGeneratedVideoRepository) UpdateResult(ctx context.Context, id int64, filePath string, costUSD *float64, status string) error {
+	vid, ok := f.videosByID[id]
+	if !ok {
+		return domain.ErrGeneratedVideoNotFound
+	}
+	vid.FilePath = filePath
+	vid.CostUSD = costUSD
+	vid.Status = status
 	return nil
 }
 

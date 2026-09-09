@@ -17,6 +17,17 @@ const (
 	// in this state are removed rather than kept around, but the constant
 	// is used transiently while performing the deletion.
 	VideoStatusDiscarded = "discarded"
+	// VideoStatusGenerating marks a row created up front by the web API
+	// (see internal/adapters/httpapi) before the VideoProvider call
+	// completes, since fal.ai's Wan 2.5 generation is long-running (up to
+	// ~3 minutes) and the backend has no webhook to push completion, so
+	// the frontend must poll GET /api/v1/videos/{id} until the status
+	// changes away from "generating".
+	VideoStatusGenerating = "generating"
+	// VideoStatusFailed marks a row whose VideoProvider call errored out,
+	// so the web API can report the failure instead of leaving the
+	// client polling forever.
+	VideoStatusFailed = "failed"
 )
 
 // ErrGeneratedVideoNotFound is returned when a generated video lookup finds

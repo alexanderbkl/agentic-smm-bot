@@ -9,6 +9,7 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/query"
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gen/field"
 	"gorm.io/gorm"
 )
 
@@ -98,6 +99,28 @@ func (r *GeneratedImageRepository) AttachToPostDraft(ctx context.Context, id int
 			return domain.ErrPostDraftNotFound
 		}
 		return fmt.Errorf("attach generated image to post draft: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrGeneratedImageNotFound
+	}
+	return nil
+}
+
+func (r *GeneratedImageRepository) UpdateResult(ctx context.Context, id int64, filePath string, costUSD *float64, status string) error {
+	gi := r.q.GeneratedImage
+	assigns := []field.AssignExpr{
+		gi.FilePath.Value(filePath),
+		gi.Status.Value(status),
+	}
+	if costUSD != nil {
+		assigns = append(assigns, gi.CostUSD.Value(*costUSD))
+	} else {
+		assigns = append(assigns, gi.CostUSD.Null())
+	}
+
+	result, err := gi.WithContext(ctx).Where(gi.ID.Eq(id)).UpdateSimple(assigns...)
+	if err != nil {
+		return fmt.Errorf("update generated image result: %w", err)
 	}
 	if result.RowsAffected == 0 {
 		return domain.ErrGeneratedImageNotFound

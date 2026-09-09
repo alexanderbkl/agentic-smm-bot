@@ -17,6 +17,17 @@ const (
 	// in this state are removed rather than kept around, but the constant
 	// is used transiently while performing the deletion.
 	ImageStatusDiscarded = "discarded"
+	// ImageStatusGenerating marks a row created up front by the web API
+	// (see internal/adapters/httpapi) before the ImageProvider call
+	// completes, so a client polling GET /api/v1/images/{id} can observe
+	// generation in progress. Telegram's synchronous-reply flow doesn't
+	// need this state since it only persists a row once generation
+	// succeeds.
+	ImageStatusGenerating = "generating"
+	// ImageStatusFailed marks a row whose ImageProvider call errored out,
+	// so the web API can report the failure instead of leaving the
+	// client polling forever.
+	ImageStatusFailed = "failed"
 )
 
 // ErrGeneratedImageNotFound is returned when a generated image lookup finds

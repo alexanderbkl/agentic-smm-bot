@@ -19,5 +19,12 @@ type GeneratedImageRepository interface {
 	// AttachToPostDraft marks an image as saved and links it to the given
 	// post draft.
 	AttachToPostDraft(ctx context.Context, id int64, postDraftID int64) error
+	// UpdateResult finalizes a row created up front in
+	// domain.ImageStatusGenerating (see internal/adapters/httpapi, which
+	// generates images asynchronously so the HTTP handler can return
+	// immediately), setting the resulting file path, cost, and terminal
+	// status (domain.ImageStatusCached or domain.ImageStatusFailed) once
+	// the ImageProvider call completes.
+	UpdateResult(ctx context.Context, id int64, filePath string, costUSD *float64, status string) error
 	Delete(ctx context.Context, id int64) error
 }

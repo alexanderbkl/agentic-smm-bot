@@ -25,6 +25,7 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		SchemaMigration: newSchemaMigration(db, opts...),
 		User:            newUser(db, opts...),
 		UserMessage:     newUserMessage(db, opts...),
+		WebLoginToken:   newWebLoginToken(db, opts...),
 	}
 }
 
@@ -39,6 +40,7 @@ type Query struct {
 	SchemaMigration schemaMigration
 	User            user
 	UserMessage     userMessage
+	WebLoginToken   webLoginToken
 }
 
 func (q *Query) Available() bool { return q.db != nil }
@@ -56,6 +58,7 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		SchemaMigration: q.SchemaMigration.clone(db),
 		User:            q.User.clone(db),
 		UserMessage:     q.UserMessage.clone(db),
+		WebLoginToken:   q.WebLoginToken.clone(db),
 	}
 }
 
@@ -78,6 +81,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		SchemaMigration: q.SchemaMigration.replaceDB(db),
 		User:            q.User.replaceDB(db),
 		UserMessage:     q.UserMessage.replaceDB(db),
+		WebLoginToken:   q.WebLoginToken.replaceDB(db),
 	}
 }
 
@@ -90,6 +94,7 @@ type queryCtx struct {
 	SchemaMigration *schemaMigrationDo
 	User            *userDo
 	UserMessage     *userMessageDo
+	WebLoginToken   *webLoginTokenDo
 }
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
@@ -102,6 +107,7 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		SchemaMigration: q.SchemaMigration.WithContext(ctx),
 		User:            q.User.WithContext(ctx),
 		UserMessage:     q.UserMessage.WithContext(ctx),
+		WebLoginToken:   q.WebLoginToken.WithContext(ctx),
 	}
 }
 

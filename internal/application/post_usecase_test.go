@@ -88,6 +88,15 @@ func (f *fakeUserRepository) FindByTelegramID(ctx context.Context, telegramID in
 	return u, nil
 }
 
+func (f *fakeUserRepository) FindByID(ctx context.Context, id int64) (*domain.User, error) {
+	for _, u := range f.usersByTelegramID {
+		if u.ID == id {
+			return u, nil
+		}
+	}
+	return nil, domain.ErrUserNotFound
+}
+
 func (f *fakeUserRepository) Create(ctx context.Context, user *domain.User) error {
 	f.nextID++
 	user.ID = f.nextID
@@ -527,6 +536,8 @@ func newTestBotUseCaseWithPublisher(t *testing.T, publisher ports.SocialPublishe
 		publishers,
 		objectStorage,
 		&fakeJobEnqueuer{},
+		nil,
+		"",
 	)
 	uc.syncAsyncMediaGeneration = true
 
@@ -590,6 +601,8 @@ func newTestBotUseCaseWithImageProvider(t *testing.T) (*BotUseCase, *fakeTelegra
 		nil,
 		nil,
 		&fakeJobEnqueuer{},
+		nil,
+		"",
 	)
 	uc.syncAsyncMediaGeneration = true
 

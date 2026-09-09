@@ -1,0 +1,499 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+)
+
+// --- Auth ------------------------------------------------------------
+
+func (s *Server) handleAuthExchange(w http.ResponseWriter, r *http.Request) {
+	var req authExchangeRequest
+	if err := decodeJSON(r, &req); err != nil || strings.TrimSpace(req.Token) == "" {
+		writeError(w, http.StatusBadRequest, "token is required")
+		return
+	}
+
+	user, err := s.webUseCase.ExchangeLoginToken(r.Context(), req.Token)
+	if err != nil {
+		writeError(w, statusForLoginTokenErr(err), err.Error())
+		return
+	}
+
+	accessToken, expiresAt, err := s.tokens.Issue(user.ID, user.TelegramID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue access token")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, authExchangeResponse{AccessToken: accessToken, ExpiresAt: expiresAt})
+}
+
+func statusForLoginTokenErr(err error) int {
+	switch {
+	case errors.Is(err, domain.ErrLoginTokenNotFound):
+		return http.StatusUnauthorized
+	case errors.Is(err, domain.ErrLoginTokenExpired), errors.Is(err, domain.ErrLoginTokenUsed):
+		return http.StatusUnauthorized
+	case errors.Is(err, application.ErrForbidden):
+		return http.StatusBadRequest
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+// --- Clients -----------------------------------------------------------
+
+func (s *Server) handleListClients(w http.ResponseWriter, r *http.Request, userID int64) {
+	clients, err := s.webUseCase.ListClients(r.Context(), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, clientListResponse{Clients: toClientDTOs(clients)})
+}
+
+func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request, userID int64) {
+	var req clientRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	client, err := s.webUseCase.CreateClient(r.Context(), userID, req.toInput())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, toClientDTO(*client))
+}
+
+func (s *Server) handleGetClient(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid client id")
+		return
+	}
+	client, err := s.webUseCase.GetClient(r.Context(), userID, id)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, toClientDTO(*client))
+}
+
+func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid client id")
+		return
+	}
+	var req clientRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	client, err := s.webUseCase.UpdateClient(r.Context(), userID, id, req.toInput())
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, toClientDTO(*client))
+}
+
+func (s *Server) handleDeleteClient(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid client id")
+		return
+	}
+	if err := s.webUseCase.DeleteClient(r.Context(), userID, id); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- LLM content engine -------------------------------------------------
+
+func (s *Server) handlePostIdeas(w http.ResponseWriter, r *http.Request, userID int64) {
+	var req postIdeasRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.Topic) == "" {
+		writeError(w, http.StatusBadRequest, "topic is required")
+		return
+	}
+
+	variations, err := s.webUseCase.GeneratePostIdeas(r.Context(), userID, req.ClientID, req.Topic, req.Language)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+
+	resp := postIdeasResponse{}
+	for i, v := range variations {
+		resp.Variations[i] = toPostVariationDTO(v)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// --- Post drafts ---------------------------------------------------------
+
+func (s *Server) handleListPosts(w http.ResponseWriter, r *http.Request, userID int64) {
+	clientID, err := queryID(r, "client_id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "client_id query parameter is required")
+		return
+	}
+	drafts, err := s.webUseCase.ListDrafts(r.Context(), userID, clientID)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, postListResponse{Posts: toPostDraftDTOs(drafts)})
+}
+
+func (s *Server) handleCreatePost(w http.ResponseWriter, r *http.Request, userID int64) {
+	var req createPostRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	variation := ports.PostVariation{
+		Caption:     req.Caption,
+		Hashtags:    req.Hashtags,
+		ImagePrompt: req.ImagePrompt,
+	}
+	draft, err := s.webUseCase.SaveDraft(r.Context(), userID, req.ClientID, req.VariationIndex, variation)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, toPostDraftDTO(*draft))
+}
+
+func (s *Server) handleGetPost(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid post id")
+		return
+	}
+	draft, err := s.webUseCase.GetDraft(r.Context(), userID, id)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, toPostDraftDTO(*draft))
+}
+
+func (s *Server) handleDeletePost(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid post id")
+		return
+	}
+	if err := s.webUseCase.DeleteDraft(r.Context(), userID, id); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handlePublishPost(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid post id")
+		return
+	}
+	var req publishRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	mediaID, err := s.webUseCase.PublishDraft(r.Context(), userID, id, req.Platform)
+	if err != nil {
+		writeError(w, statusForPublishErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, publishResponse{MediaID: mediaID})
+}
+
+func (s *Server) handleSchedulePost(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid post id")
+		return
+	}
+	var req scheduleRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	claims := claimsFromContext(r.Context())
+	chatID := userID
+	if claims != nil {
+		chatID = claims.TelegramID
+	}
+
+	if err := s.webUseCase.ScheduleDraft(r.Context(), userID, id, req.ScheduledAt, chatID); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- Images ----------------------------------------------------------
+
+func (s *Server) handleGenerateImage(w http.ResponseWriter, r *http.Request, userID int64) {
+	var req generateImageRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	img, err := s.webUseCase.GenerateImage(r.Context(), userID, req.ClientID, req.Prompt, req.VariationIndex, req.Language)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, s.toMediaDTO(r, "images", img.ID, img.ClientID, img.Status))
+}
+
+func (s *Server) handleListImages(w http.ResponseWriter, r *http.Request, userID int64) {
+	clientID, err := queryID(r, "client_id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "client_id query parameter is required")
+		return
+	}
+	images, err := s.webUseCase.ListImages(r.Context(), userID, clientID)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	out := make([]mediaDTO, 0, len(images))
+	for _, img := range images {
+		out = append(out, s.toMediaDTO(r, "images", img.ID, img.ClientID, img.Status))
+	}
+	writeJSON(w, http.StatusOK, imageListResponse{Images: out})
+}
+
+func (s *Server) handleGetImage(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid image id")
+		return
+	}
+	img, err := s.webUseCase.GetImage(r.Context(), userID, id)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.toMediaDTO(r, "images", img.ID, img.ClientID, img.Status))
+}
+
+func (s *Server) handleKeepImage(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid image id")
+		return
+	}
+	var req keepRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.webUseCase.KeepImage(r.Context(), userID, id, req.PostDraftID); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleDiscardImage(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid image id")
+		return
+	}
+	if err := s.webUseCase.DiscardImage(r.Context(), userID, id); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- Videos ------------------------------------------------------------
+
+func (s *Server) handleGenerateVideo(w http.ResponseWriter, r *http.Request, userID int64) {
+	var req generateVideoRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	vid, err := s.webUseCase.GenerateVideo(r.Context(), userID, req.ImageID, req.Language)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, s.toMediaDTO(r, "videos", vid.ID, vid.ClientID, vid.Status))
+}
+
+func (s *Server) handleListVideos(w http.ResponseWriter, r *http.Request, userID int64) {
+	clientID, err := queryID(r, "client_id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "client_id query parameter is required")
+		return
+	}
+	videos, err := s.webUseCase.ListVideos(r.Context(), userID, clientID)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	out := make([]mediaDTO, 0, len(videos))
+	for _, vid := range videos {
+		out = append(out, s.toMediaDTO(r, "videos", vid.ID, vid.ClientID, vid.Status))
+	}
+	writeJSON(w, http.StatusOK, videoListResponse{Videos: out})
+}
+
+func (s *Server) handleGetVideo(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid video id")
+		return
+	}
+	vid, err := s.webUseCase.GetVideo(r.Context(), userID, id)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.toMediaDTO(r, "videos", vid.ID, vid.ClientID, vid.Status))
+}
+
+func (s *Server) handleKeepVideo(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid video id")
+		return
+	}
+	var req keepRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.webUseCase.KeepVideo(r.Context(), userID, id, req.PostDraftID); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleDiscardVideo(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid video id")
+		return
+	}
+	if err := s.webUseCase.DiscardVideo(r.Context(), userID, id); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- Media streaming -----------------------------------------------------
+
+func (s *Server) handleMediaImage(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid image id")
+		return
+	}
+	path, contentType, err := s.webUseCase.OpenImageFile(r.Context(), userID, id)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	http.ServeFile(w, r, path)
+}
+
+func (s *Server) handleMediaVideo(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid video id")
+		return
+	}
+	path, contentType, err := s.webUseCase.OpenVideoFile(r.Context(), userID, id)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	http.ServeFile(w, r, path)
+}
+
+// toMediaDTO builds a mediaDTO for a generated image/video, resolving URL
+// to an authenticated /api/v1/media/{kind}/{id} link (with the current
+// request's bearer token echoed as an ?access_token= query param, since
+// <img>/<video> tags can't send an Authorization header) once status is no
+// longer "generating"/"failed".
+func (s *Server) toMediaDTO(r *http.Request, kind string, id, clientID int64, status string) mediaDTO {
+	dto := mediaDTO{ID: id, ClientID: clientID, Status: status}
+	if status != domain.ImageStatusGenerating && status != domain.ImageStatusFailed && status != domain.VideoStatusFailed {
+		token := bearerToken(r)
+		url := "/api/v1/media/" + kind + "/" + strconv.FormatInt(id, 10)
+		if token != "" {
+			url += "?access_token=" + token
+		}
+		dto.URL = &url
+	}
+	return dto
+}
+
+// --- helpers ------------------------------------------------------------
+
+func pathID(r *http.Request) (int64, error) {
+	return strconv.ParseInt(r.PathValue("id"), 10, 64)
+}
+
+func queryID(r *http.Request, name string) (int64, error) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return 0, errors.New("missing query parameter: " + name)
+	}
+	return strconv.ParseInt(v, 10, 64)
+}
+
+func statusForOwnedResourceErr(err error) int {
+	switch {
+	case err == nil:
+		return http.StatusOK
+	case errors.Is(err, application.ErrForbidden):
+		return http.StatusForbidden
+	case errors.Is(err, domain.ErrClientNotFound),
+		errors.Is(err, domain.ErrPostDraftNotFound),
+		errors.Is(err, domain.ErrGeneratedImageNotFound),
+		errors.Is(err, domain.ErrGeneratedVideoNotFound):
+		return http.StatusNotFound
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+func statusForPublishErr(err error) int {
+	switch {
+	case errors.Is(err, application.ErrPublishMissingMedia), errors.Is(err, application.ErrPublishNotConfigured):
+		return http.StatusUnprocessableEntity
+	default:
+		return statusForOwnedResourceErr(err)
+	}
+}

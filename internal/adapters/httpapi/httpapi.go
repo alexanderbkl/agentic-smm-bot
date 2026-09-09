@@ -1,0 +1,130 @@
+// Package httpapi is the REST driving adapter for the Next.js web
+// frontend: it exposes application.WebUseCase over HTTP/JSON under
+// /api/v1, authenticated with the JWT issued by internal/adapters/auth
+// after a one-time Telegram login link is redeemed (see
+// application.WebUseCase.ExchangeLoginToken). It is the HTTP counterpart
+// of internal/adapters/telegram, which drives the same business rules
+// (application.BotUseCase) from Telegram updates instead.
+package httpapi
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/auth"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
+)
+
+// Server wires application.WebUseCase and an auth.TokenIssuer into a
+// net/http handler implementing every /api/v1 route described in the
+// repository's web frontend architecture (see the httpapi_test.go /
+// ENDPOINTS.md documentation for the exact request/response contract).
+type Server struct {
+	webUseCase *application.WebUseCase
+	tokens     *auth.TokenIssuer
+	// corsOrigin, when non-empty, is echoed back as
+	// Access-Control-Allow-Origin so the Next.js frontend (served from a
+	// different origin in development) can call these endpoints from a
+	// browser. Empty disables CORS headers entirely.
+	corsOrigin string
+}
+
+// NewServer constructs a Server. corsOrigin may be empty to disable CORS.
+func NewServer(webUseCase *application.WebUseCase, tokens *auth.TokenIssuer, corsOrigin string) *Server {
+	return &Server{webUseCase: webUseCase, tokens: tokens, corsOrigin: corsOrigin}
+}
+
+// Handler returns the fully-routed http.Handler for this Server, ready to
+// be passed to http.Server.Handler (see cmd/webapi/main.go).
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Unauthenticated.
+	mux.HandleFunc("POST /api/v1/auth/exchange", s.handleAuthExchange)
+	mux.HandleFunc("GET /api/v1/healthz", s.handleHealthz)
+
+	// Authenticated JSON API.
+	mux.Handle("GET /api/v1/clients", s.auth(s.handleListClients))
+	mux.Handle("POST /api/v1/clients", s.auth(s.handleCreateClient))
+	mux.Handle("GET /api/v1/clients/{id}", s.auth(s.handleGetClient))
+	mux.Handle("PUT /api/v1/clients/{id}", s.auth(s.handleUpdateClient))
+	mux.Handle("DELETE /api/v1/clients/{id}", s.auth(s.handleDeleteClient))
+
+	mux.Handle("POST /api/v1/llm/post-ideas", s.auth(s.handlePostIdeas))
+
+	mux.Handle("GET /api/v1/posts", s.auth(s.handleListPosts))
+	mux.Handle("POST /api/v1/posts", s.auth(s.handleCreatePost))
+	mux.Handle("GET /api/v1/posts/{id}", s.auth(s.handleGetPost))
+	mux.Handle("DELETE /api/v1/posts/{id}", s.auth(s.handleDeletePost))
+	mux.Handle("POST /api/v1/posts/{id}/publish", s.auth(s.handlePublishPost))
+	mux.Handle("POST /api/v1/posts/{id}/schedule", s.auth(s.handleSchedulePost))
+
+	mux.Handle("POST /api/v1/images", s.auth(s.handleGenerateImage))
+	mux.Handle("GET /api/v1/images", s.auth(s.handleListImages))
+	mux.Handle("GET /api/v1/images/{id}", s.auth(s.handleGetImage))
+	mux.Handle("POST /api/v1/images/{id}/keep", s.auth(s.handleKeepImage))
+	mux.Handle("POST /api/v1/images/{id}/discard", s.auth(s.handleDiscardImage))
+
+	mux.Handle("POST /api/v1/videos", s.auth(s.handleGenerateVideo))
+	mux.Handle("GET /api/v1/videos", s.auth(s.handleListVideos))
+	mux.Handle("GET /api/v1/videos/{id}", s.auth(s.handleGetVideo))
+	mux.Handle("POST /api/v1/videos/{id}/keep", s.auth(s.handleKeepVideo))
+	mux.Handle("POST /api/v1/videos/{id}/discard", s.auth(s.handleDiscardVideo))
+
+	// Authenticated media streaming. auth() also accepts ?access_token=
+	// here since <img>/<video> tags cannot send an Authorization header.
+	mux.Handle("GET /api/v1/media/images/{id}", s.auth(s.handleMediaImage))
+	mux.Handle("GET /api/v1/media/videos/{id}", s.auth(s.handleMediaVideo))
+
+	return s.withCORS(mux)
+}
+
+// withCORS wraps next with permissive-but-scoped CORS headers when
+// corsOrigin is configured, and answers CORS preflight (OPTIONS) requests
+// directly.
+func (s *Server) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.corsOrigin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", s.corsOrigin)
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// --- JSON helpers ---------------------------------------------------------
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if body == nil {
+		return
+	}
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		log.Printf("httpapi: encode response: %v", err)
+	}
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, errorResponse{Error: message})
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	defer r.Body.Close()
+	dec := json.NewDecoder(r.Body)
+	return dec.Decode(dst)
+}

@@ -1,0 +1,163 @@
+// Command webapi runs the REST API that backs the Next.js web frontend
+// (internal/adapters/httpapi), reusing the same Postgres-backed adapters
+// and business rules (internal/application.WebUseCase) as cmd/bot's
+// Telegram bot. Run this alongside cmd/bot: the bot mints one-time Web UI
+// login links (see application.BotUseCase.HandleWebLoginButton) that this
+// server exchanges for a JWT (POST /api/v1/auth/exchange).
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/auth"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/httpapi"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/jobs"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/llm"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/publisher"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/storage"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/telegram"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/video"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/config"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+)
+
+func main() {
+	cfg := config.Load()
+	if cfg.JWTSecret == "" {
+		log.Fatal("JWT_SECRET is required")
+	}
+
+	db, err := postgres.NewGormDB(cfg)
+	if err != nil {
+		log.Fatalf("database connection failed: %v", err)
+	}
+
+	imageStore, err := imagestore.NewStore(cfg.ImagesStorageDir)
+	if err != nil {
+		log.Fatalf("image store failed: %v", err)
+	}
+
+	videoStore, err := imagestore.NewStore(cfg.VideosStorageDir)
+	if err != nil {
+		log.Fatalf("video store failed: %v", err)
+	}
+
+	var objectStorage ports.ObjectStorage
+	if cfg.S3Bucket != "" {
+		s3Storage, err := storage.NewS3Storage(context.Background(), storage.S3Config{
+			Bucket:          cfg.S3Bucket,
+			Region:          cfg.S3Region,
+			Endpoint:        cfg.S3Endpoint,
+			PublicBaseURL:   cfg.S3PublicBaseURL,
+			AccessKeyID:     cfg.S3AccessKeyID,
+			SecretAccessKey: cfg.S3SecretKey,
+			UsePathStyle:    cfg.S3UsePathStyle,
+		})
+		if err != nil {
+			log.Fatalf("s3 object storage failed: %v", err)
+		}
+		objectStorage = s3Storage
+	}
+
+	publishers := map[string]ports.SocialPublisher{
+		ports.PublisherInstagram: publisher.NewInstagramAdapter(cfg.InstagramAPIVersion),
+		ports.PublisherTikTok:    publisher.NewTikTokAdapter(),
+	}
+
+	// tg is optional here: it only enables scheduled-post completion
+	// notifications (jobs.PublishPostWorker.Telegram), since Telegram is
+	// still the only notification channel. Without TELEGRAM_BOT_TOKEN,
+	// scheduling still works, it just won't notify the user on
+	// success/failure.
+	var tg ports.TelegramSender
+	if cfg.TelegramBotToken != "" {
+		client, err := telegram.NewClient(cfg.TelegramBotToken, cfg.TelegramBotDebug)
+		if err != nil {
+			log.Fatalf("telegram client failed: %v", err)
+		}
+		tg = client
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Fatalf("get sql db from gorm: %v", err)
+	}
+
+	publishPostWorker := &jobs.PublishPostWorker{
+		Publishers:      publishers,
+		PostDrafts:      postgres.NewPostDraftRepository(db),
+		GeneratedImages: postgres.NewGeneratedImageRepository(db),
+		GeneratedVideos: postgres.NewGeneratedVideoRepository(db),
+		Clients:         postgres.NewClientRepository(db),
+		Users:           postgres.NewUserRepository(db),
+		ObjectStorage:   objectStorage,
+		Telegram:        tg,
+	}
+
+	riverClient, err := jobs.NewClient(sqlDB, publishPostWorker)
+	if err != nil {
+		log.Fatalf("river client setup failed: %v", err)
+	}
+	jobEnqueuer := jobs.NewEnqueuer(riverClient)
+
+	webUseCase := application.NewWebUseCase(
+		postgres.NewUserRepository(db),
+		postgres.NewClientRepository(db),
+		llm.NewLLMProvider(cfg.LLMProvider),
+		postgres.NewPostDraftRepository(db),
+		image.NewImageProviders(),
+		postgres.NewGeneratedImageRepository(db),
+		imageStore,
+		video.NewVideoProviders(),
+		postgres.NewGeneratedVideoRepository(db),
+		videoStore,
+		publishers,
+		objectStorage,
+		jobEnqueuer,
+		postgres.NewLoginTokenRepository(db),
+	)
+
+	tokens := auth.NewTokenIssuer(cfg.JWTSecret)
+	server := httpapi.NewServer(webUseCase, tokens, cfg.WebAPICORSOrigin)
+
+	httpServer := &http.Server{
+		Addr:              ":" + cfg.WebAPIPort,
+		Handler:           server.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if riverClient != nil {
+		if err := riverClient.Start(ctx); err != nil {
+			log.Fatalf("river client start failed: %v", err)
+		}
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = riverClient.Stop(shutdownCtx)
+		}()
+	}
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(shutdownCtx)
+	}()
+
+	log.Printf("webapi listening on %s", httpServer.Addr)
+	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatalf("webapi server failed: %v", err)
+	}
+}

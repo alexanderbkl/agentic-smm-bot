@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "NEXT_FONT_GOOGLE_MOCKED_RESPONSES=$PWD/font-mocks/inter.js next dev --webpack",
+    "build": "NEXT_FONT_GOOGLE_MOCKED_RESPONSES=$PWD/font-mocks/inter.js next build --webpack",
     "start": "next start",
     "lint": "eslint"
   },

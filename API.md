@@ -1,0 +1,108 @@
+# Web REST API
+
+This document catalogs the REST API that backs the Next.js web frontend under [`web/`](./web),
+served by the [`cmd/webapi`](./cmd/webapi) binary via [`internal/adapters/httpapi`](./internal/adapters/httpapi).
+It exposes the same business rules as the Telegram bot (see [`ENDPOINTS.md`](./ENDPOINTS.md)),
+implemented by [`internal/application/web_usecase.go`](./internal/application/web_usecase.go)
+(`WebUseCase`), a driving adapter parallel to `BotUseCase` that reuses the same
+`internal/ports` interfaces/`internal/adapters/postgres` repositories.
+
+> **Maintenance rule:** whenever a route, request/response shape, or status code is added,
+> renamed, or changed in `internal/adapters/httpapi`, this file must be updated in the same
+> change. See the note in `README.md`.
+
+## Running it
+
+```sh
+JWT_SECRET=... WEB_UI_BASE_URL=https://app.example.com make run-webapi
+```
+
+or directly: `go run ./cmd/webapi`. It shares the same Postgres database as `cmd/bot` (same
+`DATABASE_URL`/`POSTGRES_*` env vars) and requires `JWT_SECRET` to be set. See
+[`internal/infrastructure/config/config.go`](./internal/infrastructure/config/config.go) for all
+recognized env vars (`WEB_API_PORT`, defaulting to `8080`; `WEB_API_CORS_ORIGIN` to allow the
+Next.js dev/prod origin to call it from a browser; `WEB_UI_BASE_URL` used to build the one-time
+login link sent by the Telegram bot's **🌐 Web UI Login** button/`/weblogin` command).
+
+## Authentication
+
+There is no username/password login. Instead:
+
+1. In Telegram, the user taps **🌐 Web UI Login** (or sends `/weblogin`) — this is handled by
+   `BotUseCase.HandleWebLoginButton`, which mints a one-time, 10-minute-lived opaque token
+   (`domain.LoginToken`, persisted via `LoginTokenRepository`/`web_login_tokens` table) and
+   replies with a link: `{WEB_UI_BASE_URL}/login?token=<token>`.
+2. The web frontend's `/login` page reads `?token=` and calls `POST /api/v1/auth/exchange`.
+3. The backend redeems the token exactly once (`WebUseCase.ExchangeLoginToken`) and issues a
+   24-hour JWT (`internal/adapters/auth`, HMAC-SHA256, secret from `JWT_SECRET`), whose `sub`
+   claim is the user's `telegram_id` and whose `user_id` claim is the internal `users.id`.
+4. Every subsequent request must send the JWT as an HTTP `Authorization` header using the
+   standard `Bearer` scheme. `<img>`/`<video>` tags that
+   can't set custom headers may instead append `?access_token=<jwt>` to the authenticated media
+   endpoints below.
+
+### `POST /api/v1/auth/exchange`
+
+Request: `{ "token": string }` — Response: `{ "access_token": string, "expires_at": string }`.
+`401` if the token is invalid, expired, or already used.
+
+## Clients (`/clients` command → sidebar)
+
+| Method | Path                | Body                                                                             | Notes                                  |
+| ------ | ------------------- | --------------------------------------------------------------------------------- | --------------------------------------- |
+| GET    | `/api/v1/clients`      | —                                                                                 | `{ "clients": Client[] }`               |
+| POST   | `/api/v1/clients`      | `{ name, material, goals, platform, language }`                                   | Onboarding wizard submit               |
+| GET    | `/api/v1/clients/{id}` | —                                                                                 | `403` if owned by another user         |
+| PUT    | `/api/v1/clients/{id}` | same as POST (partial update; blank fields keep existing value)                   |                                          |
+| DELETE | `/api/v1/clients/{id}` | —                                                                                 | `204`                                    |
+
+## Content engine (`/create_post` wizard → chat UI)
+
+`POST /api/v1/llm/post-ideas` — `{ client_id, topic, language }` →
+`{ "variations": [PostVariation, PostVariation, PostVariation] }`, where
+`PostVariation = { caption, hashtags: string[], image_prompt }`.
+
+## Post drafts (📄 View Posts)
+
+| Method | Path                         | Body                                                                 |
+| ------ | ---------------------------- | --------------------------------------------------------------------- |
+| GET    | `/api/v1/posts?client_id=`   | `{ "posts": PostDraft[] }`                                            |
+| POST   | `/api/v1/posts`               | `{ client_id, variation_index, caption, hashtags, image_prompt }`      |
+| GET    | `/api/v1/posts/{id}`          | —                                                                      |
+| DELETE | `/api/v1/posts/{id}`          | `204`                                                                  |
+| POST   | `/api/v1/posts/{id}/publish`  | `{ "platform": "instagram" \| "tiktok" }` → `{ "media_id": string }`   |
+| POST   | `/api/v1/posts/{id}/schedule` | `{ "scheduled_at": ISO8601 }` → `204`                                  |
+
+## Images (🎨 Generate Image)
+
+`POST /api/v1/images` — `{ client_id, prompt, variation_index, language }` → `202 Accepted` with a
+`GeneratedImage` row in `status: "generating"`. Poll `GET /api/v1/images/{id}` (recommended every
+~3s) until `status` becomes `"completed"` or `"failed"`; `url` is populated only once completed,
+pointing at the authenticated `GET /api/v1/media/images/{id}` endpoint.
+
+- `GET /api/v1/images?client_id=` → `{ "images": GeneratedImage[] }`
+- `POST /api/v1/images/{id}/keep` — `{ "post_draft_id": number }` → `204`
+- `POST /api/v1/images/{id}/discard` → `204`
+
+## Videos (🎬 Generate Video)
+
+Same async/poll contract as images, but generation can take up to ~3 minutes (fal.ai's Wan 2.5
+queue API has no webhook), so poll less aggressively (every ~5s).
+
+- `POST /api/v1/videos` — `{ image_id, language }` → `202 Accepted`
+- `GET /api/v1/videos?client_id=` → `{ "videos": GeneratedVideo[] }`
+- `GET /api/v1/videos/{id}` — poll until `status` is `"completed"`/`"failed"`
+- `POST /api/v1/videos/{id}/keep` — `{ "post_draft_id": number }` → `204`
+- `POST /api/v1/videos/{id}/discard` → `204`
+
+## Authenticated media streaming
+
+`GET /api/v1/media/images/{id}` / `GET /api/v1/media/videos/{id}` stream the generated file bytes
+with the correct `Content-Type`, gated by the same JWT ownership check as every other endpoint
+(accepts either the `Authorization` header or an `?access_token=` query parameter).
+
+## Errors
+
+Every error response is `{ "error": string }` with an appropriate status code: `400` (bad
+request), `401` (missing/invalid/expired token), `403` (resource owned by another user), `404`
+(not found), `422` (e.g. publishing without configured credentials/media), `500` (unexpected).

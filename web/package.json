@@ -3,10 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "NEXT_FONT_GOOGLE_MOCKED_RESPONSES=$PWD/font-mocks/inter.js next dev --webpack",
-    "build": "NEXT_FONT_GOOGLE_MOCKED_RESPONSES=$PWD/font-mocks/inter.js next build --webpack",
+    "dev": "next dev --webpack",
+    "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "dev:offline": "NEXT_FONT_GOOGLE_MOCKED_RESPONSES=$PWD/font-mocks/inter.js next dev --webpack",
+    "build:offline": "NEXT_FONT_GOOGLE_MOCKED_RESPONSES=$PWD/font-mocks/inter.js next build --webpack"
   },
   "dependencies": {
     "lucide-react": "^1.43.0",

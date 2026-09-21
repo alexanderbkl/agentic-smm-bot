@@ -117,7 +117,7 @@ func main() {
 		image.NewImageProviders(),
 		postgres.NewGeneratedImageRepository(db),
 		imageStore,
-		video.NewVideoProviders(),
+		video.NewVideoProviders(objectStorage),
 		postgres.NewGeneratedVideoRepository(db),
 		videoStore,
 		publishers,

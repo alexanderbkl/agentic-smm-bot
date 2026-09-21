@@ -15,6 +15,15 @@ type VideoGenerationRequest struct {
 	// or raw bytes.
 	ImageURL string
 	Lang     string
+	// DurationSeconds is the user-requested total video duration, up to
+	// 30s. The underlying fal.ai Wan 2.5 model only natively supports 5s
+	// or 10s per call, so VideoProvider implementations that support
+	// longer durations must internally split the request into multiple
+	// 10s (plus a trailing 5s, if needed) chunks and stitch them
+	// together (see FalWan25Provider.GenerateVideo). Zero/negative means
+	// "use the provider's configured default" (mirroring the previous,
+	// single-duration-only behavior).
+	DurationSeconds int
 }
 
 // GeneratedVideoAsset is the raw output of a VideoProvider call, ready to
@@ -51,3 +60,14 @@ const (
 // camera/environmental movement (not the scene content, which the source
 // image already fixes) to avoid AI motion artifacts.
 const DefaultMotionPrompt = "Slow cinematic push-in camera movement, subtle natural environmental motion, gentle atmospheric particles, soft ambient lighting shifts, subject maintaining pose with minor fabric or hair movement, high temporal consistency, smooth 30fps motion"
+
+// MinVideoDurationSeconds/MaxVideoDurationSeconds/VideoDurationStepSeconds
+// bound and quantize the custom duration a user can request via the
+// video wizards: fal.ai's Wan 2.5 model natively only renders 5s or 10s
+// chunks, so any longer duration must be an exact multiple of 5s to be
+// splittable into whole 10s (plus an optional trailing 5s) chunks.
+const (
+	MinVideoDurationSeconds  = 5
+	MaxVideoDurationSeconds  = 30
+	VideoDurationStepSeconds = 5
+)

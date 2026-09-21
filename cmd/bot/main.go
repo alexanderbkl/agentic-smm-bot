@@ -110,7 +110,7 @@ func main() {
 		cfg.DisplayImageProviderName,
 		postgres.NewGeneratedImageRepository(db),
 		imageStore,
-		video.NewVideoProviders(),
+		video.NewVideoProviders(objectStorage),
 		postgres.NewGeneratedVideoRepository(db),
 		videoStore,
 		publishers,

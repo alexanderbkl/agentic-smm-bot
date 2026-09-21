@@ -28,7 +28,7 @@ func TestCalculateVideoCostUSD_UsesLivePricing(t *testing.T) {
 	// keep this test hermetic (no network access to the real fal.ai API).
 	globalFalPriceCache.set(p.model, 0.1)
 
-	got := p.calculateVideoCostUSD(context.Background())
+	got := p.calculateVideoCostUSD(context.Background(), 5)
 	if got == nil {
 		t.Fatal("calculateVideoCostUSD returned nil")
 	}
@@ -47,7 +47,7 @@ func TestCalculateVideoCostUSD_FallsBackToStaticPrice(t *testing.T) {
 		duration:   "10",
 	}
 
-	got := p.calculateVideoCostUSD(context.Background())
+	got := p.calculateVideoCostUSD(context.Background(), 10)
 	if got == nil {
 		t.Fatal("calculateVideoCostUSD returned nil")
 	}
@@ -66,7 +66,7 @@ func TestCalculateVideoCostUSD_FallsBackToEnvOverride(t *testing.T) {
 		duration:   "5",
 	}
 
-	got := p.calculateVideoCostUSD(context.Background())
+	got := p.calculateVideoCostUSD(context.Background(), 5)
 	if got == nil {
 		t.Fatal("calculateVideoCostUSD returned nil")
 	}
@@ -85,11 +85,30 @@ func TestCalculateVideoCostUSD_InvalidDurationDefaultsToFive(t *testing.T) {
 		duration:   "not-a-number",
 	}
 
-	got := p.calculateVideoCostUSD(context.Background())
+	got := p.calculateVideoCostUSD(context.Background(), 0)
 	if got == nil {
 		t.Fatal("calculateVideoCostUSD returned nil")
 	}
 	want := staticWanUnitPriceUSD * 5
+	if *got != want {
+		t.Fatalf("calculateVideoCostUSD() = %v, want %v", *got, want)
+	}
+}
+
+func TestCalculateVideoCostUSD_MultiChunkTotalDuration(t *testing.T) {
+	p := &FalWan25Provider{
+		httpClient: http.DefaultClient,
+		apiKey:     "test-key",
+		model:      "test-model-multichunk",
+		duration:   "10",
+	}
+	globalFalPriceCache.set(p.model, 0.1)
+
+	got := p.calculateVideoCostUSD(context.Background(), 25)
+	if got == nil {
+		t.Fatal("calculateVideoCostUSD returned nil")
+	}
+	want := 0.1 * 25 // priced for the full accumulated 25s (10+10+5), not a single chunk
 	if *got != want {
 		t.Fatalf("calculateVideoCostUSD() = %v, want %v", *got, want)
 	}

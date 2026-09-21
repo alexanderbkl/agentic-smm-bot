@@ -22,16 +22,18 @@ const (
 	standaloneVideoWizardStageAwaitingMedia standaloneVideoWizardStage = iota
 	standaloneVideoWizardStageAwaitingPrompt
 	standaloneVideoWizardStageAwaitingNegativePrompt
+	standaloneVideoWizardStageAwaitingDuration
 )
 
 type standaloneVideoWizardState struct {
-	clientID       int64
-	userID         int64
-	lang           i18n.Language
-	stage          standaloneVideoWizardStage
-	sourceImage    string
-	prompt         string
-	negativePrompt string
+	clientID        int64
+	userID          int64
+	lang            i18n.Language
+	stage           standaloneVideoWizardStage
+	sourceImage     string
+	prompt          string
+	negativePrompt  string
+	durationSeconds int
 }
 
 type imageToVideoWizardStage int
@@ -39,15 +41,17 @@ type imageToVideoWizardStage int
 const (
 	imageToVideoWizardStageAwaitingPrompt imageToVideoWizardStage = iota
 	imageToVideoWizardStageAwaitingNegativePrompt
+	imageToVideoWizardStageAwaitingDuration
 )
 
 type imageToVideoWizardState struct {
-	imageID        int64
-	userID         int64
-	lang           i18n.Language
-	stage          imageToVideoWizardStage
-	prompt         string
-	negativePrompt string
+	imageID         int64
+	userID          int64
+	lang            i18n.Language
+	stage           imageToVideoWizardStage
+	prompt          string
+	negativePrompt  string
+	durationSeconds int
 }
 
 type standaloneImageWizardState struct {
@@ -107,6 +111,14 @@ func (u *BotUseCase) handleStandaloneVideoWizardText(ctx context.Context, chatID
 			trimmed = ""
 		}
 		state.negativePrompt = trimmed
+		state.stage = standaloneVideoWizardStageAwaitingDuration
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.video.ask_duration"))
+	case standaloneVideoWizardStageAwaitingDuration:
+		duration, ok := parseWizardDurationSeconds(trimmed)
+		if !ok {
+			return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.video.invalid_duration"))
+		}
+		state.durationSeconds = duration
 		u.clearStandaloneVideoWizard(chatID)
 		return true, u.finishStandaloneVideoWizard(ctx, chatID, state)
 	default:
@@ -188,10 +200,11 @@ func (u *BotUseCase) finishStandaloneVideoWizard(ctx context.Context, chatID int
 // background goroutine by finishStandaloneVideoWizard (see runAsync).
 func (u *BotUseCase) finishStandaloneVideoWizardAsync(ctx context.Context, chatID int64, state *standaloneVideoWizardState, provider ports.VideoProvider, imageURL string) {
 	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
-		Prompt:         state.prompt,
-		NegativePrompt: state.negativePrompt,
-		ImageURL:       imageURL,
-		Lang:           string(state.lang),
+		Prompt:          state.prompt,
+		NegativePrompt:  state.negativePrompt,
+		ImageURL:        imageURL,
+		Lang:            string(state.lang),
+		DurationSeconds: state.durationSeconds,
 	})
 	if err != nil {
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, state.prompt, err); handledErr == nil {
@@ -513,6 +526,33 @@ func extractLastFrameFromVideo(videoBytes []byte) ([]byte, error) {
 	return frameBytes, nil
 }
 
+// parseWizardDurationSeconds parses a user-entered custom video duration
+// for the standalone/image-to-video wizards. An empty string or "/skip"
+// falls back to the default 5s single-chunk duration; otherwise the
+// value must be a whole number of seconds within
+// [ports.MinVideoDurationSeconds, ports.MaxVideoDurationSeconds].
+// FalWan25Provider.GenerateVideo further rounds down to the nearest
+// ports.VideoDurationStepSeconds internally, but validating here lets the
+// wizard give the user immediate, specific feedback instead of silently
+// truncating.
+func parseWizardDurationSeconds(text string) (int, bool) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || strings.EqualFold(trimmed, "/skip") {
+		return 5, true
+	}
+	value, err := strconv.Atoi(trimmed)
+	if err != nil {
+		return 0, false
+	}
+	if value < ports.MinVideoDurationSeconds || value > ports.MaxVideoDurationSeconds {
+		return 0, false
+	}
+	if value%ports.VideoDurationStepSeconds != 0 {
+		return 0, false
+	}
+	return value, true
+}
+
 func (u *BotUseCase) setStandaloneVideoWizard(chatID int64, state *standaloneVideoWizardState) {
 	u.standaloneVideoWizardsMu.Lock()
 	defer u.standaloneVideoWizardsMu.Unlock()
@@ -571,6 +611,14 @@ func (u *BotUseCase) handleImageToVideoWizardText(ctx context.Context, chatID in
 			trimmed = ""
 		}
 		state.negativePrompt = trimmed
+		state.stage = imageToVideoWizardStageAwaitingDuration
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.imagevideo.ask_duration"))
+	case imageToVideoWizardStageAwaitingDuration:
+		duration, ok := parseWizardDurationSeconds(trimmed)
+		if !ok {
+			return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.imagevideo.invalid_duration"))
+		}
+		state.durationSeconds = duration
 		u.clearImageToVideoWizard(chatID)
 		return true, u.finishImageToVideoWizard(ctx, chatID, state)
 	default:
@@ -611,10 +659,11 @@ func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64,
 // background goroutine by finishImageToVideoWizard (see runAsync).
 func (u *BotUseCase) finishImageToVideoWizardAsync(ctx context.Context, chatID int64, state *imageToVideoWizardState, provider ports.VideoProvider, img *domain.GeneratedImage, imageURL string) {
 	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
-		Prompt:         state.prompt,
-		NegativePrompt: state.negativePrompt,
-		ImageURL:       imageURL,
-		Lang:           string(state.lang),
+		Prompt:          state.prompt,
+		NegativePrompt:  state.negativePrompt,
+		ImageURL:        imageURL,
+		Lang:            string(state.lang),
+		DurationSeconds: state.durationSeconds,
 	})
 	if err != nil {
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, state.prompt, err); handledErr == nil {

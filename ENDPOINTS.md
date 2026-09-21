@@ -307,7 +307,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `img_keep` | generated image ID | `keepImage` | Saves the post draft for the image's variation (if not already saved) and links the image to it, flipping its status to `saved`. |
 | `img_delete` | generated image ID | `removeImage` (discard=false) | Deletes an already-`saved` image: removes the DB row and the file on disk. |
 | `img_discard` | generated image ID | `removeImage` (discard=true) | Drops an image still only sitting in the wizard's `cached` state: same DB row + file deletion as `img_delete`, exposed as a distinct action/label for images never attached to a saved post. |
-| `vid_gen` | `<generatedImageID>:<provider>` | `generateVideo` | Calls the chosen `VideoProvider` (`wan25`) with the source image (turned into a public URL) and the fixed motion prompt, stores the resulting video on disk and in `generated_videos` (status `cached`), and replies with the video plus Keep/Discard buttons. |
+| `vid_gen` | `<generatedImageID>:<provider>` | `generateVideo` | Calls the chosen `VideoProvider` (`wan25`) with the source image (turned into a public URL), the fixed motion prompt, and a wizard-collected negative prompt + custom duration (5-30s, split into 5s/10s chunks and stitched together for durations over 10s), stores the resulting video on disk and in `generated_videos` (status `cached`), and replies with the video plus Keep/Discard buttons. |
 | `vid_keep` | generated video ID | `keepVideo` | Saves the post draft for the video's variation (if not already saved) and links the video to it, flipping its status to `saved`. |
 | `vid_delete` | generated video ID | `removeVideo` (discard=false) | Deletes an already-`saved` video: removes the DB row and the file on disk. |
 | `vid_discard` | generated video ID | `removeVideo` (discard=true) | Drops a video still only sitting in the wizard's `cached` state: same DB row + file deletion as `vid_delete`, exposed as a distinct action/label for videos never attached to a saved post. |
@@ -336,7 +336,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 - **🖼 Generate from photos** → `client_img_from_examples:<id>` → up-to-5-photos + prompt wizard
 - **✏️ Edit a photo** → `client_img_edit:<id>` → 1-photo + prompt wizard
 - **🎨 Generate Image** (standalone, detached from any post) → `client_img_gen_standalone:<id>` → text-prompt-only wizard
-- **🎬 Generate standalone video** → `client_video_standalone:<id>` → image/video-upload + prompt wizard
+- **🎬 Generate standalone video** → `client_video_standalone:<id>` → image/video-upload + prompt + negative prompt + duration (5-30s) wizard
 - **🔗 Connect Instagram** → `client_connect_instagram:<id>` → Instagram credentials wizard
 - **🔗 Connect TikTok** → `client_connect_tiktok:<id>` → TikTok credentials wizard
 - **⬅️ Back to clients** → `client_list`

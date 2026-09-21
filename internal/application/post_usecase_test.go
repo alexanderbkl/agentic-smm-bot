@@ -1076,6 +1076,15 @@ func TestGenerateVideo_Success(t *testing.T) {
 		t.Fatalf("expected wizard to handle the negative prompt")
 	}
 
+	// Now simulate user skipping the custom duration prompt
+	handled, err = uc.HandleWizardText(ctx, 100, "/skip")
+	if err != nil {
+		t.Fatalf("HandleWizardText (duration): %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected wizard to handle the duration prompt")
+	}
+
 	// After finishing the wizard, verify video was generated
 	if tg.videos != 1 {
 		t.Fatalf("expected 1 video sent, got %d", tg.videos)

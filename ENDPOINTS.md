@@ -300,6 +300,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `client_posts` | client ID | `sendClientPosts` | Lists every saved post draft for that client (caption + hashtags + status), together with any images **and videos** already attached to it, each with a **🗑 Delete post** button. |
 | `post_save` | `<variationIndex>:<clientID>` | `savePostDraft` | Persists the chosen generated post variation as a `post_drafts` row (status `draft`) and confirms the save. Requires the in-memory generated-ideas cache for that chat/client to still be valid, otherwise replies that the session expired. |
 | `post_regen` | client ID | `regeneratePostIdeas` | Re-runs `LLMProvider.GeneratePostIdeas` with the same client/topic context and re-sends 3 new variations. Requires the same in-memory cache as `post_save`. |
+| `post_modify` | `<variationIndex>:<clientID>` | `startModifyPostVariationWizard` | Starts a wizard that asks "What changes would you like to make to variation [X]?", then calls `LLMProvider.ModifyPostIdea` with the client's system prompt, the cached variation's serialized text, and the user's free-text instructions; overwrites just that variation in the in-memory cache and re-sends the updated 3 variations. Requires the same in-memory cache as `post_save`. |
 | `post_remove` | post draft ID | `sendPostRemoveConfirmation` | Shows a **✅ Confirm remove** / **❌ Cancel** confirmation prompt for deleting a saved post draft. |
 | `post_remove_confirm` | post draft ID | `removePostDraft` | Deletes the post draft and every `generated_images`/`generated_videos` row/file attached to it, confirms removal, and re-renders the client's posts list. |
 | `img_gen` | `<variationIndex>:<clientID>:<provider>` | `generateImage` | Calls the chosen `ImageProvider` (`dalle`) with that variation's `image_prompt`, stores the resulting image on disk and in `generated_images` (status `cached`), and replies with the photo plus Keep/Discard and Generate Video buttons. Requires the same in-memory ideas cache as `post_save`. |
@@ -344,6 +345,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 
 - **💾 Save** → `post_save:<variationIndex>:<clientID>`
 - **🔄 Regenerate** → `post_regen:<clientID>`
+- **✏️ Modify with instructions** → `post_modify:<variationIndex>:<clientID>` → asks for free-text edit instructions, then applies them to just that variation via `LLMProvider.ModifyPostIdea`
 - **🎨 Generate Image** → `img_gen:<variationIndex>:<clientID>:<provider>` — the label and `<provider>`
   are driven by whichever `ports.ImageProvider` is configured (e.g. `dalle`); the UI no longer
   hardcodes a vendor/model name (see `config.Config.DisplayImageProviderName` /

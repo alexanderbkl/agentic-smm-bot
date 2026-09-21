@@ -133,12 +133,17 @@ const (
 	cbPostSave            = "post_save"
 	cbPostUploadMedia     = "post_upload_media"
 	cbPostRegen           = "post_regen"
-	cbPostRemove          = "post_remove"
-	cbPostRemoveConfirm   = "post_remove_confirm"
-	cbImgGenerate         = "img_gen"
-	cbImgKeep             = "img_keep"
-	cbImgDelete           = "img_delete"
-	cbImgDiscard          = "img_discard"
+	// cbPostModify starts the "✏️ Modify with instructions" wizard for a
+	// single cached post variation, locking its variationIndex so a
+	// free-text follow-up edits just that variation instead of
+	// regenerating all 3 (unlike cbPostRegen).
+	cbPostModify        = "post_modify"
+	cbPostRemove        = "post_remove"
+	cbPostRemoveConfirm = "post_remove_confirm"
+	cbImgGenerate       = "img_gen"
+	cbImgKeep           = "img_keep"
+	cbImgDelete         = "img_delete"
+	cbImgDiscard        = "img_discard"
 	// cbVidGenerate triggers image-to-video generation (Wan 2.5 via
 	// fal.ai) from a previously generated image, mirroring cbImgGenerate.
 	cbVidGenerate = "vid_gen"
@@ -301,6 +306,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 			return handled, err
 		}
 		if handled, err := u.handlePostMediaUploadWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handleModifyPostVariationWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
 		if handled, err := u.handleImageWizardText(ctx, chatID, text); handled || err != nil {
@@ -554,6 +562,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.startPostMediaUploadWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
 		err = u.regeneratePostIdeas(ctx, cb.ChatID, payload)
+	case cbPostModify:
+		err = u.startModifyPostVariationWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgGenerate:
 		err = u.generateImage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgKeep:
@@ -1009,6 +1019,12 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 			{
 				Text:         i18n.T(lang, "button.upload_media"),
 				CallbackData: fmt.Sprintf("%s:%d:%d", cbPostUploadMedia, i, clientID),
+			},
+		})
+		rows = append(rows, []ports.InlineButton{
+			{
+				Text:         i18n.T(lang, "button.modify_variation"),
+				CallbackData: fmt.Sprintf("%s:%d:%d", cbPostModify, i, clientID),
 			},
 		})
 		if err := u.tg.SendMessageWithInlineKeyboard(chatID, text, rows); err != nil {

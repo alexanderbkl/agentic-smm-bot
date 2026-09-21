@@ -432,6 +432,10 @@ func (fakeLLMProvider) ExplainModeration(ctx context.Context, req ports.Moderati
 	return "test moderation explanation", nil
 }
 
+func (fakeLLMProvider) ModifyPostIdea(ctx context.Context, systemPrompt, originalText, userInstructions string) (*ports.PostVariation, error) {
+	return nil, errors.New("not implemented")
+}
+
 type fakePublisher struct {
 	mediaID string
 	err     error

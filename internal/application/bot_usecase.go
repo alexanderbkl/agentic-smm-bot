@@ -142,6 +142,12 @@ type BotUseCase struct {
 	postMediaUploadWizardsMu sync.Mutex
 	postMediaUploadWizards   map[int64]*postMediaUploadWizardState
 
+	modifyPostVariationWizardsMu sync.Mutex
+	// modifyPostVariationWizards holds in-progress "✏️ Modify with
+	// instructions" conversations (collecting free-text edit instructions
+	// for a single cached post variation) keyed by chat ID.
+	modifyPostVariationWizards map[int64]*modifyPostVariationWizardState
+
 	// syncAsyncMediaGeneration forces runAsync to execute synchronously
 	// instead of spawning a goroutine. It exists purely so unit tests can
 	// assert on the outcome of image/video generation without needing to
@@ -232,6 +238,8 @@ func NewBotUseCase(
 		standaloneVideoWizards: make(map[int64]*standaloneVideoWizardState),
 		imageToVideoWizards:    make(map[int64]*imageToVideoWizardState),
 		postMediaUploadWizards: make(map[int64]*postMediaUploadWizardState),
+
+		modifyPostVariationWizards: make(map[int64]*modifyPostVariationWizardState),
 	}
 }
 

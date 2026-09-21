@@ -16,6 +16,38 @@ func buildUserPrompt(req ports.PostIdeasRequest) string {
 	return fmt.Sprintf("Language: %s\nTopic: %s\n\n%s", req.Lang, topic, ports.PostIdeasJSONContract)
 }
 
+// buildModifyUserPrompt renders the user-turn prompt for ModifyPostIdea:
+// the original variation (already serialized to text by the caller) plus
+// the user's free-text edit instructions and the single-variation JSON
+// contract.
+func buildModifyUserPrompt(originalText, userInstructions string) string {
+	return fmt.Sprintf(
+		"Original post variation:\n%s\n\nUser instructions: %s\n\n%s",
+		strings.TrimSpace(originalText),
+		strings.TrimSpace(userInstructions),
+		ports.ModifyPostIdeaJSONContract,
+	)
+}
+
+// parsePostVariationResponse decodes a single-variation JSON object (the
+// shape ModifyPostIdea's callers ask the LLM to return), mirroring
+// parsePostIdeasResponse's decode of the 3-variation shape.
+func parsePostVariationResponse(raw string) (*ports.PostVariation, error) {
+	var dto struct {
+		Caption     string   `json:"caption"`
+		Hashtags    []string `json:"hashtags"`
+		ImagePrompt string   `json:"image_prompt"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &dto); err != nil {
+		return nil, fmt.Errorf("decode llm json response: %w", err)
+	}
+	return &ports.PostVariation{
+		Caption:     strings.TrimSpace(dto.Caption),
+		Hashtags:    dto.Hashtags,
+		ImagePrompt: strings.TrimSpace(dto.ImagePrompt),
+	}, nil
+}
+
 func parsePostIdeasResponse(raw string) (*ports.PostIdeasResponse, error) {
 	var dto struct {
 		Variations []struct {

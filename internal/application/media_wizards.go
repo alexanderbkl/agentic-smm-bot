@@ -221,10 +221,8 @@ func (u *BotUseCase) finishStandaloneVideoWizardAsync(ctx context.Context, chatI
 	}
 	caption := i18n.T(state.lang, "video.generated_caption", u.providerDisplayName(provider.Name()))
 	rows := [][]ports.InlineButton{
-		{
-			{Text: i18n.T(state.lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)},
-			{Text: i18n.T(state.lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)},
-		},
+		{{Text: i18n.T(state.lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)}},
+		{{Text: i18n.T(state.lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)}},
 	}
 	_ = u.tg.SendVideoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
 }
@@ -324,10 +322,8 @@ func (u *BotUseCase) finishStandaloneImageWizard(ctx context.Context, chatID int
 
 	caption := i18n.T(state.lang, "image.generated_caption", u.providerDisplayName(provider.Name()))
 	rows := [][]ports.InlineButton{
-		{
-			{Text: i18n.T(state.lang, "button.attach_new_draft"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
-			{Text: i18n.T(state.lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
-		},
+		{{Text: i18n.T(state.lang, "button.attach_new_draft"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)}},
+		{{Text: i18n.T(state.lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)}},
 		{
 			{Text: i18n.T(state.lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
 		},
@@ -652,10 +648,8 @@ func (u *BotUseCase) finishImageToVideoWizardAsync(ctx context.Context, chatID i
 
 	caption := i18n.T(state.lang, "video.generated_caption", u.providerDisplayName(provider.Name()))
 	rows := [][]ports.InlineButton{
-		{
-			{Text: i18n.T(state.lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)},
-			{Text: i18n.T(state.lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)},
-		},
+		{{Text: i18n.T(state.lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)}},
+		{{Text: i18n.T(state.lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)}},
 	}
 	_ = u.tg.SendVideoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
 }

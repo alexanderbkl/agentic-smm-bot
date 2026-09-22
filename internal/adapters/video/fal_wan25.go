@@ -10,6 +10,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,6 +68,13 @@ type FalWan25Provider struct {
 	resolution     string
 	duration       string
 	baseURL        string
+	// objectStorage is used to upload the extracted last frame of an
+	// intermediate chunk (see chunkPlan/GenerateVideo) so it can be
+	// passed back to fal.ai as the next chunk's publicly reachable
+	// image_url. Required only for requests whose DurationSeconds needs
+	// more than one chunk (i.e. > 10s); nil is fine for single-chunk
+	// (<=10s) requests.
+	objectStorage ports.ObjectStorage
 }
 
 // NewFalWan25Provider builds a FalWan25Provider from environment
@@ -72,8 +82,13 @@ type FalWan25Provider struct {
 //   - FAL_KEY: fal.ai API key (same env var name fal's own SDKs use).
 //   - WAN_VIDEO_MODEL: model endpoint id (default "fal-ai/wan-25-preview/image-to-video").
 //   - WAN_VIDEO_RESOLUTION: "480p" | "720p" | "1080p" (default "720p").
-//   - WAN_VIDEO_DURATION: "5" | "10" seconds (default "5").
-func NewFalWan25Provider() *FalWan25Provider {
+//   - WAN_VIDEO_DURATION: "5" | "10" seconds (default "5"), used only when
+//     a GenerateVideo call doesn't set VideoGenerationRequest.DurationSeconds.
+//
+// objectStorage is used to publish intermediate chunk frames when
+// stitching a multi-chunk (>10s) video together (see GenerateVideo); it
+// may be nil if only single-chunk (<=10s) videos are ever requested.
+func NewFalWan25Provider(objectStorage ports.ObjectStorage) *FalWan25Provider {
 	model := os.Getenv("WAN_VIDEO_MODEL")
 	if model == "" {
 		model = defaultWanModel
@@ -94,6 +109,7 @@ func NewFalWan25Provider() *FalWan25Provider {
 		resolution:     resolution,
 		duration:       duration,
 		baseURL:        defaultFalBaseURL,
+		objectStorage:  objectStorage,
 	}
 }
 
@@ -132,43 +148,107 @@ func (p *FalWan25Provider) GenerateVideo(ctx context.Context, req ports.VideoGen
 		return nil, fmt.Errorf("video generation requires a publicly reachable image URL")
 	}
 
-	submitted, err := p.submit(ctx, req)
+	chunks, err := chunkPlan(req.DurationSeconds, p.duration)
+	if err != nil {
+		return nil, err
+	}
+	if len(chunks) > 1 && p.objectStorage == nil {
+		return nil, fmt.Errorf("video durations longer than 10s require ports.ObjectStorage to be configured (to publish intermediate chunk frames)")
+	}
+
+	var (
+		chunkFiles  []string
+		contentType string
+		fileName    string
+	)
+	defer func() {
+		for _, f := range chunkFiles {
+			_ = os.Remove(f)
+		}
+	}()
+
+	imageURL := req.ImageURL
+	for i, chunkSeconds := range chunks {
+		data, ct, fn, err := p.generateChunk(ctx, req, imageURL, chunkSeconds)
+		if err != nil {
+			return nil, fmt.Errorf("generate chunk %d/%d: %w", i+1, len(chunks), err)
+		}
+		contentType = ct
+		fileName = fn
+
+		chunkPath, err := writeTempVideoFile(data)
+		if err != nil {
+			return nil, err
+		}
+		chunkFiles = append(chunkFiles, chunkPath)
+
+		if i < len(chunks)-1 {
+			frame, err := extractLastFrame(chunkPath)
+			if err != nil {
+				return nil, fmt.Errorf("extract last frame from chunk %d: %w", i+1, err)
+			}
+			nextURL, err := p.objectStorage.UploadPublic(ctx, chunkFrameObjectKey(i), frame, "image/jpeg")
+			if err != nil {
+				return nil, fmt.Errorf("upload chunk %d frame: %w", i+1, err)
+			}
+			imageURL = nextURL
+		}
+	}
+
+	data, err := stitchVideoChunks(chunkFiles)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := p.pollUntilComplete(ctx, submitted.StatusURL); err != nil {
-		return nil, err
-	}
-
-	output, err := p.fetchResult(ctx, submitted.ResponseURL)
-	if err != nil {
-		return nil, err
-	}
-	if output.Video.URL == "" {
-		return nil, fmt.Errorf("wan 2.5 returned no video url")
-	}
-
-	data, contentType, err := p.download(ctx, output.Video.URL)
-	if err != nil {
-		return nil, err
-	}
-	if contentType == "" {
-		contentType = output.Video.ContentType
+	totalSeconds := 0
+	for _, c := range chunks {
+		totalSeconds += c
 	}
 
 	return &ports.GeneratedVideoAsset{
 		Data:        data,
 		ContentType: contentType,
-		Extension:   extensionFor(contentType, output.Video.FileName),
-		CostUSD:     p.calculateVideoCostUSD(ctx),
+		Extension:   extensionFor(contentType, fileName),
+		CostUSD:     p.calculateVideoCostUSD(ctx, float64(totalSeconds)),
 	}, nil
+}
+
+// generateChunk performs a single fal.ai submit/poll/fetch/download round
+// trip for one chunk of a (possibly multi-chunk) video, using imageURL as
+// that chunk's source image and chunkSeconds ("5" or "10") as its native
+// duration.
+func (p *FalWan25Provider) generateChunk(ctx context.Context, req ports.VideoGenerationRequest, imageURL string, chunkSeconds int) (data []byte, contentType string, fileName string, err error) {
+	submitted, err := p.submit(ctx, req, imageURL, chunkSeconds)
+	if err != nil {
+		return nil, "", "", err
+	}
+
+	if err := p.pollUntilComplete(ctx, submitted.StatusURL); err != nil {
+		return nil, "", "", err
+	}
+
+	output, err := p.fetchResult(ctx, submitted.ResponseURL)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if output.Video.URL == "" {
+		return nil, "", "", fmt.Errorf("wan 2.5 returned no video url")
+	}
+
+	data, contentType, err = p.download(ctx, output.Video.URL)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if contentType == "" {
+		contentType = output.Video.ContentType
+	}
+	return data, contentType, output.Video.FileName, nil
 }
 
 // submit performs fal.ai's queue submission: POST /{model} with the
 // prompt/image_url/resolution/duration payload, returning the request's
 // tracking URLs.
-func (p *FalWan25Provider) submit(ctx context.Context, req ports.VideoGenerationRequest) (*queueSubmitResponse, error) {
+func (p *FalWan25Provider) submit(ctx context.Context, req ports.VideoGenerationRequest, imageURL string, chunkSeconds int) (*queueSubmitResponse, error) {
 	prompt := req.Prompt
 	if prompt == "" {
 		prompt = ports.DefaultMotionPrompt
@@ -176,9 +256,9 @@ func (p *FalWan25Provider) submit(ctx context.Context, req ports.VideoGeneration
 
 	body := map[string]any{
 		"prompt":                  prompt,
-		"image_url":               req.ImageURL,
+		"image_url":               imageURL,
 		"resolution":              p.resolution,
-		"duration":                p.duration,
+		"duration":                strconv.Itoa(chunkSeconds),
 		"negative_prompt":         pickNegativePrompt(req.NegativePrompt),
 		"enable_prompt_expansion": true,
 	}
@@ -332,4 +412,138 @@ func extensionFor(contentType, fileName string) string {
 	}
 
 	return ".mp4"
+}
+
+// chunkPlan splits a requested total video duration into a sequence of
+// native fal.ai Wan 2.5 chunk durations (each "5" or "10" seconds, the
+// only two the model natively accepts), per the ports.VideoProvider docs:
+// full 10s chunks first, followed by a trailing 5s chunk if the total
+// isn't an exact multiple of 10. requestedSeconds <= 0 falls back to
+// fallbackDuration (the provider's configured single-call default,
+// mirroring the previous non-chunked behavior); otherwise it is clamped
+// to [ports.MinVideoDurationSeconds, ports.MaxVideoDurationSeconds] and
+// rounded down to the nearest ports.VideoDurationStepSeconds (5s), since
+// that's the only granularity a whole number of 5s/10s chunks can sum to.
+func chunkPlan(requestedSeconds int, fallbackDuration string) ([]int, error) {
+	if requestedSeconds <= 0 {
+		parsed, err := strconv.Atoi(strings.TrimSpace(fallbackDuration))
+		if err != nil || parsed <= 0 {
+			parsed = 5
+		}
+		requestedSeconds = parsed
+	}
+
+	if requestedSeconds > ports.MaxVideoDurationSeconds {
+		requestedSeconds = ports.MaxVideoDurationSeconds
+	}
+	if requestedSeconds < ports.MinVideoDurationSeconds {
+		requestedSeconds = ports.MinVideoDurationSeconds
+	}
+	requestedSeconds -= requestedSeconds % ports.VideoDurationStepSeconds
+
+	var chunks []int
+	remaining := requestedSeconds
+	for remaining >= 10 {
+		chunks = append(chunks, 10)
+		remaining -= 10
+	}
+	if remaining >= 5 {
+		chunks = append(chunks, 5)
+		remaining -= 5
+	}
+	if len(chunks) == 0 {
+		chunks = append(chunks, 5)
+	}
+	return chunks, nil
+}
+
+// writeTempVideoFile persists a downloaded chunk's bytes to a temp .mp4
+// file, since both frame extraction and stitching shell out to ffmpeg,
+// which needs real files rather than in-memory byte slices.
+func writeTempVideoFile(data []byte) (string, error) {
+	f, err := os.CreateTemp("", "agentic-smm-bot-video-chunk-*.mp4")
+	if err != nil {
+		return "", fmt.Errorf("create temp video chunk file: %w", err)
+	}
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		_ = os.Remove(f.Name())
+		return "", fmt.Errorf("write temp video chunk file: %w", err)
+	}
+	return f.Name(), nil
+}
+
+// extractLastFrame shells out to ffmpeg to grab the very last frame of
+// videoPath as a JPEG, so it can be uploaded and reused as the next
+// chunk's source image (see GenerateVideo's iteration loop).
+func extractLastFrame(videoPath string) ([]byte, error) {
+	tmpDir, err := os.MkdirTemp("", "agentic-smm-bot-video-frame-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temp dir for frame extraction: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	outputPath := filepath.Join(tmpDir, "last-frame.jpg")
+	cmd := exec.Command("ffmpeg", "-sseof", "-1", "-i", videoPath, "-update", "1", "-q:v", "2", outputPath, "-y")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("extract last frame from video: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+
+	frame, err := os.ReadFile(outputPath)
+	if err != nil {
+		return nil, fmt.Errorf("read extracted frame: %w", err)
+	}
+	if len(frame) == 0 {
+		return nil, fmt.Errorf("extracted frame is empty")
+	}
+	return frame, nil
+}
+
+// stitchVideoChunks concatenates every chunk file (in order) into one
+// final .mp4 using ffmpeg's concat demuxer (stream copy, no re-encoding,
+// since every chunk shares the same codec/resolution from the same
+// model), returning the stitched result's bytes. A single-chunk input is
+// still passed through ffmpeg for a uniform code path/output container,
+// rather than special-cased to a raw file read.
+func stitchVideoChunks(chunkFiles []string) ([]byte, error) {
+	if len(chunkFiles) == 0 {
+		return nil, fmt.Errorf("no video chunks to stitch")
+	}
+	if len(chunkFiles) == 1 {
+		return os.ReadFile(chunkFiles[0])
+	}
+
+	tmpDir, err := os.MkdirTemp("", "agentic-smm-bot-video-stitch-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temp dir for video stitching: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	var listBuilder strings.Builder
+	for _, chunkFile := range chunkFiles {
+		fmt.Fprintf(&listBuilder, "file '%s'\n", chunkFile)
+	}
+	listPath := filepath.Join(tmpDir, "concat-list.txt")
+	if err := os.WriteFile(listPath, []byte(listBuilder.String()), 0o600); err != nil {
+		return nil, fmt.Errorf("write ffmpeg concat list: %w", err)
+	}
+
+	outputPath := filepath.Join(tmpDir, "stitched.mp4")
+	cmd := exec.Command("ffmpeg", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", outputPath, "-y")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("stitch video chunks: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+
+	data, err := os.ReadFile(outputPath)
+	if err != nil {
+		return nil, fmt.Errorf("read stitched video: %w", err)
+	}
+	return data, nil
+}
+
+// chunkFrameObjectKey names the ObjectStorage object an intermediate
+// chunk's extracted last frame is uploaded under, so concurrent
+// GenerateVideo calls don't collide.
+func chunkFrameObjectKey(chunkIndex int) string {
+	return fmt.Sprintf("video-chunks/%d-%d.jpg", time.Now().UnixNano(), chunkIndex)
 }

@@ -129,17 +129,25 @@ func (p *FalWan25Provider) fetchUnitPriceUSD(ctx context.Context) (float64, erro
 }
 
 // calculateVideoCostUSD multiplies the resolved per-second unit price by
-// durationSeconds (parsed from p.duration, e.g. "5"/"10") to produce the
-// final CostUSD persisted alongside a generated video, replacing the
-// previous unreliable header-extraction approach
-// (x-fal-request-cost/...).
-func (p *FalWan25Provider) calculateVideoCostUSD(ctx context.Context) *float64 {
-	durationSeconds, err := strconv.ParseFloat(strings.TrimSpace(p.duration), 64)
-	if err != nil || durationSeconds <= 0 {
-		durationSeconds = 5
+// totalDurationSeconds (the sum of every generated chunk's duration, so
+// multi-chunk >10s videos are priced for their full accumulated duration,
+// not just a single chunk) to produce the final CostUSD persisted
+// alongside a generated video, replacing the previous unreliable
+// header-extraction approach (x-fal-request-cost/...). When
+// totalDurationSeconds is <= 0 (not explicitly supplied by the caller),
+// it falls back to parsing p.duration (the provider's single-call
+// default), and finally to 5 seconds if that isn't a valid positive
+// number either.
+func (p *FalWan25Provider) calculateVideoCostUSD(ctx context.Context, totalDurationSeconds float64) *float64 {
+	if totalDurationSeconds <= 0 {
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(p.duration), 64)
+		if err != nil || parsed <= 0 {
+			parsed = 5
+		}
+		totalDurationSeconds = parsed
 	}
 
-	cost := p.unitPriceUSD(ctx) * durationSeconds
+	cost := p.unitPriceUSD(ctx) * totalDurationSeconds
 	return &cost
 }
 

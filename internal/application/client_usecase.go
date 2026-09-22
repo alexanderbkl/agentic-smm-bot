@@ -133,12 +133,17 @@ const (
 	cbPostSave            = "post_save"
 	cbPostUploadMedia     = "post_upload_media"
 	cbPostRegen           = "post_regen"
-	cbPostRemove          = "post_remove"
-	cbPostRemoveConfirm   = "post_remove_confirm"
-	cbImgGenerate         = "img_gen"
-	cbImgKeep             = "img_keep"
-	cbImgDelete           = "img_delete"
-	cbImgDiscard          = "img_discard"
+	// cbPostModify starts the "✏️ Modify with instructions" wizard for a
+	// single cached post variation, locking its variationIndex so a
+	// free-text follow-up edits just that variation instead of
+	// regenerating all 3 (unlike cbPostRegen).
+	cbPostModify        = "post_modify"
+	cbPostRemove        = "post_remove"
+	cbPostRemoveConfirm = "post_remove_confirm"
+	cbImgGenerate       = "img_gen"
+	cbImgKeep           = "img_keep"
+	cbImgDelete         = "img_delete"
+	cbImgDiscard        = "img_discard"
 	// cbVidGenerate triggers image-to-video generation (Wan 2.5 via
 	// fal.ai) from a previously generated image, mirroring cbImgGenerate.
 	cbVidGenerate = "vid_gen"
@@ -301,6 +306,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 			return handled, err
 		}
 		if handled, err := u.handlePostMediaUploadWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handleModifyPostVariationWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
 		if handled, err := u.handleImageWizardText(ctx, chatID, text); handled || err != nil {
@@ -554,6 +562,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.startPostMediaUploadWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
 		err = u.regeneratePostIdeas(ctx, cb.ChatID, payload)
+	case cbPostModify:
+		err = u.startModifyPostVariationWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgGenerate:
 		err = u.generateImage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgKeep:
@@ -1011,6 +1021,12 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 				CallbackData: fmt.Sprintf("%s:%d:%d", cbPostUploadMedia, i, clientID),
 			},
 		})
+		rows = append(rows, []ports.InlineButton{
+			{
+				Text:         i18n.T(lang, "button.modify_variation"),
+				CallbackData: fmt.Sprintf("%s:%d:%d", cbPostModify, i, clientID),
+			},
+		})
 		if err := u.tg.SendMessageWithInlineKeyboard(chatID, text, rows); err != nil {
 			return err
 		}
@@ -1204,6 +1220,8 @@ func (u *BotUseCase) generateImageAsync(ctx context.Context, chatID int64, lang 
 	rows := [][]ports.InlineButton{
 		{
 			{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
+		},
+		{
 			{Text: i18n.T(lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
 		},
 		{
@@ -1534,10 +1552,8 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 			}
 		} else {
 			rows = [][]ports.InlineButton{
-				{
-					{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, img.ID)},
-					{Text: i18n.T(lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, img.ID)},
-				},
+				{{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, img.ID)}},
+				{{Text: i18n.T(lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, img.ID)}},
 				videoBtnRow,
 			}
 		}
@@ -1719,10 +1735,8 @@ func (u *BotUseCase) sendClientVideos(ctx context.Context, chatID int64, tgUser 
 			}
 		} else {
 			rows = [][]ports.InlineButton{
-				{
-					{Text: i18n.T(lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, vid.ID)},
-					{Text: i18n.T(lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, vid.ID)},
-				},
+				{{Text: i18n.T(lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, vid.ID)}},
+				{{Text: i18n.T(lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, vid.ID)}},
 			}
 		}
 
@@ -1834,17 +1848,22 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 
 	lastRows := deleteRow
 	if draft.Status != domain.PostDraftStatusPublished {
-		actionsRow := []ports.InlineButton{
+		publishRow := []ports.InlineButton{
 			{Text: i18n.T(lang, "button.publish_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublish, draft.ID)},
 			{Text: i18n.T(lang, "button.publish_tiktok"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublishTikTok, draft.ID)},
 		}
+		managementRow := []ports.InlineButton{}
 		if draft.Status != domain.PostDraftStatusScheduled {
-			actionsRow = append(actionsRow, ports.InlineButton{
+			managementRow = append(managementRow, ports.InlineButton{
 				Text:         i18n.T(lang, "button.schedule_post"),
 				CallbackData: fmt.Sprintf("%s:%d", cbPostSchedule, draft.ID),
 			})
 		}
-		lastRows = append([][]ports.InlineButton{actionsRow}, deleteRow...)
+		managementRow = append(managementRow, ports.InlineButton{
+			Text:         i18n.T(lang, "button.delete_post"),
+			CallbackData: fmt.Sprintf("%s:%d", cbPostRemove, draft.ID),
+		})
+		lastRows = [][]ports.InlineButton{publishRow, managementRow}
 	}
 
 	var items []postMediaItem

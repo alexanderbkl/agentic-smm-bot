@@ -62,6 +62,11 @@ Request: `{ "token": string }` — Response: `{ "access_token": string, "expires
 `{ "variations": [PostVariation, PostVariation, PostVariation] }`, where
 `PostVariation = { caption, hashtags: string[], image_prompt }`.
 
+`POST /api/v1/llm/post-ideas/modify` — `{ client_id, system_prompt, original_text, instructions, language }` →
+`{ "variation": PostVariation }`. REST equivalent of the bot's `post_modify` callback
+(`LLMProvider.ModifyPostIdea`): applies free-text `instructions` to a single previously generated
+variation's serialized `original_text` instead of regenerating all 3 from scratch.
+
 ## Post drafts (📄 View Posts)
 
 | Method | Path                         | Body                                                                 |

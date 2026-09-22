@@ -432,6 +432,10 @@ func (fakeLLMProvider) ExplainModeration(ctx context.Context, req ports.Moderati
 	return "test moderation explanation", nil
 }
 
+func (fakeLLMProvider) ModifyPostIdea(ctx context.Context, systemPrompt, originalText, userInstructions string) (*ports.PostVariation, error) {
+	return nil, errors.New("not implemented")
+}
+
 type fakePublisher struct {
 	mediaID string
 	err     error
@@ -1070,6 +1074,15 @@ func TestGenerateVideo_Success(t *testing.T) {
 	}
 	if !handled {
 		t.Fatalf("expected wizard to handle the negative prompt")
+	}
+
+	// Now simulate user skipping the custom duration prompt
+	handled, err = uc.HandleWizardText(ctx, 100, "/skip")
+	if err != nil {
+		t.Fatalf("HandleWizardText (duration): %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected wizard to handle the duration prompt")
 	}
 
 	// After finishing the wizard, verify video was generated

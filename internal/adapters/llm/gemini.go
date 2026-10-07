@@ -170,6 +170,75 @@ func (p *GeminiProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origi
 	return parsePostVariationResponse(completion.Candidates[0].Content.Parts[0].Text)
 }
 
+func (p *GeminiProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string) (string, string, error) {
+	if p.apiKey == "" {
+		return "", "", fmt.Errorf("GEMINI_API_KEY is required")
+	}
+
+	endpoint := fmt.Sprintf(
+		"https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s",
+		url.PathEscape(p.model),
+		url.QueryEscape(p.apiKey),
+	)
+	body := map[string]any{
+		"system_instruction": map[string]any{
+			"parts": []map[string]string{{"text": ports.MotionPromptSystemPrompt}},
+		},
+		"contents": []map[string]any{
+			{
+				"role":  "user",
+				"parts": []map[string]string{{"text": buildMotionUserPrompt(imagePrompt, postContext)}},
+			},
+		},
+		"generationConfig": map[string]string{
+			"response_mime_type": "application/json",
+		},
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return "", "", fmt.Errorf("marshal gemini request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", "", fmt.Errorf("build gemini request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := p.httpClient.Do(httpReq)
+	if err != nil {
+		return "", "", fmt.Errorf("call gemini: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", "", fmt.Errorf("read gemini response: %w", err)
+	}
+	if resp.StatusCode >= 300 {
+		return "", "", fmt.Errorf("gemini returned status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var completion struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal(respBody, &completion); err != nil {
+		return "", "", fmt.Errorf("decode gemini completion: %w", err)
+	}
+	if len(completion.Candidates) == 0 || len(completion.Candidates[0].Content.Parts) == 0 {
+		return "", "", fmt.Errorf("gemini returned no content")
+	}
+
+	return parseMotionPromptResponse(completion.Candidates[0].Content.Parts[0].Text)
+}
+
 func (p *GeminiProvider) ExplainModeration(ctx context.Context, req ports.ModerationExplanationRequest) (string, error) {
 	if p.apiKey == "" {
 		return "", fmt.Errorf("GEMINI_API_KEY is required")

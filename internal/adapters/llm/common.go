@@ -74,3 +74,25 @@ func parsePostIdeasResponse(raw string) (*ports.PostIdeasResponse, error) {
 	}
 	return resp, nil
 }
+
+func buildMotionUserPrompt(imagePrompt, postContext string) string {
+	return fmt.Sprintf("Image prompt:\n%s\n\nPost context:\n%s",
+		strings.TrimSpace(imagePrompt), strings.TrimSpace(postContext))
+}
+
+// parseMotionPromptResponse decodes the {"motion_prompt","negative_prompt"}
+// JSON object returned for GenerateMotionPrompt.
+func parseMotionPromptResponse(raw string) (string, string, error) {
+	var dto struct {
+		Motion   string `json:"motion_prompt"`
+		Negative string `json:"negative_prompt"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &dto); err != nil {
+		return "", "", fmt.Errorf("decode llm motion prompt response: %w", err)
+	}
+	motion := strings.TrimSpace(dto.Motion)
+	if motion == "" {
+		return "", "", fmt.Errorf("llm returned an empty motion prompt")
+	}
+	return motion, strings.TrimSpace(dto.Negative), nil
+}

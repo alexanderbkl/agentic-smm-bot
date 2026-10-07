@@ -432,6 +432,10 @@ func (fakeLLMProvider) ExplainModeration(ctx context.Context, req ports.Moderati
 	return "test moderation explanation", nil
 }
 
+func (fakeLLMProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt, postContext string) (string, string, error) {
+	return "slow pan", "blurry", nil
+}
+
 func (fakeLLMProvider) ModifyPostIdea(ctx context.Context, systemPrompt, originalText, userInstructions string) (*ports.PostVariation, error) {
 	return nil, errors.New("not implemented")
 }
@@ -1053,39 +1057,7 @@ func TestGenerateVideo_Success(t *testing.T) {
 		t.Fatalf("generateVideo: %v", err)
 	}
 
-	// Verify wizard was started (message about prompt should have been sent)
-	if len(tg.messages) < 1 {
-		t.Fatalf("expected at least 1 message sent to start wizard, got %d", len(tg.messages))
-	}
-
-	// Now simulate user providing motion prompt
-	handled, err := uc.HandleWizardText(ctx, 100, "slow cinematic camera movement")
-	if err != nil {
-		t.Fatalf("HandleWizardText (prompt): %v", err)
-	}
-	if !handled {
-		t.Fatalf("expected wizard to handle the prompt")
-	}
-
-	// Now simulate user providing negative prompt
-	handled, err = uc.HandleWizardText(ctx, 100, "blurry")
-	if err != nil {
-		t.Fatalf("HandleWizardText (negative prompt): %v", err)
-	}
-	if !handled {
-		t.Fatalf("expected wizard to handle the negative prompt")
-	}
-
-	// Now simulate user skipping the custom duration prompt
-	handled, err = uc.HandleWizardText(ctx, 100, "/skip")
-	if err != nil {
-		t.Fatalf("HandleWizardText (duration): %v", err)
-	}
-	if !handled {
-		t.Fatalf("expected wizard to handle the duration prompt")
-	}
-
-	// After finishing the wizard, verify video was generated
+	// Generation starts immediately with LLM-derived motion prompts
 	if tg.videos != 1 {
 		t.Fatalf("expected 1 video sent, got %d", tg.videos)
 	}

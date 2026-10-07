@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -156,6 +157,8 @@ func (p *FalWan25Provider) GenerateVideo(ctx context.Context, req ports.VideoGen
 		return nil, fmt.Errorf("video durations longer than 10s require ports.ObjectStorage to be configured (to publish intermediate chunk frames)")
 	}
 
+	log.Printf("wan25: starting video generation (model=%s requested=%ds chunks=%v resolution=%s)", p.model, req.DurationSeconds, chunks, p.resolution)
+
 	var (
 		chunkFiles  []string
 		contentType string
@@ -171,13 +174,16 @@ func (p *FalWan25Provider) GenerateVideo(ctx context.Context, req ports.VideoGen
 	for i, chunkSeconds := range chunks {
 		data, ct, fn, err := p.generateChunk(ctx, req, imageURL, chunkSeconds)
 		if err != nil {
+			log.Printf("wan25: chunk %d/%d (%ds) generation failed: %v", i+1, len(chunks), chunkSeconds, err)
 			return nil, fmt.Errorf("generate chunk %d/%d: %w", i+1, len(chunks), err)
 		}
+		log.Printf("wan25: chunk %d/%d (%ds) downloaded (%d bytes, content-type=%q)", i+1, len(chunks), chunkSeconds, len(data), ct)
 		contentType = ct
 		fileName = fn
 
 		chunkPath, err := writeTempVideoFile(data)
 		if err != nil {
+			log.Printf("wan25: write chunk %d/%d temp file failed: %v", i+1, len(chunks), err)
 			return nil, err
 		}
 		chunkFiles = append(chunkFiles, chunkPath)
@@ -185,10 +191,12 @@ func (p *FalWan25Provider) GenerateVideo(ctx context.Context, req ports.VideoGen
 		if i < len(chunks)-1 {
 			frame, err := extractLastFrame(chunkPath)
 			if err != nil {
+				log.Printf("wan25: extract last frame from chunk %d/%d (%s) failed: %v", i+1, len(chunks), chunkPath, err)
 				return nil, fmt.Errorf("extract last frame from chunk %d: %w", i+1, err)
 			}
 			nextURL, err := p.objectStorage.UploadPublic(ctx, chunkFrameObjectKey(i), frame, "image/jpeg")
 			if err != nil {
+				log.Printf("wan25: upload chunk %d/%d last frame failed: %v", i+1, len(chunks), err)
 				return nil, fmt.Errorf("upload chunk %d frame: %w", i+1, err)
 			}
 			imageURL = nextURL
@@ -197,6 +205,7 @@ func (p *FalWan25Provider) GenerateVideo(ctx context.Context, req ports.VideoGen
 
 	data, err := stitchVideoChunks(chunkFiles)
 	if err != nil {
+		log.Printf("wan25: stitching %d chunk(s) failed: %v", len(chunkFiles), err)
 		return nil, err
 	}
 
@@ -222,21 +231,26 @@ func (p *FalWan25Provider) generateChunk(ctx context.Context, req ports.VideoGen
 	if err != nil {
 		return nil, "", "", err
 	}
+	log.Printf("wan25: submitted job request_id=%s duration=%ds", submitted.RequestID, chunkSeconds)
 
 	if err := p.pollUntilComplete(ctx, submitted.StatusURL); err != nil {
+		log.Printf("wan25: request_id=%s did not complete: %v", submitted.RequestID, err)
 		return nil, "", "", err
 	}
 
 	output, err := p.fetchResult(ctx, submitted.ResponseURL)
 	if err != nil {
+		log.Printf("wan25: request_id=%s fetch result failed: %v", submitted.RequestID, err)
 		return nil, "", "", err
 	}
 	if output.Video.URL == "" {
+		log.Printf("wan25: request_id=%s result contained no video url", submitted.RequestID)
 		return nil, "", "", fmt.Errorf("wan 2.5 returned no video url")
 	}
 
 	data, contentType, err = p.download(ctx, output.Video.URL)
 	if err != nil {
+		log.Printf("wan25: request_id=%s download of %s failed: %v", submitted.RequestID, output.Video.URL, err)
 		return nil, "", "", err
 	}
 	if contentType == "" {
@@ -296,7 +310,8 @@ func (p *FalWan25Provider) pollUntilComplete(ctx context.Context, statusURL stri
 		p.setHeaders(httpReq)
 
 		var status queueStatusResponse
-		if _, err := p.do(httpReq, &status); err != nil {
+		var raw rawBody
+		if _, err := p.doRaw(httpReq, &status, &raw); err != nil {
 			return fmt.Errorf("poll wan 2.5 status: %w", err)
 		}
 
@@ -304,6 +319,7 @@ func (p *FalWan25Provider) pollUntilComplete(ctx context.Context, statusURL stri
 		case "COMPLETED":
 			return nil
 		case "FAILED", "ERROR":
+			log.Printf("wan25: job reported status %s (status_url=%s) body=%s", status.Status, statusURL, raw)
 			return fmt.Errorf("wan 2.5 video generation failed (status %s)", status.Status)
 		}
 
@@ -364,9 +380,17 @@ func (p *FalWan25Provider) setHeaders(req *http.Request) {
 	req.Header.Set("Accept", "application/json")
 }
 
+// rawBody captures a response's raw bytes for diagnostic logging.
+type rawBody string
+
 func (p *FalWan25Provider) do(req *http.Request, out interface{}) (http.Header, error) {
+	return p.doRaw(req, out, nil)
+}
+
+func (p *FalWan25Provider) doRaw(req *http.Request, out interface{}, raw *rawBody) (http.Header, error) {
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
+		log.Printf("wan25: %s %s failed: %v", req.Method, req.URL.Host+req.URL.Path, err)
 		return nil, fmt.Errorf("call fal.ai: %w", err)
 	}
 	defer resp.Body.Close()
@@ -376,11 +400,16 @@ func (p *FalWan25Provider) do(req *http.Request, out interface{}) (http.Header, 
 		return nil, fmt.Errorf("read fal.ai response: %w", err)
 	}
 
+	if raw != nil {
+		*raw = rawBody(body)
+	}
 	if resp.StatusCode >= 300 {
+		log.Printf("wan25: %s %s returned status %d: %s", req.Method, req.URL.Host+req.URL.Path, resp.StatusCode, string(body))
 		return nil, fmt.Errorf("fal.ai returned status %d: %s", resp.StatusCode, string(body))
 	}
 
 	if err := json.Unmarshal(body, out); err != nil {
+		log.Printf("wan25: decode response of %s %s failed: %v (body=%s)", req.Method, req.URL.Host+req.URL.Path, err, string(body))
 		return nil, fmt.Errorf("decode fal.ai response: %w", err)
 	}
 	return resp.Header, nil

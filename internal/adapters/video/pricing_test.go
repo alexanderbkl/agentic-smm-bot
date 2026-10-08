@@ -113,3 +113,31 @@ func TestCalculateVideoCostUSD_MultiChunkTotalDuration(t *testing.T) {
 		t.Fatalf("calculateVideoCostUSD() = %v, want %v", *got, want)
 	}
 }
+
+func TestFetchUnitPriceUSD_ParsesPricesArray(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"prices":[{"endpoint_id":"m","unit_price":0.05,"unit":"seconds","currency":"USD"}],"next_cursor":null,"has_more":false}`))
+	}))
+	defer server.Close()
+
+	orig := falPricingURL
+	falPricingURL = server.URL
+	defer func() { falPricingURL = orig }()
+
+	p := &FalWan25Provider{httpClient: server.Client(), apiKey: "k", model: "m"}
+	got, err := p.fetchUnitPriceUSD(context.Background())
+	if err != nil || got != 0.05 {
+		t.Fatalf("fetchUnitPriceUSD() = %v, %v; want 0.05", got, err)
+	}
+}
+
+func TestCalculateXAIVideoCostUSD(t *testing.T) {
+	os.Unsetenv("XAI_VIDEO_UNIT_PRICE_USD")
+	if got := calculateXAIVideoCostUSD(10); got != staticXAIUnitPriceUSD*10 {
+		t.Fatalf("got %v", got)
+	}
+	t.Setenv("XAI_VIDEO_UNIT_PRICE_USD", "0.1")
+	if got := calculateXAIVideoCostUSD(5); got != 0.5 {
+		t.Fatalf("got %v", got)
+	}
+}

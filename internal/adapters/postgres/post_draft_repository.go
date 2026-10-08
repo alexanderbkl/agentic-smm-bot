@@ -33,6 +33,8 @@ func (r *PostDraftRepository) Create(ctx context.Context, draft *domain.PostDraf
 		Hashtags:    draft.Hashtags,
 		ImagePrompt: draft.ImagePrompt,
 		Status:      draft.Status,
+		LlmProvider: draft.LLMProvider,
+		CostUSD:     draft.CostUSD,
 	}
 	if err := p.WithContext(ctx).Create(record); err != nil {
 		return fmt.Errorf("create post draft: %w", err)
@@ -109,6 +111,8 @@ func toDomainPostDraft(m *model.PostDraft) *domain.PostDraft {
 		ScheduledAt:     m.ScheduledAt,
 		ScheduledChatID: m.ScheduledChatID,
 		RiverJobID:      m.RiverJobID,
+		LLMProvider:     m.LlmProvider,
+		CostUSD:         m.CostUSD,
 	}
 }
 

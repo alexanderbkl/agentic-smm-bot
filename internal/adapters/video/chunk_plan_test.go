@@ -40,3 +40,28 @@ func TestChunkPlan(t *testing.T) {
 		})
 	}
 }
+
+func TestSplitByMaxChunk(t *testing.T) {
+	cases := []struct {
+		total, max int
+		want       []int
+	}{
+		{5, 15, []int{5}},
+		{15, 15, []int{15}},
+		{20, 15, []int{15, 5}},
+		{25, 15, []int{15, 10}},
+		{30, 15, []int{15, 15}},
+		{30, 0, []int{30}},
+	}
+	for _, tc := range cases {
+		got := splitByMaxChunk(tc.total, tc.max)
+		if len(got) != len(tc.want) {
+			t.Fatalf("splitByMaxChunk(%d,%d) = %v, want %v", tc.total, tc.max, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("splitByMaxChunk(%d,%d) = %v, want %v", tc.total, tc.max, got, tc.want)
+			}
+		}
+	}
+}

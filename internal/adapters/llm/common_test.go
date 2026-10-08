@@ -21,3 +21,16 @@ func TestParsePostIdeasResponseRejectsWrongCount(t *testing.T) {
 		t.Fatal("expected error when response does not contain exactly 3 variations")
 	}
 }
+
+func TestEstimateTextCostUSD(t *testing.T) {
+	got := estimateTextCostUSD("gpt-4o", 1_000_000, 1_000_000)
+	if got == nil || *got != 12.5 {
+		t.Fatalf("gpt-4o cost = %v, want 12.5", got)
+	}
+	if estimateTextCostUSD("unknown-model", 10, 10) != nil {
+		t.Fatal("expected nil for unknown model")
+	}
+	if estimateTextCostUSD("gpt-4o", 0, 0) != nil {
+		t.Fatal("expected nil without usage")
+	}
+}

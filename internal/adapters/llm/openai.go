@@ -79,6 +79,10 @@ func (p *OpenAIProvider) GeneratePostIdeas(ctx context.Context, req ports.PostId
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(respBody, &completion); err != nil {
 		return nil, fmt.Errorf("decode openai completion: %w", err)
@@ -87,7 +91,12 @@ func (p *OpenAIProvider) GeneratePostIdeas(ctx context.Context, req ports.PostId
 		return nil, fmt.Errorf("openai returned no choices")
 	}
 
-	return parsePostIdeasResponse(completion.Choices[0].Message.Content)
+	ideas, err := parsePostIdeasResponse(completion.Choices[0].Message.Content)
+	if err != nil {
+		return nil, err
+	}
+	ideas.CostUSD = estimateTextCostUSD(p.model, completion.Usage.PromptTokens, completion.Usage.CompletionTokens)
+	return ideas, nil
 }
 
 func (p *OpenAIProvider) ModifyPostIdea(ctx context.Context, systemPrompt, originalText, userInstructions string) (*ports.PostVariation, error) {

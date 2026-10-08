@@ -53,6 +53,9 @@ type imageToVideoWizardState struct {
 	prompt          string
 	negativePrompt  string
 	durationSeconds int
+	// auto means the motion/negative prompts are LLM-generated, so the
+	// wizard only collects the duration.
+	auto bool
 }
 
 type standaloneImageWizardState struct {
@@ -624,6 +627,9 @@ func (u *BotUseCase) handleImageToVideoWizardText(ctx context.Context, chatID in
 		}
 		state.durationSeconds = duration
 		u.clearImageToVideoWizard(chatID)
+		if state.auto {
+			return true, u.finishImageToVideoAuto(ctx, chatID, state)
+		}
 		return true, u.finishImageToVideoWizard(ctx, chatID, state)
 	default:
 		return true, nil

@@ -56,6 +56,9 @@ func NewXAIVideoProvider(objectStorage ports.ObjectStorage) *XAIVideoProvider {
 	model := os.Getenv("XAI_VIDEO_MODEL")
 	if model == "" {
 		model = defaultXAIVideoModel
+	} else if !strings.HasPrefix(strings.ToLower(model), "grok") {
+		log.Printf("xai: ignoring XAI_VIDEO_MODEL=%q (not a grok model); using %s", model, defaultXAIVideoModel)
+		model = defaultXAIVideoModel
 	}
 	duration := os.Getenv("WAN_VIDEO_DURATION")
 	if duration == "" {

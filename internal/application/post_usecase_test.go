@@ -1082,7 +1082,10 @@ func TestGenerateVideo_Success(t *testing.T) {
 		t.Fatalf("generateVideo: %v", err)
 	}
 
-	// Generation starts immediately with LLM-derived motion prompts
+	handled, err := uc.HandleWizardText(ctx, 100, "10")
+	if err != nil || !handled {
+		t.Fatalf("expected wizard to handle duration: %v %v", handled, err)
+	}
 	if tg.videos != 1 {
 		t.Fatalf("expected 1 video sent, got %d", tg.videos)
 	}

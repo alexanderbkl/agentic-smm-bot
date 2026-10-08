@@ -1664,10 +1664,9 @@ func (u *BotUseCase) generateVideoCustom(ctx context.Context, chatID int64, tgUs
 	return u.startImageToVideoWizard(ctx, chatID, imageID, tgUser)
 }
 
-// generateVideoAuto handles cbVidGenAuto taps: it immediately starts video
-// generation in the background. The motion/negative prompts are deduced by
-// the LLM from the image's prompt (falling back to
-// ports.DefaultMotionPrompt if that fails).
+// generateVideoAuto handles cbVidGenAuto taps: it asks the user for the
+// video duration, after which the motion/negative prompts are deduced by the
+// LLM from the image's prompt (see finishImageToVideoAuto).
 func (u *BotUseCase) generateVideoAuto(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
 	user, _, err := u.getOrCreateUser(ctx, tgUser)
 	if err != nil {
@@ -1680,21 +1679,44 @@ func (u *BotUseCase) generateVideoAuto(ctx context.Context, chatID int64, tgUser
 		return err
 	}
 
-	img, err := u.generatedImages.FindByID(ctx, imageID)
-	if err != nil {
+	if _, err := u.generatedImages.FindByID(ctx, imageID); err != nil {
 		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
 			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
 		}
 		return fmt.Errorf("find generated image: %w", err)
 	}
 
+	// Ask for the duration first; finishImageToVideoAuto then generates the
+	// prompts with the LLM and starts the video.
+	u.setImageToVideoWizard(chatID, &imageToVideoWizardState{
+		imageID: imageID,
+		userID:  user.ID,
+		lang:    lang,
+		stage:   imageToVideoWizardStageAwaitingDuration,
+		auto:    true,
+	})
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.imagevideo.ask_duration"))
+}
+
+// finishImageToVideoAuto runs once the user has picked a duration in the
+// "AI prompts" flow: it asks the LLM for motion/negative prompts (falling
+// back to ports.DefaultMotionPrompt on failure) and generates the video.
+func (u *BotUseCase) finishImageToVideoAuto(ctx context.Context, chatID int64, state *imageToVideoWizardState) error {
+	lang := state.lang
+	img, err := u.generatedImages.FindByID(ctx, state.imageID)
+	if err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
 	provider, err := u.defaultVideoProvider()
 	if err != nil {
 		return err
 	}
 	imageURL, err := u.resolvePublicImageURL(ctx, *img)
 	if err != nil {
-		log.Printf("resolve public image url for video (image %d): %v", imageID, err)
+		log.Printf("resolve public image url for video (image %d): %v", state.imageID, err)
 		return u.tg.SendMessage(chatID, i18n.T(lang, "video.generation_failed"))
 	}
 	if err := u.tg.SendMessage(chatID, i18n.T(lang, "video.generating_motion")); err != nil {
@@ -1708,15 +1730,10 @@ func (u *BotUseCase) generateVideoAuto(ctx context.Context, chatID int64, tgUser
 	}
 
 	u.runAsync(func() {
-		state := &imageToVideoWizardState{
-			imageID: imageID,
-			userID:  user.ID,
-			lang:    lang,
-			prompt:  ports.DefaultMotionPrompt,
-		}
+		state.prompt = ports.DefaultMotionPrompt
 		motion, negative, err := u.llm.GenerateMotionPrompt(ctx, img.Prompt, postContext)
 		if err != nil || strings.TrimSpace(motion) == "" {
-			log.Printf("generate motion prompt failed for image %d, falling back to default: %v", imageID, err)
+			log.Printf("generate motion prompt failed for image %d, falling back to default: %v", state.imageID, err)
 		} else {
 			state.prompt = motion
 			state.negativePrompt = negative

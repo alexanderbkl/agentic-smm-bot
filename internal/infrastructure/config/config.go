@@ -25,7 +25,7 @@ type Config struct {
 	GeminiModel      string
 	XAIKey           string
 	XAIModel         string
-	DalleModel       string
+	ImageModel       string
 	DalleImageSize   string
 	ImagesStorageDir string
 	// DisplayImageProviderName overrides the human-friendly provider name
@@ -88,7 +88,7 @@ func Load() Config {
 		GeminiModel:      getenv("GEMINI_MODEL", "gemini-2.5-pro"),
 		XAIKey:           getenv("XAI_API_KEY", ""),
 		XAIModel:         getenv("XAI_MODEL", "grok-3"),
-		DalleModel:       getenv("DALLE_MODEL", "dall-e-3"),
+		ImageModel:       getenv("IMAGE_MODEL", "dall-e-3"),
 		// DalleImageSize defaults to the original square "1024x1024" to
 		// keep existing behavior/cost unchanged. Set DALLE_IMAGE_SIZE to
 		// the portrait "1024x1792" if you plan to generate Wan 2.5
@@ -99,7 +99,7 @@ func Load() Config {
 		ImagesStorageDir: getenv("IMAGES_STORAGE_DIR", "../images"),
 		// DISPLAY_IMAGE_PROVIDER_NAME lets operators rebrand the UI label
 		// used for generated-image messages without a code change (e.g.
-		// when DALLE_MODEL is set to "gpt-image-2").
+		// when IMAGE_MODEL is set to "gpt-image-2").
 		DisplayImageProviderName: getenv("DISPLAY_IMAGE_PROVIDER_NAME", ""),
 
 		FalAPIKey: getenv("FAL_KEY", ""),

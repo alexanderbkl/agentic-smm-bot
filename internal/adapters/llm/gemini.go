@@ -170,7 +170,7 @@ func (p *GeminiProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origi
 	return parsePostVariationResponse(completion.Candidates[0].Content.Parts[0].Text)
 }
 
-func (p *GeminiProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string) (string, string, error) {
+func (p *GeminiProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string, imageURL string) (string, string, error) {
 	if p.apiKey == "" {
 		return "", "", fmt.Errorf("GEMINI_API_KEY is required")
 	}

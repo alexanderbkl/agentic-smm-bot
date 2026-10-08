@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -38,6 +39,7 @@ type S3Config struct {
 // S3-compatible provider).
 type S3Storage struct {
 	client        *s3.Client
+	presigner     *s3.PresignClient
 	bucket        string
 	publicBaseURL string
 }
@@ -76,6 +78,7 @@ func NewS3Storage(ctx context.Context, cfg S3Config) (*S3Storage, error) {
 
 	return &S3Storage{
 		client:        client,
+		presigner:     s3.NewPresignClient(client),
 		bucket:        cfg.Bucket,
 		publicBaseURL: strings.TrimRight(cfg.PublicBaseURL, "/"),
 	}, nil
@@ -98,4 +101,19 @@ func (s *S3Storage) UploadPublic(ctx context.Context, key string, data []byte, c
 	}
 
 	return fmt.Sprintf("%s/%s", s.publicBaseURL, key), nil
+}
+
+// PresignGetURL implements ports.ObjectStorage by returning a temporary
+// presigned GET URL for the object stored under key.
+func (s *S3Storage) PresignGetURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	key = strings.TrimLeft(key, "/")
+
+	req, err := s.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: &s.bucket,
+		Key:    &key,
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", fmt.Errorf("presign s3 get object: %w", err)
+	}
+	return req.URL, nil
 }

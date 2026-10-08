@@ -35,7 +35,7 @@ var dallePricingUSD = map[string]map[string]float64{
 
 // defaultImageCostUSD is used when model/size isn't found in
 // dallePricingUSD (e.g. a newer/unlisted model or size was configured via
-// DALLE_MODEL/DALLE_IMAGE_SIZE), so CostUSD is still populated with a
+// IMAGE_MODEL/DALLE_IMAGE_SIZE), so CostUSD is still populated with a
 // best-effort estimate instead of being left nil.
 const defaultImageCostUSD = 0.040
 

@@ -51,6 +51,17 @@ Analyze BOTH the post draft text (post context) and the visual elements of the a
 Also write a negative prompt listing artifacts to avoid (e.g. distortion, morphing, flicker, extra limbs, text, watermark, jitter).
 Return ONLY a JSON object: {"motion_prompt": "...", "negative_prompt": "..."}. No markdown fences, no extra text.`
 
+// MotionPromptRefineSystemPrompt / NegativePromptRefineSystemPrompt instruct
+// the LLM to rewrite an existing prompt so it incorporates the user's
+// custom description (e.g. an action) while keeping its style.
+const MotionPromptRefineSystemPrompt = `You refine image-to-video motion prompts for the Wan 2.5 model.
+Rewrite the current motion prompt (1-3 sentences) so it incorporates the user's custom description (for example an action or specific movement) while keeping the existing environmental/camera movement where compatible.
+Return ONLY the new motion prompt text. No quotes, no markdown, no extra text.`
+
+const NegativePromptRefineSystemPrompt = `You refine negative prompts for the Wan 2.5 image-to-video model.
+Rewrite the current negative prompt as a comma-separated list of things to avoid, incorporating the user's custom description while keeping the existing useful terms.
+Return ONLY the new negative prompt text. No quotes, no markdown, no extra text.`
+
 type LLMProvider interface {
 	GeneratePostIdeas(ctx context.Context, req PostIdeasRequest) (*PostIdeasResponse, error)
 	ExplainModeration(ctx context.Context, req ModerationExplanationRequest) (string, error)

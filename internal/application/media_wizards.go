@@ -45,6 +45,12 @@ const (
 	imageToVideoWizardStageAwaitingPrompt imageToVideoWizardStage = iota
 	imageToVideoWizardStageAwaitingNegativePrompt
 	imageToVideoWizardStageAwaitingDuration
+	// Review stages of the "AI prompts" flow: the user decides with
+	// Keep/Modify buttons, and typed text is the custom description.
+	imageToVideoWizardStageReviewMotion
+	imageToVideoWizardStageAwaitingMotionInstructions
+	imageToVideoWizardStageReviewNegative
+	imageToVideoWizardStageAwaitingNegativeInstructions
 )
 
 type imageToVideoWizardState struct {
@@ -58,6 +64,11 @@ type imageToVideoWizardState struct {
 	// auto means the motion/negative prompts are LLM-generated, so the
 	// wizard only collects the duration.
 	auto bool
+	// img/imageURL/provider are resolved once the LLM prompts are
+	// generated, and reused when the video generation finally starts.
+	img      *domain.GeneratedImage
+	imageURL string
+	provider ports.VideoProvider
 }
 
 type standaloneImageWizardState struct {
@@ -611,6 +622,10 @@ func (u *BotUseCase) handleImageToVideoWizardText(ctx context.Context, chatID in
 		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
 	}
 	switch state.stage {
+	case imageToVideoWizardStageAwaitingMotionInstructions, imageToVideoWizardStageAwaitingNegativeInstructions:
+		return true, u.refineVideoPrompt(ctx, chatID, state, trimmed)
+	case imageToVideoWizardStageReviewMotion, imageToVideoWizardStageReviewNegative:
+		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "video.prompt.use_buttons"))
 	case imageToVideoWizardStageAwaitingPrompt:
 		if strings.EqualFold(trimmed, "/skip") || trimmed == "" {
 			state.prompt = ports.DefaultMotionPrompt
@@ -766,8 +781,8 @@ func (u *BotUseCase) clearPostMediaUploadWizard(chatID int64) {
 }
 
 // videoGenerationTimeout bounds a single video generation. Wan 2.5 takes
-// roughly 150-250s per clip, so 6 minutes covers it plus network overhead.
-const videoGenerationTimeout = 6 * time.Minute
+// roughly 150-250s per clip, so 12 minutes covers a 30s video (3 chunks) plus network overhead.
+const videoGenerationTimeout = 12 * time.Minute
 
 // videoKeepAliveInterval is how often the user is told the video is still
 // being generated.
@@ -797,4 +812,105 @@ func (u *BotUseCase) startVideoKeepAlive(ctx context.Context, chatID int64, lang
 	}()
 	var once sync.Once
 	return func() { once.Do(func() { close(done) }) }
+}
+
+// sendVideoPromptReview shows the current LLM-generated motion (or negative)
+// prompt with Keep / Modify buttons.
+func (u *BotUseCase) sendVideoPromptReview(chatID int64, state *imageToVideoWizardState, negative bool) error {
+	keepCB, modCB, titleKey, prompt := cbVidMotionKeep, cbVidMotionModify, "video.prompt.motion_review", state.prompt
+	state.stage = imageToVideoWizardStageReviewMotion
+	if negative {
+		keepCB, modCB, titleKey, prompt = cbVidNegKeep, cbVidNegModify, "video.prompt.negative_review", state.negativePrompt
+		state.stage = imageToVideoWizardStageReviewNegative
+		if strings.TrimSpace(prompt) == "" {
+			prompt = "-"
+		}
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(state.lang, titleKey, prompt), [][]ports.InlineButton{
+		{{Text: i18n.T(state.lang, "button.video_prompt_keep"), CallbackData: keepCB}},
+		{{Text: i18n.T(state.lang, "button.video_prompt_modify"), CallbackData: modCB}},
+	})
+}
+
+// handleVideoPromptDecision handles the Keep / Modify buttons shown under
+// the motion and negative prompts.
+func (u *BotUseCase) handleVideoPromptDecision(ctx context.Context, chatID int64, action string) error {
+	state, ok := u.getImageToVideoWizard(chatID)
+	if !ok {
+		return nil
+	}
+	switch action {
+	case cbVidMotionKeep:
+		if state.stage != imageToVideoWizardStageReviewMotion {
+			return nil
+		}
+		return u.sendVideoPromptReview(chatID, state, true)
+	case cbVidMotionModify:
+		if state.stage != imageToVideoWizardStageReviewMotion {
+			return nil
+		}
+		state.stage = imageToVideoWizardStageAwaitingMotionInstructions
+		return u.tg.SendMessage(chatID, i18n.T(state.lang, "video.prompt.ask_motion_instructions"))
+	case cbVidNegModify:
+		if state.stage != imageToVideoWizardStageReviewNegative {
+			return nil
+		}
+		state.stage = imageToVideoWizardStageAwaitingNegativeInstructions
+		return u.tg.SendMessage(chatID, i18n.T(state.lang, "video.prompt.ask_negative_instructions"))
+	case cbVidNegKeep:
+		if state.stage != imageToVideoWizardStageReviewNegative {
+			return nil
+		}
+		u.clearImageToVideoWizard(chatID)
+		return u.startAutoVideoGeneration(ctx, chatID, state)
+	}
+	return nil
+}
+
+// refineVideoPrompt rewrites the motion or negative prompt under review
+// using the user's custom description, then shows it for review again.
+func (u *BotUseCase) refineVideoPrompt(ctx context.Context, chatID int64, state *imageToVideoWizardState, instructions string) error {
+	negative := state.stage == imageToVideoWizardStageAwaitingNegativeInstructions
+	if instructions == "" {
+		return u.tg.SendMessage(chatID, i18n.T(state.lang, "video.prompt.ask_motion_instructions"))
+	}
+	current, kind, systemPrompt := state.prompt, "motion prompt", ports.MotionPromptRefineSystemPrompt
+	if negative {
+		current, kind, systemPrompt = state.negativePrompt, "negative prompt", ports.NegativePromptRefineSystemPrompt
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.prompt.refining")); err != nil {
+		return err
+	}
+	// ExplainModeration is the LLMProvider's generic system+user text
+	// completion; it is reused here to rewrite a single prompt.
+	out, err := u.llm.ExplainModeration(ctx, ports.ModerationExplanationRequest{
+		SystemPrompt: systemPrompt,
+		UserPrompt:   fmt.Sprintf("Current %s:\n%s\n\nUser's custom description:\n%s", kind, strings.TrimSpace(current), instructions),
+	})
+	out = strings.Trim(strings.TrimSpace(out), "\"`")
+	if err != nil || out == "" {
+		log.Printf("refine %s failed (chat %d): %v", kind, chatID, err)
+		if sendErr := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.prompt.refine_failed")); sendErr != nil {
+			return sendErr
+		}
+		return u.sendVideoPromptReview(chatID, state, negative)
+	}
+	if negative {
+		state.negativePrompt = out
+	} else {
+		state.prompt = out
+	}
+	return u.sendVideoPromptReview(chatID, state, negative)
+}
+
+// startAutoVideoGeneration kicks off video generation once the user has
+// confirmed both prompts of the "AI prompts" flow.
+func (u *BotUseCase) startAutoVideoGeneration(ctx context.Context, chatID int64, state *imageToVideoWizardState) error {
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(state.provider.Name()))); err != nil {
+		return err
+	}
+	u.runAsync(func() {
+		u.finishImageToVideoWizardAsync(ctx, chatID, state, state.provider, state.img, state.imageURL)
+	})
+	return nil
 }

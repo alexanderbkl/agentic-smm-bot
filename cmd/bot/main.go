@@ -100,7 +100,7 @@ func main() {
 
 	imageDisplayName := cfg.DisplayImageProviderName
 	if imageDisplayName == "" {
-		imageDisplayName = cfg.ImageModel
+		imageDisplayName = application.FormatImageModelName(cfg.ImageModel)
 	}
 
 	useCase := application.NewBotUseCase(

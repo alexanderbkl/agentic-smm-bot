@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
@@ -146,16 +147,30 @@ func (p *OpenAIProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origi
 	return parsePostVariationResponse(completion.Choices[0].Message.Content)
 }
 
-func (p *OpenAIProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string) (string, string, error) {
+// motionPromptModel is the vision-capable model GenerateMotionPrompt always
+// uses so it can analyze the source image, regardless of OPENAI_MODEL.
+const motionPromptModel = "gpt-4o"
+
+func (p *OpenAIProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string, imageURL string) (string, string, error) {
 	if p.apiKey == "" {
 		return "", "", fmt.Errorf("OPENAI_API_KEY is required")
 	}
 
+	userContent := []map[string]any{
+		{"type": "text", "text": buildMotionUserPrompt(imagePrompt, postContext)},
+	}
+	if strings.TrimSpace(imageURL) != "" {
+		userContent = append(userContent, map[string]any{
+			"type":      "image_url",
+			"image_url": map[string]string{"url": imageURL},
+		})
+	}
+
 	body := map[string]any{
-		"model": p.model,
-		"messages": []map[string]string{
+		"model": motionPromptModel,
+		"messages": []map[string]any{
 			{"role": "system", "content": ports.MotionPromptSystemPrompt},
-			{"role": "user", "content": buildMotionUserPrompt(imagePrompt, postContext)},
+			{"role": "user", "content": userContent},
 		},
 		"response_format": map[string]string{"type": "json_object"},
 	}

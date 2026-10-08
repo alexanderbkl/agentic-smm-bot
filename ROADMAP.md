@@ -55,7 +55,7 @@ without leaving the flow:
   client. Both adapters are wired simultaneously (unlike the single-provider `LLM_PROVIDER`
   setting) since the user picks per-tap which one to use.
   * `DALLEProvider` calls OpenAI's `POST /v1/images/generations` (model configurable via
-    `DALLE_MODEL`, default `dall-e-3`) using `OPENAI_API_KEY`.
+    `IMAGE_MODEL`, default `dall-e-3`) using `OPENAI_API_KEY`.
 * **Storage:** every generated image is saved to disk **and** recorded in the database —
   the raw image bytes are written to a project-level `images/` directory that sits **one
   level above the repository root** (`../images` relative to the working directory,

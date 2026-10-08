@@ -34,11 +34,11 @@ const defaultNegativePrompt = "low resolution, error, worst quality, low quality
 
 // pollInterval/pollAttempts bound how long GenerateVideo waits for fal.ai
 // to finish rendering a clip before giving up. Video generation typically
-// takes 15-45 seconds; 3s * 60 attempts allows up to 3 minutes, generously
-// covering slower queue/render times without hanging forever.
+// takes 150-250 seconds; 5s * 72 attempts allows up to 6 minutes per chunk,
+// covering that baseline plus queue/network overhead without hanging forever.
 const (
-	pollInterval = 3 * time.Second
-	pollAttempts = 60
+	pollInterval = 5 * time.Second
+	pollAttempts = 72
 )
 
 // downloadTimeout bounds the final video-download request. It is

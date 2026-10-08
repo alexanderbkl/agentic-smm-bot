@@ -43,7 +43,7 @@ type DALLEProvider struct {
 }
 
 func NewDALLEProvider() *DALLEProvider {
-	model := os.Getenv("DALLE_MODEL")
+	model := os.Getenv("IMAGE_MODEL")
 	if model == "" {
 		model = "dall-e-3"
 	}

@@ -93,6 +93,9 @@ func NewFalWan25Provider(objectStorage ports.ObjectStorage) *FalWan25Provider {
 	model := os.Getenv("WAN_VIDEO_MODEL")
 	if model == "" {
 		model = defaultWanModel
+	} else if !strings.Contains(model, "/") {
+		log.Printf("wan25: ignoring WAN_VIDEO_MODEL=%q (not a fal.ai endpoint id); using %s", model, defaultWanModel)
+		model = defaultWanModel
 	}
 	resolution := os.Getenv("WAN_VIDEO_RESOLUTION")
 	if resolution == "" {

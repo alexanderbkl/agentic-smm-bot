@@ -59,17 +59,22 @@ type postWizardState struct {
 	clientName string
 	sysprompt  string
 	lang       i18n.Language
-	llm        string
+	// contentLang is the client's configured language, used for generated
+	// post text (as opposed to lang, the user's bot UI language).
+	contentLang string
+	llm         string
 }
 
 type generatedPostIdeasState struct {
-	clientID   int64
-	sysprompt  string
-	lang       i18n.Language
-	topic      string
-	variations [3]ports.PostVariation
-	llm        string
-	costUSD    *float64
+	clientID  int64
+	sysprompt string
+	lang      i18n.Language
+	// contentLang is the client's configured language for generated text.
+	contentLang string
+	topic       string
+	variations  [3]ports.PostVariation
+	llm         string
+	costUSD     *float64
 }
 
 // instagramWizardField enumerates the questions asked while connecting a
@@ -775,11 +780,12 @@ func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUse
 
 func (u *BotUseCase) startPostWizard(chatID int64, client *domain.Client, lang i18n.Language, llmName string) error {
 	u.setPostWizard(chatID, &postWizardState{
-		clientID:   client.ID,
-		clientName: client.Name,
-		sysprompt:  buildClientSystemPrompt(*client),
-		lang:       lang,
-		llm:        llmName,
+		clientID:    client.ID,
+		clientName:  client.Name,
+		sysprompt:   buildClientSystemPrompt(*client),
+		lang:        lang,
+		contentLang: client.Language,
+		llm:         llmName,
 	})
 	return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.ask_topic"))
 }
@@ -1037,20 +1043,21 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 	ideas, err := u.llmByName(state.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
 		ClientSystemPrompt: state.sysprompt,
 		UserTopic:          topic,
-		Lang:               string(state.lang),
+		Lang:               state.contentLang,
 	})
 	if err != nil {
 		return u.replyPostIdeasFailure(chatID, state.lang, "generate post ideas", err)
 	}
 
 	cache := &generatedPostIdeasState{
-		clientID:   state.clientID,
-		sysprompt:  state.sysprompt,
-		lang:       state.lang,
-		topic:      topic,
-		variations: ideas.Variations,
-		llm:        state.llm,
-		costUSD:    ideas.CostUSD,
+		clientID:    state.clientID,
+		sysprompt:   state.sysprompt,
+		lang:        state.lang,
+		contentLang: state.contentLang,
+		topic:       topic,
+		variations:  ideas.Variations,
+		llm:         state.llm,
+		costUSD:     ideas.CostUSD,
 	}
 	u.setGeneratedPostIdeas(chatID, cache)
 
@@ -1228,7 +1235,7 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 	ideas, err := u.llmByName(cache.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
 		ClientSystemPrompt: cache.sysprompt,
 		UserTopic:          cache.topic,
-		Lang:               string(cache.lang),
+		Lang:               cache.contentLang,
 	})
 	if err != nil {
 		return u.replyPostIdeasFailure(chatID, cache.lang, "regenerate post ideas", err)

@@ -96,7 +96,7 @@ func (u *BotUseCase) finishModifyPostVariationWizard(ctx context.Context, chatID
 	}
 
 	original := cache.variations[state.variationIndex]
-	updated, err := u.llm.ModifyPostIdea(ctx, cache.sysprompt, serializePostVariation(original), instructions)
+	updated, err := u.llmByName(cache.llm).ModifyPostIdea(ctx, cache.sysprompt, serializePostVariation(original), instructions)
 	if err != nil {
 		return errors.Join(fmt.Errorf("modify post idea: %w", err), u.tg.SendMessage(chatID, i18n.T(cache.lang, "post_modify.failed")))
 	}

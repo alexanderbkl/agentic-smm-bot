@@ -37,6 +37,7 @@ type standaloneVideoWizardState struct {
 	prompt          string
 	negativePrompt  string
 	durationSeconds int
+	providerName    string
 }
 
 type imageToVideoWizardStage int
@@ -66,9 +67,10 @@ type imageToVideoWizardState struct {
 	auto bool
 	// img/imageURL/provider are resolved once the LLM prompts are
 	// generated, and reused when the video generation finally starts.
-	img      *domain.GeneratedImage
-	imageURL string
-	provider ports.VideoProvider
+	img          *domain.GeneratedImage
+	imageURL     string
+	provider     ports.VideoProvider
+	providerName string
 }
 
 type standaloneImageWizardState struct {
@@ -84,7 +86,39 @@ type postMediaUploadWizardState struct {
 	variationIndex int
 }
 
-func (u *BotUseCase) startStandaloneVideoWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+// askStandaloneVideoProvider lets the user pick the video model before the
+// standalone video wizard starts (skipped when only one is configured).
+func (u *BotUseCase) askStandaloneVideoProvider(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+	if len(u.videoProviders) <= 1 {
+		return u.startStandaloneVideoWizard(ctx, chatID, tgUser, clientID, "")
+	}
+	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+	rows := make([][]ports.InlineButton, 0, len(u.videoProviders))
+	for _, name := range u.sortedVideoProviderNames() {
+		rows = append(rows, []ports.InlineButton{{
+			Text:         i18n.T(lang, "button.video_provider_"+name),
+			CallbackData: fmt.Sprintf("%s:%d:%s", cbVideoStandaloneProvider, clientID, name),
+		}})
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "video.choose_provider"), rows)
+}
+
+func (u *BotUseCase) startStandaloneVideoWizardWithProvider(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	parts := strings.SplitN(payload, ":", 2)
+	if len(parts) != 2 {
+		return fmt.Errorf("invalid standalone video provider payload: %q", payload)
+	}
+	clientID, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse client id from %q: %w", payload, err)
+	}
+	return u.startStandaloneVideoWizard(ctx, chatID, tgUser, clientID, parts[1])
+}
+
+func (u *BotUseCase) startStandaloneVideoWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64, providerName string) error {
 	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
 	if err != nil {
 		return u.replyClientNotFound(chatID, lang, err)
@@ -98,6 +132,8 @@ func (u *BotUseCase) startStandaloneVideoWizard(ctx context.Context, chatID int6
 		userID:   user.ID,
 		lang:     lang,
 		stage:    standaloneVideoWizardStageAwaitingMedia,
+
+		providerName: providerName,
 	})
 	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.video.start"))
 }
@@ -191,7 +227,7 @@ func (u *BotUseCase) handleStandaloneVideoWizardVideo(ctx context.Context, chatI
 }
 
 func (u *BotUseCase) finishStandaloneVideoWizard(ctx context.Context, chatID int64, state *standaloneVideoWizardState) error {
-	provider, err := u.defaultVideoProvider()
+	provider, err := u.videoProviderByName(state.providerName)
 	if err != nil {
 		return err
 	}
@@ -510,16 +546,30 @@ func (u *BotUseCase) handlePostMediaUploadWizardVideo(ctx context.Context, chatI
 	return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "post_media.uploaded_video"))
 }
 
-func (u *BotUseCase) defaultVideoProvider() (ports.VideoProvider, error) {
-	if len(u.videoProviders) == 0 {
-		return nil, fmt.Errorf("no video providers configured")
-	}
+func (u *BotUseCase) sortedVideoProviderNames() []string {
 	names := make([]string, 0, len(u.videoProviders))
 	for name := range u.videoProviders {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	return names
+}
+
+func (u *BotUseCase) defaultVideoProvider() (ports.VideoProvider, error) {
+	names := u.sortedVideoProviderNames()
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no video providers configured")
+	}
 	return u.videoProviders[names[0]], nil
+}
+
+// videoProviderByName returns the user-selected video provider, falling back
+// to the default one when name is empty or unknown.
+func (u *BotUseCase) videoProviderByName(name string) (ports.VideoProvider, error) {
+	if p, ok := u.videoProviders[name]; ok && p != nil {
+		return p, nil
+	}
+	return u.defaultVideoProvider()
 }
 
 func extractLastFrameFromVideo(videoBytes []byte) ([]byte, error) {
@@ -596,7 +646,7 @@ func (u *BotUseCase) clearStandaloneVideoWizard(chatID int64) {
 	delete(u.standaloneVideoWizards, chatID)
 }
 
-func (u *BotUseCase) startImageToVideoWizard(ctx context.Context, chatID int64, imageID int64, tgUser TelegramUser) error {
+func (u *BotUseCase) startImageToVideoWizard(ctx context.Context, chatID int64, imageID int64, tgUser TelegramUser, providerName string) error {
 	user, _, err := u.getOrCreateUser(ctx, tgUser)
 	if err != nil {
 		return fmt.Errorf("get or create user: %w", err)
@@ -607,6 +657,8 @@ func (u *BotUseCase) startImageToVideoWizard(ctx context.Context, chatID int64, 
 		userID:  user.ID,
 		lang:    lang,
 		stage:   imageToVideoWizardStageAwaitingPrompt,
+
+		providerName: providerName,
 	})
 	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.imagevideo.ask_prompt"))
 }
@@ -658,7 +710,7 @@ func (u *BotUseCase) handleImageToVideoWizardText(ctx context.Context, chatID in
 }
 
 func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64, state *imageToVideoWizardState) error {
-	provider, err := u.defaultVideoProvider()
+	provider, err := u.videoProviderByName(state.providerName)
 	if err != nil {
 		return err
 	}

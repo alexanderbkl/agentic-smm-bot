@@ -34,6 +34,7 @@ Here is the structured command map and routing architecture for your backend. Co
 
 * **`/create_post`** $\rightarrow$ `Content Engine Router` — **[x] Implemented**
 * Validates if a client session is locked; if not, redirects to `/clients`.
+* **[x] LLM choice**: inline keyboard **🤖 ChatGPT (GPT-4o)** / **🌟 Gemini** before the topic prompt; token-based `cost_usd` and provider stored on the saved draft.
 * `GET /api/v1/llm/post-ideas` $\rightarrow$ Injects client system prompt + current input. Returns 3 variations + tags.
 * `GET /api/v1/llm/image-prompt` $\rightarrow$ Generates standard prompt strings optimized for DALL-E.
 
@@ -80,6 +81,8 @@ without leaving the flow:
   posts at any time, not just immediately after generation.
 
 #### 🎬 Image-to-Video Generation (Wan 2.5 via fal.ai) — **[x] Implemented**
+
+**[x] Video model choice**: both the image-to-video and standalone video wizards offer **🎥 Wan 2.5 (fal.ai)** / **🌌 xAI Imagine Video** (xAI direct API); `generated_videos.cost_usd` is per-second based (`unit_price × duration`).
 
 Every generated image now carries its own **🎬 Generate Video** button, turning the static
 frame into a short (5–10s) motion clip suitable for stitching into an Instagram Reel or

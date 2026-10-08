@@ -124,6 +124,7 @@ func main() {
 		postgres.NewLoginTokenRepository(db),
 		cfg.WebUIBaseURL,
 	)
+	useCase.SetLLMProviders(llm.NewLLMProviders())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

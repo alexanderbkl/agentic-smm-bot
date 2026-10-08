@@ -52,6 +52,7 @@ type VideoProvider interface {
 // depending on the adapters package.
 const (
 	VideoProviderWan25 = "wan25"
+	VideoProviderXAI   = "xai"
 )
 
 // DefaultMotionPrompt is the generic camera/environmental motion prompt

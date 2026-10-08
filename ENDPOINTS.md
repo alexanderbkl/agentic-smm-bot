@@ -152,7 +152,9 @@ Both video paths (**🎬 Generate Video** from an image and **🎬 Generate stan
 for the video model via inline buttons (`vid_prov` / `client_video_standalone_prov`):
 **🎥 Wan 2.5 (fal.ai)** or **🌌 xAI Imagine Video** (`internal/adapters/video/xai.go`, xAI's direct
 `/v1/videos/generations` + `/v1/videos/{request_id}` API, `XAI_API_KEY`/`XAI_VIDEO_MODEL`). The
-choice is stored as `generated_videos.provider` (`wan25` / `xai`) with a duration-based `cost_usd`.
+Per-request limits are 10s for Wan 2.5 and 15s for xAI; the overall cap is 30s, so longer videos are
+split into chunks, each seeded with the previous chunk's last frame (`internal/adapters/video/chunked.go`)
+and stitched with ffmpeg. The choice is stored as `generated_videos.provider` (`wan25` / `xai`) with a duration-based `cost_usd`.
 
 Triggered by the **🎬 Generate Video** button shown under a generated image, right after
 generation or from the **🖼 Images** list.

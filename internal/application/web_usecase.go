@@ -229,6 +229,9 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 		return zero, err
 	}
 
+	if v := strings.TrimSpace(client.Language); v != "" {
+		lang = v
+	}
 	ideas, err := w.llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
 		ClientSystemPrompt: buildClientSystemPrompt(*client),
 		UserTopic:          strings.TrimSpace(topic),

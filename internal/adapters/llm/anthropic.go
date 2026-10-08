@@ -149,7 +149,7 @@ func (p *AnthropicProvider) ModifyPostIdea(ctx context.Context, systemPrompt, or
 	return nil, fmt.Errorf("anthropic returned no text content")
 }
 
-func (p *AnthropicProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string) (string, string, error) {
+func (p *AnthropicProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string, imageURL string) (string, string, error) {
 	if p.apiKey == "" {
 		return "", "", fmt.Errorf("ANTHROPIC_API_KEY is required")
 	}

@@ -98,6 +98,11 @@ func main() {
 	}
 	jobEnqueuer := jobs.NewEnqueuer(riverClient)
 
+	imageDisplayName := cfg.DisplayImageProviderName
+	if imageDisplayName == "" {
+		imageDisplayName = cfg.ImageModel
+	}
+
 	useCase := application.NewBotUseCase(
 		tg,
 		postgres.NewHealthRepository(db),
@@ -107,7 +112,7 @@ func main() {
 		llm.NewLLMProvider(cfg.LLMProvider),
 		postgres.NewPostDraftRepository(db),
 		image.NewImageProviders(),
-		cfg.DisplayImageProviderName,
+		imageDisplayName,
 		postgres.NewGeneratedImageRepository(db),
 		imageStore,
 		video.NewVideoProviders(objectStorage),

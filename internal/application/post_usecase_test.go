@@ -432,7 +432,7 @@ func (fakeLLMProvider) ExplainModeration(ctx context.Context, req ports.Moderati
 	return "test moderation explanation", nil
 }
 
-func (fakeLLMProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt, postContext string) (string, string, error) {
+func (fakeLLMProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt, postContext, imageURL string) (string, string, error) {
 	return "slow pan", "blurry", nil
 }
 
@@ -460,6 +460,13 @@ type fakeObjectStorage struct {
 }
 
 func (f *fakeObjectStorage) UploadPublic(ctx context.Context, key string, data []byte, contentType string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.publicURL, nil
+}
+
+func (f *fakeObjectStorage) PresignGetURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}

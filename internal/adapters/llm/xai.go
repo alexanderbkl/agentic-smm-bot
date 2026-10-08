@@ -145,7 +145,7 @@ func (p *XAIProvider) ModifyPostIdea(ctx context.Context, systemPrompt, original
 	return parsePostVariationResponse(completion.Choices[0].Message.Content)
 }
 
-func (p *XAIProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string) (string, string, error) {
+func (p *XAIProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string, imageURL string) (string, string, error) {
 	if p.apiKey == "" {
 		return "", "", fmt.Errorf("XAI_API_KEY is required")
 	}

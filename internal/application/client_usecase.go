@@ -1731,7 +1731,8 @@ func (u *BotUseCase) finishImageToVideoAuto(ctx context.Context, chatID int64, s
 
 	u.runAsync(func() {
 		state.prompt = ports.DefaultMotionPrompt
-		motion, negative, err := u.llm.GenerateMotionPrompt(ctx, img.Prompt, postContext)
+		visionURL := u.presignMotionImageURL(ctx, *img, imageURL)
+		motion, negative, err := u.llm.GenerateMotionPrompt(ctx, img.Prompt, postContext, visionURL)
 		if err != nil || strings.TrimSpace(motion) == "" {
 			log.Printf("generate motion prompt failed for image %d, falling back to default: %v", state.imageID, err)
 		} else {
@@ -2381,8 +2382,32 @@ func (u *BotUseCase) resolvePublicImageURL(ctx context.Context, img domain.Gener
 		contentType = "image/webp"
 	}
 
-	key := fmt.Sprintf("generated-images/%d/%s", img.ClientID, filepath.Base(img.FilePath))
-	return u.objectStorage.UploadPublic(ctx, key, data, contentType)
+	return u.objectStorage.UploadPublic(ctx, generatedImageObjectKey(img), data, contentType)
+}
+
+// generatedImageObjectKey is the object-storage key a generated image is
+// uploaded under by resolvePublicImageURL.
+func generatedImageObjectKey(img domain.GeneratedImage) string {
+	return fmt.Sprintf("generated-images/%d/%s", img.ClientID, filepath.Base(img.FilePath))
+}
+
+// motionImagePresignTTL is how long the presigned image URL handed to the
+// vision LLM stays valid.
+const motionImagePresignTTL = 15 * time.Minute
+
+// presignMotionImageURL returns a temporary presigned URL for the already
+// uploaded source image so the vision LLM can fetch it. On failure it falls
+// back to fallbackURL (the already-uploaded public URL).
+func (u *BotUseCase) presignMotionImageURL(ctx context.Context, img domain.GeneratedImage, fallbackURL string) string {
+	if u.objectStorage == nil {
+		return fallbackURL
+	}
+	url, err := u.objectStorage.PresignGetURL(ctx, generatedImageObjectKey(img), motionImagePresignTTL)
+	if err != nil || url == "" {
+		log.Printf("presign image url for motion prompt (image %d): %v", img.ID, err)
+		return fallbackURL
+	}
+	return url
 }
 
 // resolvePublicVideoURL returns an HTTPS URL Meta's Graph API can fetch for
@@ -2475,7 +2500,7 @@ func orDash(value string) string {
 }
 
 // providerDisplayName maps an ports.ImageProvider name to a human-friendly
-// label for messages/captions (e.g. "dalle" -> "DALL-E"). The DALL-E label
+// label for messages/captions (e.g. "wan25" -> "Wan 2.5"). The image provider label
 // can be overridden via config.Config.DisplayImageProviderName
 // (DISPLAY_IMAGE_PROVIDER_NAME) so the UI isn't hardcoded to a specific
 // vendor/model name (e.g. when swapping in "gpt-image-2").
@@ -2485,7 +2510,7 @@ func (u *BotUseCase) providerDisplayName(provider string) string {
 		if u.imageProviderDisplayName != "" {
 			return u.imageProviderDisplayName
 		}
-		return "DALL-E"
+		return provider
 	case ports.MediaProviderUserUpload:
 		return "User Upload"
 	case ports.VideoProviderWan25:

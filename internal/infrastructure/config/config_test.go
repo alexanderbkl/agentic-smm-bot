@@ -95,8 +95,8 @@ func TestLoadLLMEnvOverrides(t *testing.T) {
 func TestLoadImageDefaults(t *testing.T) {
 	cfg := Load()
 
-	if cfg.DalleModel != "dall-e-3" {
-		t.Fatalf("expected default DALLE_MODEL to be dall-e-3, got %q", cfg.DalleModel)
+	if cfg.ImageModel != "dall-e-3" {
+		t.Fatalf("expected default IMAGE_MODEL to be dall-e-3, got %q", cfg.ImageModel)
 	}
 	if cfg.DalleImageSize != "1024x1024" {
 		t.Fatalf("expected default DALLE_IMAGE_SIZE to be 1024x1024, got %q", cfg.DalleImageSize)
@@ -107,13 +107,13 @@ func TestLoadImageDefaults(t *testing.T) {
 }
 
 func TestLoadImageEnvOverrides(t *testing.T) {
-	t.Setenv("DALLE_MODEL", "dall-e-test")
+	t.Setenv("IMAGE_MODEL", "dall-e-test")
 	t.Setenv("DALLE_IMAGE_SIZE", "1024x1792")
 	t.Setenv("IMAGES_STORAGE_DIR", "/tmp/custom-images")
 
 	cfg := Load()
 
-	if cfg.DalleModel != "dall-e-test" || cfg.DalleImageSize != "1024x1792" || cfg.ImagesStorageDir != "/tmp/custom-images" {
+	if cfg.ImageModel != "dall-e-test" || cfg.DalleImageSize != "1024x1792" || cfg.ImagesStorageDir != "/tmp/custom-images" {
 		t.Fatalf("expected image env overrides to be loaded, got %+v", cfg)
 	}
 }

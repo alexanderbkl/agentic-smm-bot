@@ -10,6 +10,6 @@ import "github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 func NewVideoProviders(objectStorage ports.ObjectStorage) map[string]ports.VideoProvider {
 	return map[string]ports.VideoProvider{
 		ports.VideoProviderWan25: NewFalWan25Provider(objectStorage),
-		ports.VideoProviderXAI:   NewXAIVideoProvider(),
+		ports.VideoProviderXAI:   NewXAIVideoProvider(objectStorage),
 	}
 }

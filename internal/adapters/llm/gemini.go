@@ -90,6 +90,11 @@ func (p *GeminiProvider) GeneratePostIdeas(ctx context.Context, req ports.PostId
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
+		UsageMetadata struct {
+			PromptTokenCount     int `json:"promptTokenCount"`
+			CandidatesTokenCount int `json:"candidatesTokenCount"`
+			ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
+		} `json:"usageMetadata"`
 	}
 	if err := json.Unmarshal(respBody, &completion); err != nil {
 		return nil, fmt.Errorf("decode gemini completion: %w", err)
@@ -98,7 +103,13 @@ func (p *GeminiProvider) GeneratePostIdeas(ctx context.Context, req ports.PostId
 		return nil, fmt.Errorf("gemini returned no content")
 	}
 
-	return parsePostIdeasResponse(completion.Candidates[0].Content.Parts[0].Text)
+	ideas, err := parsePostIdeasResponse(completion.Candidates[0].Content.Parts[0].Text)
+	if err != nil {
+		return nil, err
+	}
+	usage := completion.UsageMetadata
+	ideas.CostUSD = estimateTextCostUSD(p.model, usage.PromptTokenCount, usage.CandidatesTokenCount+usage.ThoughtsTokenCount)
+	return ideas, nil
 }
 
 func (p *GeminiProvider) ModifyPostIdea(ctx context.Context, systemPrompt, originalText, userInstructions string) (*ports.PostVariation, error) {

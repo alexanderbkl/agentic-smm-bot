@@ -42,4 +42,10 @@ type PostDraft struct {
 	// RiverJobID is the ID of the River job enqueued to publish this
 	// draft, if any.
 	RiverJobID *int64
+	// LLMProvider is the name of the text-generation provider (e.g.
+	// "openai", "gemini") that produced this draft, if known.
+	LLMProvider *string
+	// CostUSD is the estimated cost of the text generation that produced
+	// this draft, if known.
+	CostUSD *float64
 }

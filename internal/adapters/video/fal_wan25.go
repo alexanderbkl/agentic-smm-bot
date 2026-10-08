@@ -153,72 +153,22 @@ func (p *FalWan25Provider) GenerateVideo(ctx context.Context, req ports.VideoGen
 	if err != nil {
 		return nil, err
 	}
-	if len(chunks) > 1 && p.objectStorage == nil {
-		return nil, fmt.Errorf("video durations longer than 10s require ports.ObjectStorage to be configured (to publish intermediate chunk frames)")
-	}
 
 	log.Printf("wan25: starting video generation (model=%s requested=%ds chunks=%v resolution=%s)", p.model, req.DurationSeconds, chunks, p.resolution)
 
-	var (
-		chunkFiles  []string
-		contentType string
-		fileName    string
-	)
-	defer func() {
-		for _, f := range chunkFiles {
-			_ = os.Remove(f)
-		}
-	}()
-
-	imageURL := req.ImageURL
-	for i, chunkSeconds := range chunks {
-		data, ct, fn, err := p.generateChunk(ctx, req, imageURL, chunkSeconds)
-		if err != nil {
-			log.Printf("wan25: chunk %d/%d (%ds) generation failed: %v", i+1, len(chunks), chunkSeconds, err)
-			return nil, fmt.Errorf("generate chunk %d/%d: %w", i+1, len(chunks), err)
-		}
-		log.Printf("wan25: chunk %d/%d (%ds) downloaded (%d bytes, content-type=%q)", i+1, len(chunks), chunkSeconds, len(data), ct)
-		contentType = ct
-		fileName = fn
-
-		chunkPath, err := writeTempVideoFile(data)
-		if err != nil {
-			log.Printf("wan25: write chunk %d/%d temp file failed: %v", i+1, len(chunks), err)
-			return nil, err
-		}
-		chunkFiles = append(chunkFiles, chunkPath)
-
-		if i < len(chunks)-1 {
-			frame, err := extractLastFrame(chunkPath)
-			if err != nil {
-				log.Printf("wan25: extract last frame from chunk %d/%d (%s) failed: %v", i+1, len(chunks), chunkPath, err)
-				return nil, fmt.Errorf("extract last frame from chunk %d: %w", i+1, err)
-			}
-			nextURL, err := p.objectStorage.UploadPublic(ctx, chunkFrameObjectKey(i), frame, "image/jpeg")
-			if err != nil {
-				log.Printf("wan25: upload chunk %d/%d last frame failed: %v", i+1, len(chunks), err)
-				return nil, fmt.Errorf("upload chunk %d frame: %w", i+1, err)
-			}
-			imageURL = nextURL
-		}
-	}
-
-	data, err := stitchVideoChunks(chunkFiles)
+	data, contentType, fileName, err := generateChunked(ctx, "wan25", p.objectStorage, req.ImageURL, chunks,
+		func(ctx context.Context, imageURL string, seconds int) ([]byte, string, string, error) {
+			return p.generateChunk(ctx, req, imageURL, seconds)
+		})
 	if err != nil {
-		log.Printf("wan25: stitching %d chunk(s) failed: %v", len(chunkFiles), err)
 		return nil, err
-	}
-
-	totalSeconds := 0
-	for _, c := range chunks {
-		totalSeconds += c
 	}
 
 	return &ports.GeneratedVideoAsset{
 		Data:        data,
 		ContentType: contentType,
 		Extension:   extensionFor(contentType, fileName),
-		CostUSD:     p.calculateVideoCostUSD(ctx, float64(totalSeconds)),
+		CostUSD:     p.calculateVideoCostUSD(ctx, float64(sumSeconds(chunks))),
 	}, nil
 }
 
@@ -454,31 +404,15 @@ func extensionFor(contentType, fileName string) string {
 // rounded down to the nearest ports.VideoDurationStepSeconds (5s), since
 // that's the only granularity a whole number of 5s/10s chunks can sum to.
 func chunkPlan(requestedSeconds int, fallbackDuration string) ([]int, error) {
-	if requestedSeconds <= 0 {
-		parsed, err := strconv.Atoi(strings.TrimSpace(fallbackDuration))
-		if err != nil || parsed <= 0 {
-			parsed = 5
-		}
-		requestedSeconds = parsed
-	}
-
-	if requestedSeconds > ports.MaxVideoDurationSeconds {
-		requestedSeconds = ports.MaxVideoDurationSeconds
-	}
-	if requestedSeconds < ports.MinVideoDurationSeconds {
-		requestedSeconds = ports.MinVideoDurationSeconds
-	}
-	requestedSeconds -= requestedSeconds % ports.VideoDurationStepSeconds
+	remaining := normalizeDuration(requestedSeconds, fallbackDuration)
 
 	var chunks []int
-	remaining := requestedSeconds
 	for remaining >= 10 {
 		chunks = append(chunks, 10)
 		remaining -= 10
 	}
 	if remaining >= 5 {
 		chunks = append(chunks, 5)
-		remaining -= 5
 	}
 	if len(chunks) == 0 {
 		chunks = append(chunks, 5)

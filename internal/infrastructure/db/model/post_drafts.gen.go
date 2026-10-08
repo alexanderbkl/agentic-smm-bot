@@ -28,6 +28,8 @@ type PostDraft struct {
 	ScheduledChatID *int64         `gorm:"column:scheduled_chat_id" json:"scheduled_chat_id"`
 	RiverJobID      *int64         `gorm:"column:river_job_id" json:"river_job_id"`
 	DeletedAt       gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
+	LlmProvider     *string        `gorm:"column:llm_provider" json:"llm_provider"`
+	CostUSD         *float64       `gorm:"column:cost_usd" json:"cost_usd"`
 }
 
 // TableName PostDraft's table name

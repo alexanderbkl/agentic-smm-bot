@@ -59,6 +59,7 @@ type postWizardState struct {
 	clientName string
 	sysprompt  string
 	lang       i18n.Language
+	llm        string
 }
 
 type generatedPostIdeasState struct {
@@ -67,6 +68,8 @@ type generatedPostIdeasState struct {
 	lang       i18n.Language
 	topic      string
 	variations [3]ports.PostVariation
+	llm        string
+	costUSD    *float64
 }
 
 // instagramWizardField enumerates the questions asked while connecting a
@@ -148,6 +151,14 @@ const (
 	// cbVidGenerate triggers image-to-video generation (Wan 2.5 via
 	// fal.ai) from a previously generated image, mirroring cbImgGenerate.
 	cbVidGenerate = "vid_gen"
+	// cbVidProvider is the video model choice (payload "imageID:provider")
+	// shown after cbVidGenerate; cbVideoStandaloneProvider is the same for
+	// the standalone video wizard (payload "clientID:provider").
+	cbVidProvider             = "vid_prov"
+	cbVideoStandaloneProvider = "client_video_standalone_prov"
+	// cbPostLLM is the text LLM choice (payload "clientID:provider")
+	// shown before the /create_post topic prompt.
+	cbPostLLM = "post_llm"
 	// cbVidGenCustom / cbVidGenAuto are the two choices offered after
 	// cbVidGenerate: the user's own motion/negative prompts (wizard) or
 	// LLM-generated ones.
@@ -585,6 +596,12 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.removeImage(ctx, cb.ChatID, cb.TelegramUser, payload, action == cbImgDiscard)
 	case cbVidGenerate:
 		err = u.generateVideo(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVidProvider:
+		err = u.chooseVideoPromptMode(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbPostLLM:
+		err = u.selectPostLLM(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVideoStandaloneProvider:
+		err = u.startStandaloneVideoWizardWithProvider(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbVidGenCustom:
 		err = u.generateVideoCustom(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbVidGenAuto:
@@ -657,7 +674,7 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			err = parseErr
 			break
 		}
-		err = u.startStandaloneVideoWizard(ctx, cb.ChatID, cb.TelegramUser, id)
+		err = u.askStandaloneVideoProvider(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientImageGenerate:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -745,13 +762,47 @@ func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUse
 		return u.replyClientNotFound(chatID, lang, err)
 	}
 
+	if len(u.llmProviders) > 1 {
+		rows := [][]ports.InlineButton{
+			{{Text: i18n.T(lang, "button.llm_openai"), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderOpenAI)}},
+			{{Text: i18n.T(lang, "button.llm_gemini"), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderGemini)}},
+		}
+		return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "create_post.choose_llm"), rows)
+	}
+
+	return u.startPostWizard(chatID, client, lang, "")
+}
+
+func (u *BotUseCase) startPostWizard(chatID int64, client *domain.Client, lang i18n.Language, llmName string) error {
 	u.setPostWizard(chatID, &postWizardState{
 		clientID:   client.ID,
 		clientName: client.Name,
 		sysprompt:  buildClientSystemPrompt(*client),
 		lang:       lang,
+		llm:        llmName,
 	})
 	return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.ask_topic"))
+}
+
+// selectPostLLM handles cbPostLLM taps: it records the chosen text LLM and
+// then asks for the post topic.
+func (u *BotUseCase) selectPostLLM(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	parts := strings.SplitN(payload, ":", 2)
+	if len(parts) != 2 {
+		return fmt.Errorf("invalid post llm payload: %q", payload)
+	}
+	clientID, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse client id from %q: %w", payload, err)
+	}
+	if _, ok := u.llmProviders[parts[1]]; !ok {
+		return fmt.Errorf("unknown llm provider %q", parts[1])
+	}
+	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+	return u.startPostWizard(chatID, client, lang, parts[1])
 }
 
 // sendClientProfileFor loads the client (verifying ownership) before
@@ -983,7 +1034,7 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 		topic = ""
 	}
 
-	ideas, err := u.llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
+	ideas, err := u.llmByName(state.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
 		ClientSystemPrompt: state.sysprompt,
 		UserTopic:          topic,
 		Lang:               string(state.lang),
@@ -998,6 +1049,8 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 		lang:       state.lang,
 		topic:      topic,
 		variations: ideas.Variations,
+		llm:        state.llm,
+		costUSD:    ideas.CostUSD,
 	}
 	u.setGeneratedPostIdeas(chatID, cache)
 
@@ -1114,6 +1167,11 @@ func (u *BotUseCase) createPostDraftFromCache(ctx context.Context, chatID int64,
 		Hashtags:    strings.Join(variation.Hashtags, " "),
 		ImagePrompt: variation.ImagePrompt,
 		Status:      "draft",
+		CostUSD:     cache.costUSD,
+	}
+	if cache.llm != "" {
+		llmName := cache.llm
+		draft.LLMProvider = &llmName
 	}
 	if err := u.postDrafts.Create(ctx, draft); err != nil {
 		return nil, fmt.Errorf("create draft: %w", err)
@@ -1167,7 +1225,7 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "create_post.regenerating")); err != nil {
 		return err
 	}
-	ideas, err := u.llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
+	ideas, err := u.llmByName(cache.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
 		ClientSystemPrompt: cache.sysprompt,
 		UserTopic:          cache.topic,
 		Lang:               string(cache.lang),
@@ -1177,6 +1235,7 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 	}
 
 	cache.variations = ideas.Variations
+	cache.costUSD = ideas.CostUSD
 	u.setGeneratedPostIdeas(chatID, cache)
 	return u.sendPostVariations(chatID, cache.lang, clientID, ideas.Variations)
 }
@@ -1633,6 +1692,31 @@ func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser Tel
 		}
 		return fmt.Errorf("find generated image: %w", err)
 	}
+	if len(u.videoProviders) > 1 {
+		rows := make([][]ports.InlineButton, 0, len(u.videoProviders))
+		for _, name := range u.sortedVideoProviderNames() {
+			rows = append(rows, []ports.InlineButton{{
+				Text:         i18n.T(lang, "button.video_provider_"+name),
+				CallbackData: fmt.Sprintf("%s:%d:%s", cbVidProvider, imageID, name),
+			}})
+		}
+		return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "video.choose_provider"), rows)
+	}
+	return u.chooseVideoPromptMode(ctx, chatID, tgUser, payload)
+}
+
+// chooseVideoPromptMode asks whether to write the motion prompts manually or
+// with AI; payload is "imageID:provider" so the chosen video model is
+// carried through to the wizards.
+func (u *BotUseCase) chooseVideoPromptMode(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+	if _, _, err := parseVideoPayload(payload); err != nil {
+		return err
+	}
 	rows := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.video_custom_prompts"), CallbackData: fmt.Sprintf("%s:%s", cbVidGenCustom, payload)}},
 		{{Text: i18n.T(lang, "button.video_auto_prompts"), CallbackData: fmt.Sprintf("%s:%s", cbVidGenAuto, payload)}},
@@ -1660,7 +1744,7 @@ func (u *BotUseCase) generateVideoCustom(ctx context.Context, chatID int64, tgUs
 		return fmt.Errorf("get or create user: %w", err)
 	}
 	lang := i18n.Normalize(user.PreferredLanguage)
-	imageID, _, err := parseVideoPayload(payload)
+	imageID, providerName, err := parseVideoPayload(payload)
 	if err != nil {
 		return err
 	}
@@ -1670,7 +1754,7 @@ func (u *BotUseCase) generateVideoCustom(ctx context.Context, chatID int64, tgUs
 		}
 		return fmt.Errorf("find generated image: %w", err)
 	}
-	return u.startImageToVideoWizard(ctx, chatID, imageID, tgUser)
+	return u.startImageToVideoWizard(ctx, chatID, imageID, tgUser, providerName)
 }
 
 // generateVideoAuto handles cbVidGenAuto taps: it asks the user for the
@@ -1683,7 +1767,7 @@ func (u *BotUseCase) generateVideoAuto(ctx context.Context, chatID int64, tgUser
 	}
 	lang := i18n.Normalize(user.PreferredLanguage)
 
-	imageID, _, err := parseVideoPayload(payload)
+	imageID, providerName, err := parseVideoPayload(payload)
 	if err != nil {
 		return err
 	}
@@ -1703,6 +1787,8 @@ func (u *BotUseCase) generateVideoAuto(ctx context.Context, chatID int64, tgUser
 		lang:    lang,
 		stage:   imageToVideoWizardStageAwaitingDuration,
 		auto:    true,
+
+		providerName: providerName,
 	})
 	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.imagevideo.ask_duration"))
 }
@@ -1719,7 +1805,7 @@ func (u *BotUseCase) finishImageToVideoAuto(ctx context.Context, chatID int64, s
 		}
 		return fmt.Errorf("find generated image: %w", err)
 	}
-	provider, err := u.defaultVideoProvider()
+	provider, err := u.videoProviderByName(state.providerName)
 	if err != nil {
 		return err
 	}
@@ -2551,6 +2637,8 @@ func (u *BotUseCase) providerDisplayName(provider string) string {
 		return "User Upload"
 	case ports.VideoProviderWan25:
 		return "Wan 2.5"
+	case ports.VideoProviderXAI:
+		return "xAI Imagine Video"
 	default:
 		return provider
 	}

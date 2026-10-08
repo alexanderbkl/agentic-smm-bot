@@ -64,4 +64,3 @@ func (e *Enqueuer) EnqueuePublishPost(ctx context.Context, tx *sql.Tx, postDraft
 	}
 	return result.Job.ID, nil
 }
-

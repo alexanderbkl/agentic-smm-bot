@@ -9,9 +9,9 @@ import (
 
 func TestGeneratedVideoRepositoryMapping(t *testing.T) {
 	tests := []struct {
-		name          string
-		costUSD       *float64
-		expectedCost  *float64
+		name         string
+		costUSD      *float64
+		expectedCost *float64
 	}{
 		{
 			name:         "preserves non-nil cost",

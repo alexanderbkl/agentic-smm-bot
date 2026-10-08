@@ -1031,6 +1031,31 @@ func TestSendClientVideos_NoneYet(t *testing.T) {
 	}
 }
 
+func TestGenerateVideo_OffersTwoOptions(t *testing.T) {
+	uc, tg, clients, _, generatedImages, _, _ := newTestBotUseCase(t)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 7}
+	user, _, _ := uc.getOrCreateUser(ctx, tgUser)
+	clients.clientsByID[1] = &domain.Client{ID: 1, UserID: user.ID, Name: "Acme"}
+	img := &domain.GeneratedImage{ClientID: 1, UserID: user.ID, FilePath: writeTempImageFile(t, t.TempDir()), Status: domain.ImageStatusCached}
+	if err := generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+	if err := uc.generateVideo(ctx, 100, tgUser, formatVidGenPayload(img.ID, ports.VideoProviderWan25)); err != nil {
+		t.Fatalf("generateVideo: %v", err)
+	}
+	if tg.videos != 0 {
+		t.Fatalf("expected no video yet, got %d", tg.videos)
+	}
+	if err := uc.generateVideoCustom(ctx, 100, tgUser, formatVidGenPayload(img.ID, ports.VideoProviderWan25)); err != nil {
+		t.Fatalf("generateVideoCustom: %v", err)
+	}
+	handled, err := uc.HandleWizardText(ctx, 100, "slow pan")
+	if err != nil || !handled {
+		t.Fatalf("expected wizard to handle prompt: %v %v", handled, err)
+	}
+}
+
 func TestGenerateVideo_Success(t *testing.T) {
 	uc, tg, clients, _, generatedImages, _, generatedVideos := newTestBotUseCase(t)
 	ctx := context.Background()
@@ -1053,7 +1078,7 @@ func TestGenerateVideo_Success(t *testing.T) {
 	uc.objectStorage = &fakeObjectStorage{publicURL: "https://example.com/image.png"}
 
 	payload := formatVidGenPayload(img.ID, ports.VideoProviderWan25)
-	if err := uc.generateVideo(ctx, 100, tgUser, payload); err != nil {
+	if err := uc.generateVideoAuto(ctx, 100, tgUser, payload); err != nil {
 		t.Fatalf("generateVideo: %v", err)
 	}
 

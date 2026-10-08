@@ -432,7 +432,7 @@ func (fakeLLMProvider) ExplainModeration(ctx context.Context, req ports.Moderati
 	return "test moderation explanation", nil
 }
 
-func (fakeLLMProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt, postContext string) (string, string, error) {
+func (fakeLLMProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt, postContext, imageURL string) (string, string, error) {
 	return "slow pan", "blurry", nil
 }
 
@@ -460,6 +460,13 @@ type fakeObjectStorage struct {
 }
 
 func (f *fakeObjectStorage) UploadPublic(ctx context.Context, key string, data []byte, contentType string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.publicURL, nil
+}
+
+func (f *fakeObjectStorage) PresignGetURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
@@ -1085,6 +1092,15 @@ func TestGenerateVideo_Success(t *testing.T) {
 	handled, err := uc.HandleWizardText(ctx, 100, "10")
 	if err != nil || !handled {
 		t.Fatalf("expected wizard to handle duration: %v %v", handled, err)
+	}
+	if tg.videos != 0 {
+		t.Fatalf("expected no video before the prompts are confirmed, got %d", tg.videos)
+	}
+	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 100, TelegramUser: tgUser, Data: cbVidMotionKeep}); err != nil {
+		t.Fatalf("keep motion prompt: %v", err)
+	}
+	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 100, TelegramUser: tgUser, Data: cbVidNegKeep}); err != nil {
+		t.Fatalf("keep negative prompt: %v", err)
 	}
 	if tg.videos != 1 {
 		t.Fatalf("expected 1 video sent, got %d", tg.videos)
@@ -1778,4 +1794,18 @@ func TestKeepImage_StandaloneImageCreatesDraftFromPrompt(t *testing.T) {
 	}
 
 	_ = tg
+}
+
+func TestFormatImageModelName(t *testing.T) {
+	cases := map[string]string{
+		"gpt-image-2": "GPT Image 2",
+		"gpt-image-1": "GPT Image 1",
+		"dall-e-3":    "DALL-E 3",
+		"":            "",
+	}
+	for in, want := range cases {
+		if got := FormatImageModelName(in); got != want {
+			t.Errorf("FormatImageModelName(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

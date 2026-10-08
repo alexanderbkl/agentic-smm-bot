@@ -154,8 +154,15 @@ const (
 	cbVidGenCustom = "vid_gen_custom"
 	cbVidGenAuto   = "vid_gen_auto"
 	cbVidKeep      = "vid_keep"
-	cbVidDelete    = "vid_delete"
-	cbVidDiscard   = "vid_discard"
+	// cbVidPromptKeep / cbVidPromptModify let the user accept or rewrite
+	// (with a custom description) the LLM-generated motion or negative
+	// prompt before the video is generated.
+	cbVidMotionKeep   = "vid_motion_keep"
+	cbVidMotionModify = "vid_motion_mod"
+	cbVidNegKeep      = "vid_neg_keep"
+	cbVidNegModify    = "vid_neg_mod"
+	cbVidDelete       = "vid_delete"
+	cbVidDiscard      = "vid_discard"
 	// cbClientVideos lists every video generated for a client, mirroring
 	// cbClientImages.
 	cbClientVideos = "client_videos"
@@ -582,6 +589,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.generateVideoCustom(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbVidGenAuto:
 		err = u.generateVideoAuto(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVidMotionKeep, cbVidMotionModify, cbVidNegKeep, cbVidNegModify:
+		err = u.handleVideoPromptDecision(ctx, cb.ChatID, action)
 	case cbVidKeep:
 		err = u.keepVideo(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbVidDelete, cbVidDiscard:
@@ -1729,19 +1738,23 @@ func (u *BotUseCase) finishImageToVideoAuto(ctx context.Context, chatID int64, s
 		postContext = cache.variations[img.VariationIndex].Caption
 	}
 
+	state.img = img
+	state.imageURL = imageURL
+	state.provider = provider
 	u.runAsync(func() {
 		state.prompt = ports.DefaultMotionPrompt
-		motion, negative, err := u.llm.GenerateMotionPrompt(ctx, img.Prompt, postContext)
+		visionURL := u.presignMotionImageURL(ctx, *img, imageURL)
+		motion, negative, err := u.llm.GenerateMotionPrompt(ctx, img.Prompt, postContext, visionURL)
 		if err != nil || strings.TrimSpace(motion) == "" {
 			log.Printf("generate motion prompt failed for image %d, falling back to default: %v", state.imageID, err)
 		} else {
 			state.prompt = motion
 			state.negativePrompt = negative
 		}
-		if err := u.tg.SendMessage(chatID, i18n.T(lang, "video.generating", u.providerDisplayName(provider.Name()))); err != nil {
-			log.Printf("send video generating message to chat %d: %v", chatID, err)
+		u.setImageToVideoWizard(chatID, state)
+		if err := u.sendVideoPromptReview(chatID, state, false); err != nil {
+			log.Printf("send motion prompt review to chat %d: %v", chatID, err)
 		}
-		u.finishImageToVideoWizardAsync(ctx, chatID, state, provider, img, imageURL)
 	})
 	return nil
 }
@@ -2381,8 +2394,32 @@ func (u *BotUseCase) resolvePublicImageURL(ctx context.Context, img domain.Gener
 		contentType = "image/webp"
 	}
 
-	key := fmt.Sprintf("generated-images/%d/%s", img.ClientID, filepath.Base(img.FilePath))
-	return u.objectStorage.UploadPublic(ctx, key, data, contentType)
+	return u.objectStorage.UploadPublic(ctx, generatedImageObjectKey(img), data, contentType)
+}
+
+// generatedImageObjectKey is the object-storage key a generated image is
+// uploaded under by resolvePublicImageURL.
+func generatedImageObjectKey(img domain.GeneratedImage) string {
+	return fmt.Sprintf("generated-images/%d/%s", img.ClientID, filepath.Base(img.FilePath))
+}
+
+// motionImagePresignTTL is how long the presigned image URL handed to the
+// vision LLM stays valid.
+const motionImagePresignTTL = 15 * time.Minute
+
+// presignMotionImageURL returns a temporary presigned URL for the already
+// uploaded source image so the vision LLM can fetch it. On failure it falls
+// back to fallbackURL (the already-uploaded public URL).
+func (u *BotUseCase) presignMotionImageURL(ctx context.Context, img domain.GeneratedImage, fallbackURL string) string {
+	if u.objectStorage == nil {
+		return fallbackURL
+	}
+	url, err := u.objectStorage.PresignGetURL(ctx, generatedImageObjectKey(img), motionImagePresignTTL)
+	if err != nil || url == "" {
+		log.Printf("presign image url for motion prompt (image %d): %v", img.ID, err)
+		return fallbackURL
+	}
+	return url
 }
 
 // resolvePublicVideoURL returns an HTTPS URL Meta's Graph API can fetch for
@@ -2467,6 +2504,29 @@ func formatClientProfile(lang i18n.Language, c domain.Client) string {
 		c.Name, orDash(c.Material), orDash(c.Goals), orDash(c.Platform), orDash(c.Language), c.Status)
 }
 
+// FormatImageModelName turns an IMAGE_MODEL id into a user-facing label,
+// e.g. "gpt-image-2" -> "GPT Image 2", "dall-e-3" -> "DALL-E 3". Unknown
+// ids are title-cased on their dash/underscore-separated words.
+func FormatImageModelName(model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(m, "dall-e"); ok {
+		return strings.TrimSpace("DALL-E " + strings.Trim(rest, "-_ "))
+	}
+	words := strings.FieldsFunc(m, func(r rune) bool { return r == '-' || r == '_' || r == ' ' })
+	for i, w := range words {
+		switch w {
+		case "gpt", "ai":
+			words[i] = strings.ToUpper(w)
+		default:
+			words[i] = strings.ToUpper(w[:1]) + w[1:]
+		}
+	}
+	return strings.Join(words, " ")
+}
+
 func orDash(value string) string {
 	if strings.TrimSpace(value) == "" {
 		return "-"
@@ -2475,17 +2535,18 @@ func orDash(value string) string {
 }
 
 // providerDisplayName maps an ports.ImageProvider name to a human-friendly
-// label for messages/captions (e.g. "dalle" -> "DALL-E"). The DALL-E label
-// can be overridden via config.Config.DisplayImageProviderName
+// label for messages/captions (e.g. "wan25" -> "Wan 2.5"). The image provider
+// label is the active image model formatted by FormatImageModelName (e.g.
+// "gpt-image-2" -> "GPT Image 2"), and can be overridden via config.Config.DisplayImageProviderName
 // (DISPLAY_IMAGE_PROVIDER_NAME) so the UI isn't hardcoded to a specific
-// vendor/model name (e.g. when swapping in "gpt-image-2").
+// vendor/model name.
 func (u *BotUseCase) providerDisplayName(provider string) string {
 	switch provider {
 	case ports.ImageProviderDALLE:
 		if u.imageProviderDisplayName != "" {
 			return u.imageProviderDisplayName
 		}
-		return "DALL-E"
+		return provider
 	case ports.MediaProviderUserUpload:
 		return "User Upload"
 	case ports.VideoProviderWan25:

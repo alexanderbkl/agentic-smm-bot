@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -147,9 +148,14 @@ const (
 	// cbVidGenerate triggers image-to-video generation (Wan 2.5 via
 	// fal.ai) from a previously generated image, mirroring cbImgGenerate.
 	cbVidGenerate = "vid_gen"
-	cbVidKeep     = "vid_keep"
-	cbVidDelete   = "vid_delete"
-	cbVidDiscard  = "vid_discard"
+	// cbVidGenCustom / cbVidGenAuto are the two choices offered after
+	// cbVidGenerate: the user's own motion/negative prompts (wizard) or
+	// LLM-generated ones.
+	cbVidGenCustom = "vid_gen_custom"
+	cbVidGenAuto   = "vid_gen_auto"
+	cbVidKeep      = "vid_keep"
+	cbVidDelete    = "vid_delete"
+	cbVidDiscard   = "vid_discard"
 	// cbClientVideos lists every video generated for a client, mirroring
 	// cbClientImages.
 	cbClientVideos = "client_videos"
@@ -572,6 +578,10 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.removeImage(ctx, cb.ChatID, cb.TelegramUser, payload, action == cbImgDiscard)
 	case cbVidGenerate:
 		err = u.generateVideo(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVidGenCustom:
+		err = u.generateVideoCustom(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVidGenAuto:
+		err = u.generateVideoAuto(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbVidKeep:
 		err = u.keepVideo(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbVidDelete, cbVidDiscard:
@@ -970,7 +980,7 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 		Lang:               string(state.lang),
 	})
 	if err != nil {
-		return fmt.Errorf("generate post ideas: %w", err)
+		return u.replyPostIdeasFailure(chatID, state.lang, "generate post ideas", err)
 	}
 
 	cache := &generatedPostIdeasState{
@@ -983,6 +993,36 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 	u.setGeneratedPostIdeas(chatID, cache)
 
 	return u.sendPostVariations(chatID, state.lang, state.clientID, ideas.Variations)
+}
+
+// replyPostIdeasFailure logs the LLM provider error and tells the user what
+// went wrong instead of leaving them on the "generating" message. The wizard
+// state is already cleared (or the cached ideas are untouched on regenerate),
+// so the user can simply start over.
+func (u *BotUseCase) replyPostIdeasFailure(chatID int64, lang i18n.Language, op string, cause error) error {
+	log.Printf("%s failed for chat %d: %v", op, chatID, cause)
+	msg := i18n.T(lang, "create_post.generation_failed", llmErrorSummary(lang, cause))
+	if err := u.tg.SendMessage(chatID, msg); err != nil {
+		return errors.Join(fmt.Errorf("%s: %w", op, cause), err)
+	}
+	return nil
+}
+
+// llmErrorSummary turns an LLM provider error into a short, user-friendly
+// string: billing/quota problems (HTTP 429, billing_not_active, ...) get a
+// dedicated explanation, anything else a truncated error snippet.
+func llmErrorSummary(lang i18n.Language, err error) string {
+	msg := err.Error()
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "status 429") || strings.Contains(lower, "billing") ||
+		strings.Contains(lower, "insufficient_quota") || strings.Contains(lower, "quota") {
+		return i18n.T(lang, "create_post.generation_billing")
+	}
+	const maxLen = 200
+	if r := []rune(msg); len(r) > maxLen {
+		msg = string(r[:maxLen]) + "…"
+	}
+	return msg
 }
 
 func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, clientID int64, variations [3]ports.PostVariation) error {
@@ -1124,7 +1164,7 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 		Lang:               string(cache.lang),
 	})
 	if err != nil {
-		return fmt.Errorf("regenerate post ideas: %w", err)
+		return u.replyPostIdeasFailure(chatID, cache.lang, "regenerate post ideas", err)
 	}
 
 	cache.variations = ideas.Variations
@@ -1565,10 +1605,8 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 	return nil
 }
 
-// generateVideo handles cbVidGenerate taps: it initiates the
-// imageToVideoWizard to collect custom motion prompts from the user.
-// The wizard then calls the chosen ports.VideoProvider (Wan 2.5 via fal.ai)
-// with the user's custom motion prompt.
+// generateVideo handles cbVidGenerate taps: it asks the user whether to use
+// their own motion/negative prompts or to have the LLM generate them.
 func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
 	user, _, err := u.getOrCreateUser(ctx, tgUser)
 	if err != nil {
@@ -1576,27 +1614,136 @@ func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser Tel
 	}
 	lang := i18n.Normalize(user.PreferredLanguage)
 
+	imageID, _, err := parseVideoPayload(payload)
+	if err != nil {
+		return err
+	}
+	if _, err := u.generatedImages.FindByID(ctx, imageID); err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
+	rows := [][]ports.InlineButton{
+		{{Text: i18n.T(lang, "button.video_custom_prompts"), CallbackData: fmt.Sprintf("%s:%s", cbVidGenCustom, payload)}},
+		{{Text: i18n.T(lang, "button.video_auto_prompts"), CallbackData: fmt.Sprintf("%s:%s", cbVidGenAuto, payload)}},
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "video.choose_prompt_mode"), rows)
+}
+
+func parseVideoPayload(payload string) (int64, string, error) {
 	parts := strings.SplitN(payload, ":", 2)
 	if len(parts) != 2 {
-		return fmt.Errorf("invalid video generate payload: %q", payload)
+		return 0, "", fmt.Errorf("invalid video generate payload: %q", payload)
 	}
 	imageID, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil {
-		return fmt.Errorf("parse image id from %q: %w", payload, err)
+		return 0, "", fmt.Errorf("parse image id from %q: %w", payload, err)
+	}
+	return imageID, parts[1], nil
+}
+
+// generateVideoCustom handles cbVidGenCustom taps: it starts the
+// imageToVideoWizard to collect the user's own motion/negative prompts.
+func (u *BotUseCase) generateVideoCustom(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+	imageID, _, err := parseVideoPayload(payload)
+	if err != nil {
+		return err
+	}
+	if _, err := u.generatedImages.FindByID(ctx, imageID); err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
+	return u.startImageToVideoWizard(ctx, chatID, imageID, tgUser)
+}
+
+// generateVideoAuto handles cbVidGenAuto taps: it asks the user for the
+// video duration, after which the motion/negative prompts are deduced by the
+// LLM from the image's prompt (see finishImageToVideoAuto).
+func (u *BotUseCase) generateVideoAuto(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	imageID, _, err := parseVideoPayload(payload)
+	if err != nil {
+		return err
 	}
 
-	// Verify image exists
-	img, err := u.generatedImages.FindByID(ctx, imageID)
+	if _, err := u.generatedImages.FindByID(ctx, imageID); err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
+
+	// Ask for the duration first; finishImageToVideoAuto then generates the
+	// prompts with the LLM and starts the video.
+	u.setImageToVideoWizard(chatID, &imageToVideoWizardState{
+		imageID: imageID,
+		userID:  user.ID,
+		lang:    lang,
+		stage:   imageToVideoWizardStageAwaitingDuration,
+		auto:    true,
+	})
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.imagevideo.ask_duration"))
+}
+
+// finishImageToVideoAuto runs once the user has picked a duration in the
+// "AI prompts" flow: it asks the LLM for motion/negative prompts (falling
+// back to ports.DefaultMotionPrompt on failure) and generates the video.
+func (u *BotUseCase) finishImageToVideoAuto(ctx context.Context, chatID int64, state *imageToVideoWizardState) error {
+	lang := state.lang
+	img, err := u.generatedImages.FindByID(ctx, state.imageID)
 	if err != nil {
 		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
 			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
 		}
 		return fmt.Errorf("find generated image: %w", err)
 	}
-	_ = img // unused, but we checked existence
+	provider, err := u.defaultVideoProvider()
+	if err != nil {
+		return err
+	}
+	imageURL, err := u.resolvePublicImageURL(ctx, *img)
+	if err != nil {
+		log.Printf("resolve public image url for video (image %d): %v", state.imageID, err)
+		return u.tg.SendMessage(chatID, i18n.T(lang, "video.generation_failed"))
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "video.generating_motion")); err != nil {
+		return err
+	}
 
-	// Start the image-to-video wizard to collect motion prompts
-	return u.startImageToVideoWizard(ctx, chatID, imageID, tgUser)
+	postContext := ""
+	if cache, ok := u.getGeneratedPostIdeas(chatID); ok && cache.clientID == img.ClientID &&
+		img.VariationIndex >= 0 && img.VariationIndex < len(cache.variations) {
+		postContext = cache.variations[img.VariationIndex].Caption
+	}
+
+	u.runAsync(func() {
+		state.prompt = ports.DefaultMotionPrompt
+		motion, negative, err := u.llm.GenerateMotionPrompt(ctx, img.Prompt, postContext)
+		if err != nil || strings.TrimSpace(motion) == "" {
+			log.Printf("generate motion prompt failed for image %d, falling back to default: %v", state.imageID, err)
+		} else {
+			state.prompt = motion
+			state.negativePrompt = negative
+		}
+		if err := u.tg.SendMessage(chatID, i18n.T(lang, "video.generating", u.providerDisplayName(provider.Name()))); err != nil {
+			log.Printf("send video generating message to chat %d: %v", chatID, err)
+		}
+		u.finishImageToVideoWizardAsync(ctx, chatID, state, provider, img, imageURL)
+	})
+	return nil
 }
 
 // keepVideo handles cbVidKeep taps: it persists the post draft the video

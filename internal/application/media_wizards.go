@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,6 +53,9 @@ type imageToVideoWizardState struct {
 	prompt          string
 	negativePrompt  string
 	durationSeconds int
+	// auto means the motion/negative prompts are LLM-generated, so the
+	// wizard only collects the duration.
+	auto bool
 }
 
 type standaloneImageWizardState struct {
@@ -210,11 +214,13 @@ func (u *BotUseCase) finishStandaloneVideoWizardAsync(ctx context.Context, chatI
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, state.prompt, err); handledErr == nil {
 			return
 		}
-		_ = errors.Join(fmt.Errorf("generate standalone video: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
+		log.Printf("generate standalone video failed (chat %d, duration %ds): %v", chatID, state.durationSeconds, err)
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
 		return
 	}
 	absPath, err := u.videoStore.Save(asset.Data, asset.Extension)
 	if err != nil {
+		log.Printf("save generated video (chat %d): %v", chatID, err)
 		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
 		return
 	}
@@ -229,6 +235,7 @@ func (u *BotUseCase) finishStandaloneVideoWizardAsync(ctx context.Context, chatI
 		Status:         domain.VideoStatusCached,
 	}
 	if err := u.generatedVideos.Create(ctx, record); err != nil {
+		log.Printf("persist generated video (chat %d): %v", chatID, err)
 		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
 		return
 	}
@@ -620,6 +627,9 @@ func (u *BotUseCase) handleImageToVideoWizardText(ctx context.Context, chatID in
 		}
 		state.durationSeconds = duration
 		u.clearImageToVideoWizard(chatID)
+		if state.auto {
+			return true, u.finishImageToVideoAuto(ctx, chatID, state)
+		}
 		return true, u.finishImageToVideoWizard(ctx, chatID, state)
 	default:
 		return true, nil
@@ -645,7 +655,8 @@ func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64,
 
 	imageURL, err := u.resolvePublicImageURL(ctx, *img)
 	if err != nil {
-		return errors.Join(fmt.Errorf("resolve public image url: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
+		log.Printf("resolve public image url for video (image %d): %v", state.imageID, err)
+		return u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
 	}
 
 	u.runAsync(func() {
@@ -669,12 +680,14 @@ func (u *BotUseCase) finishImageToVideoWizardAsync(ctx context.Context, chatID i
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, state.prompt, err); handledErr == nil {
 			return
 		}
-		_ = errors.Join(fmt.Errorf("generate video: %w", err), u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed")))
+		log.Printf("generate video failed (chat %d, image %d, duration %ds): %v", chatID, state.imageID, state.durationSeconds, err)
+		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
 		return
 	}
 
 	absPath, err := u.videoStore.Save(asset.Data, asset.Extension)
 	if err != nil {
+		log.Printf("save generated video (chat %d): %v", chatID, err)
 		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
 		return
 	}
@@ -691,6 +704,7 @@ func (u *BotUseCase) finishImageToVideoWizardAsync(ctx context.Context, chatID i
 		Status:           domain.VideoStatusCached,
 	}
 	if err := u.generatedVideos.Create(ctx, record); err != nil {
+		log.Printf("persist generated video (chat %d): %v", chatID, err)
 		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
 		return
 	}

@@ -116,7 +116,11 @@ Behavior:
 
 Triggered by the **🚀 Generate Content** button on a client's menu (`client_generate:<id>`).
 
-1. Bot asks for a topic (`create_post.ask_topic`).
+1. When more than one LLM is configured, bot first asks which model to use via inline buttons
+   (`post_llm` callback): **🤖 ChatGPT (GPT-4o)** or **🌟 Gemini** (`internal/adapters/llm/gemini.go`,
+   wired through `llm.NewLLMProviders`). The choice is reused for regenerate/modify, and the
+   provider plus token-based estimated `cost_usd` are stored on the saved `post_drafts` row.
+2. Bot asks for a topic (`create_post.ask_topic`).
 2. User replies with free text, or `/skip` to let the LLM choose freely.
 3. Bot calls the LLM (`LLMProvider.GeneratePostIdeas`) with the client's system prompt, the topic,
    and the user's language, and sends back 3 caption/hashtags/image-prompt variations, each with
@@ -143,6 +147,12 @@ menu.
    **🗑 Delete** (once already `saved` to a post) buttons, plus **🎬 Generate Video**.
 
 ### Video generation (per-image, per-client)
+
+Both video paths (**🎬 Generate Video** from an image and **🎬 Generate standalone video**) first ask
+for the video model via inline buttons (`vid_prov` / `client_video_standalone_prov`):
+**🎥 Wan 2.5 (fal.ai)** or **🌌 xAI Imagine Video** (`internal/adapters/video/xai.go`, xAI's direct
+`/v1/videos/generations` + `/v1/videos/{request_id}` API, `XAI_API_KEY`/`XAI_VIDEO_MODEL`). The
+choice is stored as `generated_videos.provider` (`wan25` / `xai`) with a duration-based `cost_usd`.
 
 Triggered by the **🎬 Generate Video** button shown under a generated image, right after
 generation or from the **🖼 Images** list.

@@ -26,7 +26,19 @@ type PostVariation struct {
 
 type PostIdeasResponse struct {
 	Variations [3]PostVariation
+	// CostUSD is the estimated cost of the generation based on token
+	// usage, or nil when usage/pricing is unknown.
+	CostUSD *float64
 }
+
+// LLM provider names, used for the create-post provider selection
+// callbacks and persisted alongside generated post drafts.
+const (
+	LLMProviderOpenAI    = "openai"
+	LLMProviderGemini    = "gemini"
+	LLMProviderAnthropic = "anthropic"
+	LLMProviderXAI       = "xai"
+)
 
 type ModerationExplanationRequest struct {
 	SystemPrompt string

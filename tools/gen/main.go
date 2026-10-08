@@ -162,6 +162,10 @@ func nullablePostDraftSchedulingFields(f gen.Field) gen.Field {
 		f.Type = "*time.Time"
 	case "scheduled_chat_id", "river_job_id":
 		f.Type = "*int64"
+	case "llm_provider":
+		f.Type = "*string"
+	case "cost_usd":
+		f.Type = "*float64"
 	}
 	return f
 }

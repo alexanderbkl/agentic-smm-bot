@@ -25,7 +25,7 @@ const falPricingCacheTTL = 1 * time.Hour
 // falPricingURL is fal.ai's model pricing endpoint. It is queried with an
 // `endpoint_id` query parameter identifying the model (e.g.
 // "fal-ai/wan-25-preview/image-to-video").
-const falPricingURL = "https://api.fal.ai/v1/models/pricing"
+var falPricingURL = "https://api.fal.ai/v1/models/pricing"
 
 // staticWanUnitPriceUSD is a fallback static per-second unit price (in
 // USD) used when fetching live pricing from falPricingURL fails (e.g.
@@ -59,6 +59,11 @@ var globalFalPriceCache = &falPriceCache{price: make(map[string]cachedPrice)}
 // "price_per_second" (or generic "unit_price"); this adapter accepts
 // either, preferring the more specific field when both are present.
 type falPricingResponse struct {
+	Prices []struct {
+		EndpointID string   `json:"endpoint_id"`
+		UnitPrice  *float64 `json:"unit_price"`
+		Unit       string   `json:"unit"`
+	} `json:"prices"`
 	PricePerSecond *float64 `json:"price_per_second"`
 	UnitPrice      *float64 `json:"unit_price"`
 	Price          *float64 `json:"price"`
@@ -114,6 +119,19 @@ func (p *FalWan25Provider) fetchUnitPriceUSD(ctx context.Context) (float64, erro
 	var out falPricingResponse
 	if err := json.Unmarshal(body, &out); err != nil {
 		return 0, fmt.Errorf("decode fal.ai pricing response: %w", err)
+	}
+
+	for _, entry := range out.Prices {
+		if entry.UnitPrice == nil || *entry.UnitPrice <= 0 {
+			continue
+		}
+		if entry.EndpointID != "" && entry.EndpointID != p.model {
+			continue
+		}
+		if entry.Unit != "" && !strings.HasPrefix(strings.ToLower(entry.Unit), "second") {
+			continue
+		}
+		return *entry.UnitPrice, nil
 	}
 
 	switch {

@@ -69,12 +69,16 @@ func MatchesMenuButton(text string, key string) bool {
 }
 
 type BotUseCase struct {
-	tg              ports.TelegramSender
-	health          ports.HealthRepository
-	users           ports.UserRepository
-	messages        ports.UserMessageRepository
-	clients         ports.ClientRepository
-	llm             ports.LLMProvider
+	tg       ports.TelegramSender
+	health   ports.HealthRepository
+	users    ports.UserRepository
+	messages ports.UserMessageRepository
+	clients  ports.ClientRepository
+	llm      ports.LLMProvider
+	// llmProviders holds the user-selectable text LLMs keyed by provider
+	// name (see SetLLMProviders); when it has fewer than 2 entries the
+	// create-post wizard skips the provider choice and uses llm.
+	llmProviders    map[string]ports.LLMProvider
 	postDrafts      ports.PostDraftRepository
 	imageProviders  map[string]ports.ImageProvider
 	generatedImages ports.GeneratedImageRepository
@@ -394,4 +398,19 @@ func (u *BotUseCase) getOrCreateUser(ctx context.Context, tgUser TelegramUser) (
 	}
 
 	return newUser, true, nil
+}
+
+// SetLLMProviders registers the user-selectable text LLM providers used by
+// the /create_post provider-selection step.
+func (u *BotUseCase) SetLLMProviders(providers map[string]ports.LLMProvider) {
+	u.llmProviders = providers
+}
+
+// llmByName returns the provider registered under name, falling back to
+// the default configured LLM.
+func (u *BotUseCase) llmByName(name string) ports.LLMProvider {
+	if p, ok := u.llmProviders[name]; ok && p != nil {
+		return p
+	}
+	return u.llm
 }

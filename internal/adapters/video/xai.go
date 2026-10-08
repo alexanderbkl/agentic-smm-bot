@@ -20,9 +20,11 @@ import (
 const (
 	defaultXAIBaseURL    = "https://api.x.ai/v1"
 	defaultXAIVideoModel = "grok-imagine-video-1.5"
-	// xaiMaxDurationSeconds is the longest clip a single xAI Imagine Video
-	// request can render; longer requests are clamped to it.
-	xaiMaxDurationSeconds = 15
+	// xaiMaxChunkSeconds is the longest clip a single xAI Imagine Video
+	// request can render; longer videos (up to
+	// ports.MaxVideoDurationSeconds) are split into chunks of at most this
+	// length and stitched together. Set to 0 to disable chunking.
+	xaiMaxChunkSeconds = 15
 	// staticXAIUnitPriceUSD is the per-second price used to estimate cost
 	// (xAI's responses don't carry one); override it with
 	// XAI_VIDEO_UNIT_PRICE_USD.
@@ -42,12 +44,15 @@ type XAIVideoProvider struct {
 	baseURL        string
 	pollInterval   time.Duration
 	pollAttempts   int
+	// objectStorage publishes intermediate chunk last-frames so they can
+	// seed the next chunk (only needed for videos > xaiMaxChunkSeconds).
+	objectStorage ports.ObjectStorage
 }
 
 // NewXAIVideoProvider reads XAI_API_KEY, XAI_VIDEO_MODEL (default
 // "grok-imagine-video-1.5") and WAN_VIDEO_DURATION (shared default
 // duration) from the environment.
-func NewXAIVideoProvider() *XAIVideoProvider {
+func NewXAIVideoProvider(objectStorage ports.ObjectStorage) *XAIVideoProvider {
 	model := os.Getenv("XAI_VIDEO_MODEL")
 	if model == "" {
 		model = defaultXAIVideoModel
@@ -65,6 +70,7 @@ func NewXAIVideoProvider() *XAIVideoProvider {
 		baseURL:        defaultXAIBaseURL,
 		pollInterval:   pollInterval,
 		pollAttempts:   pollAttempts,
+		objectStorage:  objectStorage,
 	}
 }
 
@@ -93,18 +99,32 @@ func (p *XAIVideoProvider) GenerateVideo(ctx context.Context, req ports.VideoGen
 		return nil, fmt.Errorf("xai video generation requires an image url")
 	}
 
-	seconds := req.DurationSeconds
-	if seconds <= 0 {
-		parsed, err := strconv.Atoi(strings.TrimSpace(p.duration))
-		if err != nil || parsed <= 0 {
-			parsed = 5
-		}
-		seconds = parsed
-	}
-	if seconds > xaiMaxDurationSeconds {
-		seconds = xaiMaxDurationSeconds
+	chunks := splitByMaxChunk(normalizeDuration(req.DurationSeconds, p.duration), xaiMaxChunkSeconds)
+	log.Printf("xai: starting video generation (model=%s requested=%ds chunks=%v)", p.model, req.DurationSeconds, chunks)
+
+	var billed float64
+	data, contentType, fileName, err := generateChunked(ctx, "xai", p.objectStorage, req.ImageURL, chunks,
+		func(ctx context.Context, imageURL string, seconds int) ([]byte, string, string, error) {
+			d, ct, fn, secs, err := p.generateChunk(ctx, req, imageURL, seconds)
+			billed += secs
+			return d, ct, fn, err
+		})
+	if err != nil {
+		return nil, err
 	}
 
+	cost := calculateXAIVideoCostUSD(billed)
+	return &ports.GeneratedVideoAsset{
+		Data:        data,
+		ContentType: contentType,
+		Extension:   extensionFor(contentType, fileName),
+		CostUSD:     &cost,
+	}, nil
+}
+
+// generateChunk performs one submit/poll/download round trip for a clip of
+// at most xaiMaxChunkSeconds, returning the billed seconds.
+func (p *XAIVideoProvider) generateChunk(ctx context.Context, req ports.VideoGenerationRequest, imageURL string, seconds int) ([]byte, string, string, float64, error) {
 	prompt := req.Prompt
 	if neg := strings.TrimSpace(req.NegativePrompt); neg != "" {
 		prompt = strings.TrimSpace(prompt + ". Avoid: " + neg)
@@ -113,51 +133,42 @@ func (p *XAIVideoProvider) GenerateVideo(ctx context.Context, req ports.VideoGen
 	payload, err := json.Marshal(map[string]any{
 		"model":    p.model,
 		"prompt":   prompt,
-		"image":    map[string]string{"url": req.ImageURL},
+		"image":    map[string]string{"url": imageURL},
 		"duration": seconds,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("marshal xai video request: %w", err)
+		return nil, "", "", 0, fmt.Errorf("marshal xai video request: %w", err)
 	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/videos/generations", bytes.NewReader(payload))
 	if err != nil {
-		return nil, fmt.Errorf("build xai video request: %w", err)
+		return nil, "", "", 0, fmt.Errorf("build xai video request: %w", err)
 	}
 	var submitted xaiSubmitResponse
 	if err := p.do(httpReq, &submitted); err != nil {
-		return nil, fmt.Errorf("submit xai video: %w", err)
+		return nil, "", "", 0, fmt.Errorf("submit xai video: %w", err)
 	}
 	if submitted.RequestID == "" {
-		return nil, fmt.Errorf("xai video submit returned no request_id")
+		return nil, "", "", 0, fmt.Errorf("xai video submit returned no request_id")
 	}
 	log.Printf("xai: submitted video job request_id=%s duration=%ds", submitted.RequestID, seconds)
 
 	result, err := p.poll(ctx, submitted.RequestID)
 	if err != nil {
-		return nil, err
+		return nil, "", "", 0, err
 	}
-
 	data, contentType, err := p.download(ctx, result.Video.URL)
 	if err != nil {
-		return nil, err
+		return nil, "", "", 0, err
 	}
 	if contentType == "" || !strings.HasPrefix(contentType, "video/") {
 		contentType = "video/mp4"
 	}
-
 	billed := float64(seconds)
 	if result.Video.Duration > 0 {
 		billed = result.Video.Duration
 	}
-	cost := calculateXAIVideoCostUSD(billed)
-
-	return &ports.GeneratedVideoAsset{
-		Data:        data,
-		ContentType: contentType,
-		Extension:   extensionFor(contentType, result.Video.URL),
-		CostUSD:     &cost,
-	}, nil
+	return data, contentType, result.Video.URL, billed, nil
 }
 
 func (p *XAIVideoProvider) poll(ctx context.Context, requestID string) (*xaiStatusResponse, error) {

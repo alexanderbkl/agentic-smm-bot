@@ -148,9 +148,14 @@ const (
 	// cbVidGenerate triggers image-to-video generation (Wan 2.5 via
 	// fal.ai) from a previously generated image, mirroring cbImgGenerate.
 	cbVidGenerate = "vid_gen"
-	cbVidKeep     = "vid_keep"
-	cbVidDelete   = "vid_delete"
-	cbVidDiscard  = "vid_discard"
+	// cbVidGenCustom / cbVidGenAuto are the two choices offered after
+	// cbVidGenerate: the user's own motion/negative prompts (wizard) or
+	// LLM-generated ones.
+	cbVidGenCustom = "vid_gen_custom"
+	cbVidGenAuto   = "vid_gen_auto"
+	cbVidKeep      = "vid_keep"
+	cbVidDelete    = "vid_delete"
+	cbVidDiscard   = "vid_discard"
 	// cbClientVideos lists every video generated for a client, mirroring
 	// cbClientImages.
 	cbClientVideos = "client_videos"
@@ -573,6 +578,10 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.removeImage(ctx, cb.ChatID, cb.TelegramUser, payload, action == cbImgDiscard)
 	case cbVidGenerate:
 		err = u.generateVideo(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVidGenCustom:
+		err = u.generateVideoCustom(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVidGenAuto:
+		err = u.generateVideoAuto(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbVidKeep:
 		err = u.keepVideo(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbVidDelete, cbVidDiscard:
@@ -1596,11 +1605,8 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 	return nil
 }
 
-// generateVideo handles cbVidGenerate taps: it immediately starts video
-// generation in the background. The motion/negative prompts are deduced by
-// the LLM from the image's prompt (falling back to
-// ports.DefaultMotionPrompt if that fails), so the user isn't asked for any
-// text input.
+// generateVideo handles cbVidGenerate taps: it asks the user whether to use
+// their own motion/negative prompts or to have the LLM generate them.
 func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
 	user, _, err := u.getOrCreateUser(ctx, tgUser)
 	if err != nil {
@@ -1608,13 +1614,70 @@ func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser Tel
 	}
 	lang := i18n.Normalize(user.PreferredLanguage)
 
+	imageID, _, err := parseVideoPayload(payload)
+	if err != nil {
+		return err
+	}
+	if _, err := u.generatedImages.FindByID(ctx, imageID); err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
+	rows := [][]ports.InlineButton{
+		{{Text: i18n.T(lang, "button.video_custom_prompts"), CallbackData: fmt.Sprintf("%s:%s", cbVidGenCustom, payload)}},
+		{{Text: i18n.T(lang, "button.video_auto_prompts"), CallbackData: fmt.Sprintf("%s:%s", cbVidGenAuto, payload)}},
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "video.choose_prompt_mode"), rows)
+}
+
+func parseVideoPayload(payload string) (int64, string, error) {
 	parts := strings.SplitN(payload, ":", 2)
 	if len(parts) != 2 {
-		return fmt.Errorf("invalid video generate payload: %q", payload)
+		return 0, "", fmt.Errorf("invalid video generate payload: %q", payload)
 	}
 	imageID, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil {
-		return fmt.Errorf("parse image id from %q: %w", payload, err)
+		return 0, "", fmt.Errorf("parse image id from %q: %w", payload, err)
+	}
+	return imageID, parts[1], nil
+}
+
+// generateVideoCustom handles cbVidGenCustom taps: it starts the
+// imageToVideoWizard to collect the user's own motion/negative prompts.
+func (u *BotUseCase) generateVideoCustom(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+	imageID, _, err := parseVideoPayload(payload)
+	if err != nil {
+		return err
+	}
+	if _, err := u.generatedImages.FindByID(ctx, imageID); err != nil {
+		if errors.Is(err, domain.ErrGeneratedImageNotFound) {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "image.not_found"))
+		}
+		return fmt.Errorf("find generated image: %w", err)
+	}
+	return u.startImageToVideoWizard(ctx, chatID, imageID, tgUser)
+}
+
+// generateVideoAuto handles cbVidGenAuto taps: it immediately starts video
+// generation in the background. The motion/negative prompts are deduced by
+// the LLM from the image's prompt (falling back to
+// ports.DefaultMotionPrompt if that fails).
+func (u *BotUseCase) generateVideoAuto(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+
+	imageID, _, err := parseVideoPayload(payload)
+	if err != nil {
+		return err
 	}
 
 	img, err := u.generatedImages.FindByID(ctx, imageID)

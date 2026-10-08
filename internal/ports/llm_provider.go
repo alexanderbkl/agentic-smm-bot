@@ -44,6 +44,13 @@ Schema:
 { "caption": "...", "hashtags": ["...", "..."], "image_prompt": "..." }
 Return ONLY valid JSON. No markdown fences, no extra text.`
 
+// MotionPromptSystemPrompt instructs the LLM to act as a cinematic director
+// producing a subtle Wan 2.5-optimized image-to-video motion prompt.
+const MotionPromptSystemPrompt = `You are a cinematic director preparing a still image for image-to-video generation with the Wan 2.5 model.
+Given the prompt that produced the image and the post context, write a subtle motion prompt (1-2 sentences) focused on gentle environmental movement (wind, light, particles, water, fabric, hair) and slow camera movement (push-in, pan, parallax). The subject must keep its pose and identity; avoid cuts, big actions and new objects.
+Also write a negative prompt listing artifacts to avoid (e.g. distortion, morphing, flicker, extra limbs, text, watermark, jitter).
+Return ONLY a JSON object: {"motion_prompt": "...", "negative_prompt": "..."}. No markdown fences, no extra text.`
+
 type LLMProvider interface {
 	GeneratePostIdeas(ctx context.Context, req PostIdeasRequest) (*PostIdeasResponse, error)
 	ExplainModeration(ctx context.Context, req ModerationExplanationRequest) (string, error)
@@ -53,4 +60,8 @@ type LLMProvider interface {
 	// the same client system prompt used for GeneratePostIdeas, so the
 	// edit stays consistent with the client's voice/brand.
 	ModifyPostIdea(ctx context.Context, systemPrompt, originalText, userInstructions string) (*PostVariation, error)
+	// GenerateMotionPrompt deduces a subtle cinematic motion prompt and a
+	// negative prompt for animating the image generated from imagePrompt,
+	// using postContext (e.g. the post caption) as extra context.
+	GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string) (motion string, negative string, err error)
 }

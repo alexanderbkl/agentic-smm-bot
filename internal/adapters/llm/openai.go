@@ -146,6 +146,63 @@ func (p *OpenAIProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origi
 	return parsePostVariationResponse(completion.Choices[0].Message.Content)
 }
 
+func (p *OpenAIProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string) (string, string, error) {
+	if p.apiKey == "" {
+		return "", "", fmt.Errorf("OPENAI_API_KEY is required")
+	}
+
+	body := map[string]any{
+		"model": p.model,
+		"messages": []map[string]string{
+			{"role": "system", "content": ports.MotionPromptSystemPrompt},
+			{"role": "user", "content": buildMotionUserPrompt(imagePrompt, postContext)},
+		},
+		"response_format": map[string]string{"type": "json_object"},
+	}
+
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return "", "", fmt.Errorf("marshal openai request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIURL, bytes.NewReader(payload))
+	if err != nil {
+		return "", "", fmt.Errorf("build openai request: %w", err)
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := p.httpClient.Do(httpReq)
+	if err != nil {
+		return "", "", fmt.Errorf("call openai: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", "", fmt.Errorf("read openai response: %w", err)
+	}
+	if resp.StatusCode >= 300 {
+		return "", "", fmt.Errorf("openai returned status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var completion struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(respBody, &completion); err != nil {
+		return "", "", fmt.Errorf("decode openai completion: %w", err)
+	}
+	if len(completion.Choices) == 0 {
+		return "", "", fmt.Errorf("openai returned no choices")
+	}
+
+	return parseMotionPromptResponse(completion.Choices[0].Message.Content)
+}
+
 func (p *OpenAIProvider) ExplainModeration(ctx context.Context, req ports.ModerationExplanationRequest) (string, error) {
 	if p.apiKey == "" {
 		return "", fmt.Errorf("OPENAI_API_KEY is required")

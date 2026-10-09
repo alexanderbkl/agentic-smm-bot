@@ -170,6 +170,11 @@ func (p *GeminiProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origi
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
+		UsageMetadata struct {
+			PromptTokenCount     int `json:"promptTokenCount"`
+			CandidatesTokenCount int `json:"candidatesTokenCount"`
+			ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
+		} `json:"usageMetadata"`
 	}
 	if err := json.Unmarshal(respBody, &completion); err != nil {
 		return nil, fmt.Errorf("decode gemini completion: %w", err)
@@ -178,7 +183,13 @@ func (p *GeminiProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origi
 		return nil, fmt.Errorf("gemini returned no content")
 	}
 
-	return parsePostVariationResponse(completion.Candidates[0].Content.Parts[0].Text)
+	variation, err := parsePostVariationResponse(completion.Candidates[0].Content.Parts[0].Text)
+	if err != nil {
+		return nil, err
+	}
+	usage := completion.UsageMetadata
+	variation.CostUSD = estimateTextCostUSD(p.model, usage.PromptTokenCount, usage.CandidatesTokenCount+usage.ThoughtsTokenCount)
+	return variation, nil
 }
 
 func (p *GeminiProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string, imageURL string) (string, string, error) {

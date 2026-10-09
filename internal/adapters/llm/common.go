@@ -96,37 +96,3 @@ func parseMotionPromptResponse(raw string) (string, string, error) {
 	}
 	return motion, strings.TrimSpace(dto.Negative), nil
 }
-
-// textModelRate is a model's price in USD per 1M input/output tokens.
-type textModelRate struct {
-	prefix        string
-	inputPerMTok  float64
-	outputPerMTok float64
-}
-
-// textModelRates lists known per-1M-token rates, matched by longest
-// model-name prefix (entries are ordered most specific first).
-var textModelRates = []textModelRate{
-	{"gpt-4o-mini", 0.15, 0.60},
-	{"gpt-4o", 2.50, 10.00},
-	{"gemini-2.5-flash", 0.30, 2.50},
-	{"gemini-2.5-pro", 1.25, 10.00},
-	{"gemini-1.5-flash", 0.075, 0.30},
-	{"gemini-1.5-pro", 1.25, 5.00},
-}
-
-// estimateTextCostUSD converts token usage into an estimated USD cost, or
-// nil when the model's rate is unknown or no usage was reported.
-func estimateTextCostUSD(model string, inputTokens, outputTokens int) *float64 {
-	if inputTokens <= 0 && outputTokens <= 0 {
-		return nil
-	}
-	model = strings.ToLower(model)
-	for _, r := range textModelRates {
-		if strings.HasPrefix(model, r.prefix) {
-			cost := (float64(inputTokens)*r.inputPerMTok + float64(outputTokens)*r.outputPerMTok) / 1_000_000
-			return &cost
-		}
-	}
-	return nil
-}

@@ -28,7 +28,10 @@ const (
 	// staticXAIUnitPriceUSD is the per-second price used to estimate cost
 	// (xAI's responses don't carry one); override it with
 	// XAI_VIDEO_UNIT_PRICE_USD.
-	staticXAIUnitPriceUSD = 0.05
+	staticXAIUnitPriceUSD = 0.14
+	// xaiInputImageFeeUSD is the flat fee xAI charges per input image
+	// (one per generated chunk).
+	xaiInputImageFeeUSD = 0.01
 )
 
 // XAIVideoProvider implements ports.VideoProvider against xAI's official
@@ -116,7 +119,7 @@ func (p *XAIVideoProvider) GenerateVideo(ctx context.Context, req ports.VideoGen
 		return nil, err
 	}
 
-	cost := calculateXAIVideoCostUSD(billed)
+	cost := calculateXAIVideoCostUSD(billed) + xaiInputImageFeeUSD*float64(len(chunks))
 	return &ports.GeneratedVideoAsset{
 		Data:        data,
 		ContentType: contentType,

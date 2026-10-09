@@ -103,6 +103,9 @@ type BotUseCase struct {
 	// jobs is optional: if nil, "Schedule Post" falls back to failing
 	// with a clear error rather than silently doing nothing.
 	jobs ports.JobEnqueuer
+	// usage is optional: if nil, text generation costs are not added to
+	// the per-user usage ledger (see SetUsageRepository).
+	usage ports.UsageRepository
 
 	wizardsMu sync.Mutex
 	// wizards holds in-progress "New Client"/"Edit Client" conversations
@@ -413,4 +416,14 @@ func (u *BotUseCase) llmByName(name string) ports.LLMProvider {
 		return p
 	}
 	return u.llm
+}
+
+// SetUsageRepository enables recording text generation costs in the
+// per-user usage ledger (media costs are recorded by their repositories).
+func (u *BotUseCase) SetUsageRepository(usage ports.UsageRepository) {
+	u.usage = usage
+}
+
+func (u *BotUseCase) recordTextUsage(ctx context.Context, userID int64, provider string, cost *float64) {
+	recordTextUsage(ctx, u.usage, userID, provider, cost)
 }

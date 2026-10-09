@@ -85,6 +85,9 @@ variation's serialized `original_text` instead of regenerating all 3 from scratc
 ~3s) until `status` becomes `"completed"` or `"failed"`; `url` is populated only once completed,
 pointing at the authenticated `GET /api/v1/media/images/{id}` endpoint.
 
+- `GET /api/v1/usage` → `{ "total_usd": number, "by_kind": [{ "kind": "text"|"image"|"video", "count", "cost_usd" }] }` — the
+  authenticated user's cumulative generation spend, from the append-only `usage_events` ledger (survives
+  discarded media). Recorded only; no billing yet.
 - `GET /api/v1/images?client_id=` → `{ "images": GeneratedImage[] }`
 - `POST /api/v1/images/{id}/keep` — `{ "post_draft_id": number }` → `204`
 - `POST /api/v1/images/{id}/discard` → `204`

@@ -101,6 +101,7 @@ func (u *BotUseCase) finishModifyPostVariationWizard(ctx context.Context, chatID
 		return errors.Join(fmt.Errorf("modify post idea: %w", err), u.tg.SendMessage(chatID, i18n.T(cache.lang, "post_modify.failed")))
 	}
 
+	u.recordTextUsage(ctx, cache.userID, cache.llm, updated.CostUSD)
 	cache.variations[state.variationIndex] = *updated
 	if updated.CostUSD != nil {
 		total := *updated.CostUSD

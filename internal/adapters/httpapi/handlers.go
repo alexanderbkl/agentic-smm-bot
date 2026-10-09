@@ -171,6 +171,7 @@ func (s *Server) handleCreatePost(w http.ResponseWriter, r *http.Request, userID
 		Caption:     req.Caption,
 		Hashtags:    req.Hashtags,
 		ImagePrompt: req.ImagePrompt,
+		CostUSD:     req.CostUSD,
 	}
 	draft, err := s.webUseCase.SaveDraft(r.Context(), userID, req.ClientID, req.VariationIndex, variation)
 	if err != nil {

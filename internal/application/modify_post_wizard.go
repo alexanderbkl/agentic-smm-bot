@@ -91,7 +91,7 @@ func (u *BotUseCase) finishModifyPostVariationWizard(ctx context.Context, chatID
 		return u.tg.SendMessage(chatID, i18n.T(state.lang, "create_post.session_expired"))
 	}
 
-	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "post_modify.modifying")); err != nil {
+	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "post_modify.modifying")+"\n"+estCostLine(cache.lang, estimateTextCostUSD(cache.llm))); err != nil {
 		return err
 	}
 
@@ -102,9 +102,16 @@ func (u *BotUseCase) finishModifyPostVariationWizard(ctx context.Context, chatID
 	}
 
 	cache.variations[state.variationIndex] = *updated
+	if updated.CostUSD != nil {
+		total := *updated.CostUSD
+		if cache.costUSD != nil {
+			total += *cache.costUSD
+		}
+		cache.costUSD = &total
+	}
 	u.setGeneratedPostIdeas(chatID, cache)
 
-	return u.sendPostVariations(chatID, cache.lang, cache.clientID, cache.variations)
+	return u.sendPostVariations(chatID, cache.lang, cache.clientID, cache.variations, cache.costUSD)
 }
 
 // serializePostVariation renders a PostVariation as plain text for the

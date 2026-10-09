@@ -145,6 +145,10 @@ func (p *OpenAIProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origi
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(respBody, &completion); err != nil {
 		return nil, fmt.Errorf("decode openai completion: %w", err)
@@ -153,7 +157,12 @@ func (p *OpenAIProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origi
 		return nil, fmt.Errorf("openai returned no choices")
 	}
 
-	return parsePostVariationResponse(completion.Choices[0].Message.Content)
+	variation, err := parsePostVariationResponse(completion.Choices[0].Message.Content)
+	if err != nil {
+		return nil, err
+	}
+	variation.CostUSD = estimateTextCostUSD(p.model, completion.Usage.PromptTokens, completion.Usage.CompletionTokens)
+	return variation, nil
 }
 
 // motionPromptModel is the vision-capable model GenerateMotionPrompt always

@@ -1,0 +1,61 @@
+package application
+
+import (
+	"fmt"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+)
+
+// Published per-unit prices used for the pre-generation estimates shown in
+// Telegram. Actual costs come from the providers' own CostUSD.
+const (
+	estimatedImageCostUSD     = 0.04
+	wanVideoPricePerSecondUSD = 0.05
+	xaiVideoPricePerSecondUSD = 0.14
+	xaiVideoPerInputImageUSD  = 0.01
+	estimatedTextPromptTokens = 1000
+	estimatedTextOutputTokens = 600
+	gpt4oInputPerTokenUSD     = 0.0000025
+	gpt4oOutputPerTokenUSD    = 0.000010
+	gemini31InputPerTokenUSD  = 0.000002
+	gemini31OutputPerTokenUSD = 0.000012
+)
+
+func formatCostUSD(cost float64) string {
+	return fmt.Sprintf("%.4f", cost)
+}
+
+// estimateTextCostUSD returns the expected cost of one post generation for
+// the given ports.LLMProvider* name.
+func estimateTextCostUSD(llmName string) float64 {
+	if llmName == ports.LLMProviderGemini {
+		return estimatedTextPromptTokens*gemini31InputPerTokenUSD + estimatedTextOutputTokens*gemini31OutputPerTokenUSD
+	}
+	return estimatedTextPromptTokens*gpt4oInputPerTokenUSD + estimatedTextOutputTokens*gpt4oOutputPerTokenUSD
+}
+
+// estimateVideoCostUSD returns the expected cost of a video of
+// durationSeconds (non-positive falls back to the minimum duration).
+func estimateVideoCostUSD(providerName string, durationSeconds int) float64 {
+	if durationSeconds <= 0 {
+		durationSeconds = ports.MinVideoDurationSeconds
+	}
+	if providerName == ports.VideoProviderXAI {
+		return float64(durationSeconds)*xaiVideoPricePerSecondUSD + xaiVideoPerInputImageUSD
+	}
+	return float64(durationSeconds) * wanVideoPricePerSecondUSD
+}
+
+// estCostLine renders the "Est. cost" line.
+func estCostLine(lang i18n.Language, cost float64) string {
+	return i18n.T(lang, "generation.est_cost", formatCostUSD(cost))
+}
+
+// withActualCost appends the "💰 Cost" line to text when cost is known.
+func withActualCost(lang i18n.Language, text string, cost *float64) string {
+	if cost == nil {
+		return text
+	}
+	return text + "\n\n💰 " + i18n.T(lang, "generation.actual_cost", formatCostUSD(*cost))
+}

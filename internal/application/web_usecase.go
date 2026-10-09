@@ -240,6 +240,15 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 	if err != nil {
 		return zero, fmt.Errorf("generate post ideas: %w", err)
 	}
+	// The generation cost covers all three variations; split it evenly so
+	// each saved draft carries its share in post_drafts.cost_usd.
+	if ideas.CostUSD != nil {
+		share := *ideas.CostUSD / float64(len(ideas.Variations))
+		for i := range ideas.Variations {
+			c := share
+			ideas.Variations[i].CostUSD = &c
+		}
+	}
 	return ideas.Variations, nil
 }
 
@@ -258,6 +267,7 @@ func (w *WebUseCase) SaveDraft(ctx context.Context, userID, clientID int64, vari
 		Hashtags:    strings.Join(variation.Hashtags, " "),
 		ImagePrompt: variation.ImagePrompt,
 		Status:      domain.PostDraftStatusDraft,
+		CostUSD:     variation.CostUSD,
 	}
 	if err := w.postDrafts.Create(ctx, draft); err != nil {
 		return nil, fmt.Errorf("create draft: %w", err)

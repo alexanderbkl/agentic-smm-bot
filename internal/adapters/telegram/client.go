@@ -8,6 +8,7 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/textlimit"
 )
 
 type Client struct {
@@ -24,7 +25,7 @@ func NewClient(token string, debug bool) (*Client, error) {
 }
 
 func (c *Client) SendMessage(chatID int64, text string) error {
-	msg := tgbotapi.NewMessage(chatID, text)
+	msg := tgbotapi.NewMessage(chatID, textlimit.TruncateUTF16(text, textlimit.TelegramMessage))
 	_, err := c.bot.Send(msg)
 	if err != nil {
 		return fmt.Errorf("send telegram message: %w", err)
@@ -35,7 +36,7 @@ func (c *Client) SendMessage(chatID int64, text string) error {
 // SendMessageWithKeyboard sends text along with a persistent reply keyboard
 // built from the given button labels, one button per row.
 func (c *Client) SendMessageWithKeyboard(chatID int64, text string, buttons []string) error {
-	msg := tgbotapi.NewMessage(chatID, text)
+	msg := tgbotapi.NewMessage(chatID, textlimit.TruncateUTF16(text, textlimit.TelegramMessage))
 	msg.ReplyMarkup = mainMenuKeyboard(buttons)
 
 	if _, err := c.bot.Send(msg); err != nil {
@@ -47,7 +48,7 @@ func (c *Client) SendMessageWithKeyboard(chatID int64, text string, buttons []st
 // SendMessageWithInlineKeyboard sends text along with an inline keyboard
 // built from the given rows of buttons.
 func (c *Client) SendMessageWithInlineKeyboard(chatID int64, text string, rows [][]ports.InlineButton) error {
-	msg := tgbotapi.NewMessage(chatID, text)
+	msg := tgbotapi.NewMessage(chatID, textlimit.TruncateUTF16(text, textlimit.TelegramMessage))
 	msg.ReplyMarkup = inlineKeyboard(rows)
 
 	if _, err := c.bot.Send(msg); err != nil {
@@ -61,7 +62,7 @@ func (c *Client) SendMessageWithInlineKeyboard(chatID int64, text string, rows [
 // alongside their Keep/Delete/Discard actions.
 func (c *Client) SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	msg := tgbotapi.NewPhoto(chatID, tgbotapi.FileBytes{Name: filename, Bytes: photo})
-	msg.Caption = caption
+	msg.Caption = textlimit.TruncateUTF16(caption, textlimit.TelegramMediaCaption)
 	msg.ReplyMarkup = inlineKeyboard(rows)
 
 	if _, err := c.bot.Send(msg); err != nil {
@@ -75,7 +76,7 @@ func (c *Client) SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filenam
 // alongside their Keep/Delete/Discard actions.
 func (c *Client) SendVideoWithInlineKeyboard(chatID int64, video []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	msg := tgbotapi.NewVideo(chatID, tgbotapi.FileBytes{Name: filename, Bytes: video})
-	msg.Caption = caption
+	msg.Caption = textlimit.TruncateUTF16(caption, textlimit.TelegramMediaCaption)
 	msg.ReplyMarkup = inlineKeyboard(rows)
 	msg.SupportsStreaming = true
 

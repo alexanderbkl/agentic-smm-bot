@@ -11,6 +11,7 @@ import (
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/textlimit"
 )
 
 // defaultTikTokBaseURL is TikTok's Content Posting API v2 base
@@ -86,7 +87,7 @@ func (a *TikTokAdapter) PublishPost(ctx context.Context, client *domain.Client, 
 func (a *TikTokAdapter) initVideoPost(ctx context.Context, accessToken string, opts ports.PublishOptions) (string, error) {
 	body := map[string]any{
 		"post_info": map[string]any{
-			"title":                    opts.Caption,
+			"title":                    textlimit.TruncateUTF16(opts.Caption, textlimit.TikTokTitle),
 			"privacy_level":            "SELF_ONLY",
 			"disable_duet":             false,
 			"disable_comment":          false,

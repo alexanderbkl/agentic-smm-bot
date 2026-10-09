@@ -14,6 +14,7 @@ import (
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/textlimit"
 )
 
 // defaultGraphAPIVersion is used when no explicit version is configured.
@@ -102,7 +103,7 @@ func (a *InstagramAdapter) createContainer(ctx context.Context, accountID, acces
 	} else {
 		form.Set("image_url", opts.ImageURL)
 	}
-	form.Set("caption", opts.Caption)
+	form.Set("caption", textlimit.TruncateUTF16(opts.Caption, textlimit.InstagramCaption))
 	form.Set("access_token", accessToken)
 
 	endpoint := fmt.Sprintf("%s/%s/media", a.baseURL, accountID)

@@ -74,6 +74,8 @@ func (s *Server) Handler() http.Handler {
 
 	// Authenticated media streaming. auth() also accepts ?access_token=
 	// here since <img>/<video> tags cannot send an Authorization header.
+	mux.Handle("GET /api/v1/usage", s.auth(s.handleGetUsage))
+
 	mux.Handle("GET /api/v1/media/images/{id}", s.auth(s.handleMediaImage))
 	mux.Handle("GET /api/v1/media/videos/{id}", s.auth(s.handleMediaVideo))
 

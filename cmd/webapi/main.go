@@ -126,6 +126,8 @@ func main() {
 		postgres.NewLoginTokenRepository(db),
 	)
 
+	webUseCase.SetUsageRepository(postgres.NewUsageRepository(db))
+
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret)
 	server := httpapi.NewServer(webUseCase, tokens, cfg.WebAPICORSOrigin)
 

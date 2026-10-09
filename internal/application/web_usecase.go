@@ -50,6 +50,7 @@ type WebUseCase struct {
 	jobs          ports.JobEnqueuer
 
 	loginTokens ports.LoginTokenRepository
+	usage       ports.UsageRepository
 }
 
 func NewWebUseCase(
@@ -240,6 +241,7 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 	if err != nil {
 		return zero, fmt.Errorf("generate post ideas: %w", err)
 	}
+	recordTextUsage(ctx, w.usage, userID, "", ideas.CostUSD)
 	// The generation cost covers all three variations; split it evenly so
 	// each saved draft carries its share in post_drafts.cost_usd.
 	if ideas.CostUSD != nil {
@@ -722,4 +724,17 @@ func (w *WebUseCase) resolvePublicVideoURL(ctx context.Context, vid domain.Gener
 
 	key := fmt.Sprintf("generated-videos/%d/%s", vid.ClientID, filepath.Base(vid.FilePath))
 	return w.objectStorage.UploadPublic(ctx, key, data, contentTypeForExt(filepath.Ext(vid.FilePath), "video/mp4"))
+}
+
+// SetUsageRepository enables usage recording and GetUsage.
+func (w *WebUseCase) SetUsageRepository(usage ports.UsageRepository) {
+	w.usage = usage
+}
+
+// GetUsage returns the authenticated user's total spend on generations.
+func (w *WebUseCase) GetUsage(ctx context.Context, userID int64) (*domain.UsageSummary, error) {
+	if w.usage == nil {
+		return &domain.UsageSummary{UserID: userID, ByKind: []domain.UsageKindTotal{}}, nil
+	}
+	return w.usage.SummarizeByUser(ctx, userID)
 }

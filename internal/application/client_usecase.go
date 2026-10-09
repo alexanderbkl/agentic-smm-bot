@@ -55,6 +55,7 @@ type clientWizardState struct {
 }
 
 type postWizardState struct {
+	userID     int64
 	clientID   int64
 	clientName string
 	sysprompt  string
@@ -66,6 +67,7 @@ type postWizardState struct {
 }
 
 type generatedPostIdeasState struct {
+	userID    int64
 	clientID  int64
 	sysprompt string
 	lang      i18n.Language
@@ -780,6 +782,7 @@ func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUse
 
 func (u *BotUseCase) startPostWizard(chatID int64, client *domain.Client, lang i18n.Language, llmName string) error {
 	u.setPostWizard(chatID, &postWizardState{
+		userID:      client.UserID,
 		clientID:    client.ID,
 		clientName:  client.Name,
 		sysprompt:   buildClientSystemPrompt(*client),
@@ -1049,7 +1052,9 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 		return u.replyPostIdeasFailure(chatID, state.lang, "generate post ideas", err)
 	}
 
+	u.recordTextUsage(ctx, state.userID, state.llm, ideas.CostUSD)
 	cache := &generatedPostIdeasState{
+		userID:      state.userID,
 		clientID:    state.clientID,
 		sysprompt:   state.sysprompt,
 		lang:        state.lang,
@@ -1244,6 +1249,7 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 		return u.replyPostIdeasFailure(chatID, cache.lang, "regenerate post ideas", err)
 	}
 
+	u.recordTextUsage(ctx, cache.userID, cache.llm, ideas.CostUSD)
 	cache.variations = ideas.Variations
 	cache.costUSD = ideas.CostUSD
 	u.setGeneratedPostIdeas(chatID, cache)

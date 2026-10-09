@@ -125,6 +125,7 @@ func main() {
 		cfg.WebUIBaseURL,
 	)
 	useCase.SetLLMProviders(llm.NewLLMProviders())
+	useCase.SetUsageRepository(postgres.NewUsageRepository(db))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

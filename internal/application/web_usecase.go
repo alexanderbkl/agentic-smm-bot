@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -51,6 +52,8 @@ type WebUseCase struct {
 
 	loginTokens ports.LoginTokenRepository
 	usage       ports.UsageRepository
+	accounts    ports.AccountRepository
+	adminIDs    map[int64]bool
 }
 
 func NewWebUseCase(
@@ -232,6 +235,12 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 
 	if v := strings.TrimSpace(client.Language); v != "" {
 		lang = v
+	}
+	// The web API doesn't expose a model choice, so reserve the more
+	// expensive of the two text models.
+	textEstimate := math.Max(estimateTextCostUSD(ports.LLMProviderOpenAI), estimateTextCostUSD(ports.LLMProviderGemini))
+	if err := requireCredit(ctx, w.accounts, userID, textEstimate); err != nil {
+		return zero, err
 	}
 	ideas, err := w.llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
 		ClientSystemPrompt: buildClientSystemPrompt(*client),
@@ -453,6 +462,10 @@ func (w *WebUseCase) GenerateImage(ctx context.Context, userID, clientID int64, 
 		return nil, fmt.Errorf("no image provider configured")
 	}
 
+	if err := requireCredit(ctx, w.accounts, userID, estimatedImageCostUSD); err != nil {
+		return nil, err
+	}
+
 	record := &domain.GeneratedImage{
 		ClientID:       clientID,
 		UserID:         userID,
@@ -555,6 +568,10 @@ func (w *WebUseCase) GenerateVideo(ctx context.Context, userID, imageID int64, l
 	provider, ok := w.videoProviders[ports.VideoProviderWan25]
 	if !ok || provider == nil {
 		return nil, fmt.Errorf("no video provider configured")
+	}
+
+	if err := requireCredit(ctx, w.accounts, userID, estimateVideoCostUSD(ports.VideoProviderWan25, 0)); err != nil {
+		return nil, err
 	}
 
 	imageURL, err := w.resolvePublicImageURL(ctx, *img)
@@ -731,10 +748,95 @@ func (w *WebUseCase) SetUsageRepository(usage ports.UsageRepository) {
 	w.usage = usage
 }
 
-// GetUsage returns the authenticated user's total spend on generations.
-func (w *WebUseCase) GetUsage(ctx context.Context, userID int64) (*domain.UsageSummary, error) {
+// SetAccounts enables credit enforcement and the admin features.
+// adminTelegramIDs are always treated as admins.
+func (w *WebUseCase) SetAccounts(accounts ports.AccountRepository, adminTelegramIDs []int64) {
+	w.accounts = accounts
+	w.adminIDs = toIDSet(adminTelegramIDs)
+}
+
+// GetUsage returns the authenticated user's spend for the current day,
+// week, month and all time.
+func (w *WebUseCase) GetUsage(ctx context.Context, userID int64) (*domain.UsageReport, error) {
 	if w.usage == nil {
-		return &domain.UsageSummary{UserID: userID, ByKind: []domain.UsageKindTotal{}}, nil
+		empty := domain.UsageSummary{UserID: userID, ByKind: []domain.UsageKindTotal{}}
+		return &domain.UsageReport{UserID: userID, Day: empty, Week: empty, Month: empty, Total: empty}, nil
 	}
-	return w.usage.SummarizeByUser(ctx, userID)
+	return w.usage.Report(ctx, userID, usageBounds(time.Now()))
+}
+
+// Profile is the authenticated user's identity, role and remaining credit.
+type Profile struct {
+	User             *domain.User
+	IsAdmin          bool
+	CreditBalanceUSD float64
+}
+
+// GetProfile returns the authenticated user's role and credit balance.
+func (w *WebUseCase) GetProfile(ctx context.Context, userID int64) (*Profile, error) {
+	user, err := w.users.FindByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	p := &Profile{User: user, IsAdmin: w.adminIDs[user.TelegramID]}
+	if w.accounts != nil {
+		acct, err := w.accounts.Get(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		p.CreditBalanceUSD = acct.CreditBalanceUSD
+		p.IsAdmin = isAdmin(w.adminIDs, user.TelegramID, acct.Role)
+	}
+	return p, nil
+}
+
+func (w *WebUseCase) requireAdmin(ctx context.Context, userID int64) error {
+	p, err := w.GetProfile(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !p.IsAdmin {
+		return fmt.Errorf("%w: admin role required", ErrForbidden)
+	}
+	return nil
+}
+
+const (
+	defaultAdminPageSize = 20
+	maxAdminPageSize     = 100
+)
+
+// AdminListUsers returns one page of users (optionally filtered by query)
+// and the total match count. page is 1-based.
+func (w *WebUseCase) AdminListUsers(ctx context.Context, adminID int64, query string, page, pageSize int) ([]domain.AdminUserRow, int64, error) {
+	if err := w.requireAdmin(ctx, adminID); err != nil {
+		return nil, 0, err
+	}
+	if w.accounts == nil {
+		return nil, 0, fmt.Errorf("accounts are not configured")
+	}
+	if pageSize <= 0 {
+		pageSize = defaultAdminPageSize
+	}
+	if pageSize > maxAdminPageSize {
+		pageSize = maxAdminPageSize
+	}
+	if page < 1 {
+		page = 1
+	}
+	return w.accounts.ListUsers(ctx, query, pageSize, (page-1)*pageSize)
+}
+
+// AdminSetCredit sets the target user's remaining credit to balanceUSD.
+func (w *WebUseCase) AdminSetCredit(ctx context.Context, adminID, targetUserID int64, balanceUSD float64) error {
+	if err := w.requireAdmin(ctx, adminID); err != nil {
+		return err
+	}
+	if !validCredit(balanceUSD) {
+		return ErrInvalidCredit
+	}
+	if w.accounts == nil {
+		return fmt.Errorf("accounts are not configured")
+	}
+	return w.accounts.SetCreditBalance(ctx, targetUserID, math.Round(balanceUSD*1e6)/1e6)
 }

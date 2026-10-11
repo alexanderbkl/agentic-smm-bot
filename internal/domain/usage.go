@@ -32,3 +32,20 @@ type UsageSummary struct {
 	TotalUSD float64
 	ByKind   []UsageKindTotal
 }
+
+// UsageBounds are the inclusive UTC start instants of the reporting periods.
+type UsageBounds struct {
+	Day   time.Time
+	Week  time.Time
+	Month time.Time
+}
+
+// UsageReport is a user's spend for the current day, week, month and
+// all time.
+type UsageReport struct {
+	UserID int64
+	Day    UsageSummary
+	Week   UsageSummary
+	Month  UsageSummary
+	Total  UsageSummary
+}

@@ -91,6 +91,9 @@ func (u *BotUseCase) finishModifyPostVariationWizard(ctx context.Context, chatID
 		return u.tg.SendMessage(chatID, i18n.T(state.lang, "create_post.session_expired"))
 	}
 
+	if ok, err := u.ensureCredit(ctx, chatID, cache.lang, cache.userID, estimateTextCostUSD(cache.llm)); err != nil || !ok {
+		return err
+	}
 	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "post_modify.modifying")+"\n"+estCostLine(cache.lang, estimateTextCostUSD(cache.llm))); err != nil {
 		return err
 	}

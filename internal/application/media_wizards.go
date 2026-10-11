@@ -231,6 +231,9 @@ func (u *BotUseCase) finishStandaloneVideoWizard(ctx context.Context, chatID int
 	if err != nil {
 		return err
 	}
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateVideoCostUSD(provider.Name(), state.durationSeconds)); err != nil || !ok {
+		return err
+	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(state.lang, estimateVideoCostUSD(provider.Name(), state.durationSeconds))); err != nil {
 		return err
 	}
@@ -340,6 +343,9 @@ func (u *BotUseCase) handleStandaloneImageWizardText(ctx context.Context, chatID
 	provider, ok := u.imageProviders[ports.ImageProviderDALLE]
 	if !ok {
 		return true, fmt.Errorf("image provider %q not configured", ports.ImageProviderDALLE)
+	}
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimatedImageCostUSD); err != nil || !ok {
+		return true, err
 	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {
 		return true, err
@@ -714,6 +720,9 @@ func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64,
 	if err != nil {
 		return err
 	}
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateVideoCostUSD(provider.Name(), state.durationSeconds)); err != nil || !ok {
+		return err
+	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(state.lang, estimateVideoCostUSD(provider.Name(), state.durationSeconds))); err != nil {
 		return err
 	}
@@ -958,6 +967,9 @@ func (u *BotUseCase) refineVideoPrompt(ctx context.Context, chatID int64, state 
 // startAutoVideoGeneration kicks off video generation once the user has
 // confirmed both prompts of the "AI prompts" flow.
 func (u *BotUseCase) startAutoVideoGeneration(ctx context.Context, chatID int64, state *imageToVideoWizardState) error {
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateVideoCostUSD(state.provider.Name(), state.durationSeconds)); err != nil || !ok {
+		return err
+	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(state.provider.Name()))+"\n"+estCostLine(state.lang, estimateVideoCostUSD(state.provider.Name(), state.durationSeconds))); err != nil {
 		return err
 	}

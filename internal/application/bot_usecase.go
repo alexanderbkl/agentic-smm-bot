@@ -42,9 +42,10 @@ const (
 	MenuKeySupport    = "menu.support"
 	MenuKeyLanguage   = "menu.language"
 	MenuKeyWebLogin   = "menu.web_login"
+	MenuKeyUsage      = "menu.usage"
 )
 
-var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin}
+var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage}
 
 // mainMenuButtons renders the persistent reply keyboard labels in lang.
 func mainMenuButtons(lang i18n.Language) []string {
@@ -106,6 +107,9 @@ type BotUseCase struct {
 	// usage is optional: if nil, text generation costs are not added to
 	// the per-user usage ledger (see SetUsageRepository).
 	usage ports.UsageRepository
+	// accounts is optional: if nil, credit is not enforced and balances
+	// are not shown (see SetAccounts).
+	accounts ports.AccountRepository
 
 	wizardsMu sync.Mutex
 	// wizards holds in-progress "New Client"/"Edit Client" conversations
@@ -422,6 +426,12 @@ func (u *BotUseCase) llmByName(name string) ports.LLMProvider {
 // per-user usage ledger (media costs are recorded by their repositories).
 func (u *BotUseCase) SetUsageRepository(usage ports.UsageRepository) {
 	u.usage = usage
+}
+
+// SetAccounts enables credit enforcement: generations are refused unless
+// the user's remaining credit covers the estimated cost.
+func (u *BotUseCase) SetAccounts(accounts ports.AccountRepository) {
+	u.accounts = accounts
 }
 
 func (u *BotUseCase) recordTextUsage(ctx context.Context, userID int64, provider string, cost *float64) {

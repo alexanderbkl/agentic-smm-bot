@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { GalleryVerticalEnd, LogOut, MessageSquareText, MoonStar, Plus, SunMedium } from "lucide-react";
+import { BarChart3, GalleryVerticalEnd, LogOut, MessageSquareText, MoonStar, Plus, Shield, SunMedium } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useClient } from "@/contexts/client-context";
 import { useTheme } from "@/contexts/theme-context";
+import { useMe } from "@/hooks/use-me";
 import { cn } from "@/lib/utils";
 
 export function Sidebar({ onOpenWizard }: { onOpenWizard: () => void }) {
@@ -14,6 +15,7 @@ export function Sidebar({ onOpenWizard }: { onOpenWizard: () => void }) {
   const { logout, payload } = useAuth();
   const { clients, activeClientId, selectClient, isLoading } = useClient();
   const { mode, toggleMode } = useTheme();
+  const { me } = useMe();
 
   const handleLogout = () => {
     logout();
@@ -28,6 +30,7 @@ export function Sidebar({ onOpenWizard }: { onOpenWizard: () => void }) {
         <p className="mt-2 text-xs text-foreground/60">
           User {payload?.telegram_id ?? payload?.user_id ?? "authenticated"}
         </p>
+        {me ? <p className="mt-1 text-xs text-foreground/60">Credit: ${me.credit_balance_usd.toFixed(2)}</p> : null}
       </div>
 
       <nav className="mt-6 space-y-2">
@@ -55,6 +58,32 @@ export function Sidebar({ onOpenWizard }: { onOpenWizard: () => void }) {
           <GalleryVerticalEnd className="h-4 w-4" />
           Gallery
         </Link>
+        <Link
+          className={cn(
+            "flex items-center gap-3 rounded-[var(--radius-control)] border px-3 py-2 text-sm transition-colors",
+            pathname === "/usage"
+              ? "border-[var(--accent)] bg-background text-foreground"
+              : "border-transparent text-foreground/70 hover:border-border hover:bg-background hover:text-foreground",
+          )}
+          href="/usage"
+        >
+          <BarChart3 className="h-4 w-4" />
+          Usage
+        </Link>
+        {me?.is_admin ? (
+        <Link
+          className={cn(
+            "flex items-center gap-3 rounded-[var(--radius-control)] border px-3 py-2 text-sm transition-colors",
+            pathname === "/admin"
+              ? "border-[var(--accent)] bg-background text-foreground"
+              : "border-transparent text-foreground/70 hover:border-border hover:bg-background hover:text-foreground",
+          )}
+          href="/admin"
+        >
+          <Shield className="h-4 w-4" />
+          Admin
+        </Link>
+        ) : null}
       </nav>
 
       <div className="mt-8 flex items-center justify-between">

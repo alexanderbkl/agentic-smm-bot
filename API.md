@@ -85,9 +85,25 @@ variation's serialized `original_text` instead of regenerating all 3 from scratc
 ~3s) until `status` becomes `"completed"` or `"failed"`; `url` is populated only once completed,
 pointing at the authenticated `GET /api/v1/media/images/{id}` endpoint.
 
-- `GET /api/v1/usage` → `{ "total_usd": number, "by_kind": [{ "kind": "text"|"image"|"video", "count", "cost_usd" }] }` — the
-  authenticated user's cumulative generation spend, from the append-only `usage_events` ledger (survives
-  discarded media). Recorded only; no billing yet.
+- `GET /api/v1/usage` → `{ total_usd, by_kind, periods: { day, week, month, total } }` where each period is
+  `{ total_usd, by_kind: [{ kind: "text"|"image"|"video", count, cost_usd }] }`. Periods are UTC calendar
+  day / ISO week (Monday) / month; computed from the append-only `usage_events` ledger.
+- `GET /api/v1/me` → `{ id, telegram_id, username, first_name, is_admin, credit_balance_usd }`
+
+## Credits & admin
+
+New users start with `$0` credit and cannot generate text, images or videos (`402 Payment Required`,
+Telegram: a "not enough credit" reply). Each recorded usage event debits `users.credit_balance_usd` in the same
+transaction. A generation is allowed only if the balance covers its estimated cost.
+
+Admins are users listed in `ADMIN_TELEGRAM_IDS` (comma-separated Telegram IDs) or with `users.role = 'admin'`.
+
+- `GET /api/v1/admin/users?q=&page=&page_size=` → `{ users: [{ id, telegram_id, username, first_name, role, credit_balance_usd, spent_usd }], total, page, page_size }`
+  (`q` = case-insensitive username/first-name prefix or exact user/Telegram ID; `page_size` max 100)
+- `PUT /api/v1/admin/users/{id}/credit` — `{ "credit_usd": 10.5 }` sets the user's remaining credit → `204`
+
+Non-admins get `403`.
+
 - `GET /api/v1/images?client_id=` → `{ "images": GeneratedImage[] }`
 - `POST /api/v1/images/{id}/keep` — `{ "post_draft_id": number }` → `204`
 - `POST /api/v1/images/{id}/discard` → `204`

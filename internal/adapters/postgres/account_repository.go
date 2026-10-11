@@ -24,9 +24,10 @@ func (r *AccountRepository) Get(ctx context.Context, userID int64) (*domain.Acco
 	var rows []struct {
 		Role             string
 		CreditBalanceUSD float64
+		Timezone         string
 	}
 	err := r.db.WithContext(ctx).Raw(
-		`SELECT role, credit_balance_usd::float8 AS credit_balance_usd FROM users WHERE id = ? AND deleted_at IS NULL`, userID,
+		`SELECT role, credit_balance_usd::float8 AS credit_balance_usd, timezone FROM users WHERE id = ? AND deleted_at IS NULL`, userID,
 	).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("get account: %w", err)
@@ -34,7 +35,7 @@ func (r *AccountRepository) Get(ctx context.Context, userID int64) (*domain.Acco
 	if len(rows) == 0 {
 		return nil, domain.ErrUserNotFound
 	}
-	return &domain.Account{UserID: userID, Role: rows[0].Role, CreditBalanceUSD: rows[0].CreditBalanceUSD}, nil
+	return &domain.Account{UserID: userID, Role: rows[0].Role, CreditBalanceUSD: rows[0].CreditBalanceUSD, Timezone: rows[0].Timezone}, nil
 }
 
 // escapeLike escapes LIKE wildcards in user-supplied search text.
@@ -42,13 +43,23 @@ func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
+// likePattern turns a search term into a LIKE pattern: '*' is a wildcard;
+// without one the term is a prefix match.
+func likePattern(term string) string {
+	escaped := escapeLike(strings.ToLower(term))
+	if strings.Contains(escaped, "*") {
+		return strings.ReplaceAll(escaped, "*", "%")
+	}
+	return escaped + "%"
+}
+
 func (r *AccountRepository) ListUsers(ctx context.Context, query string, limit, offset int) ([]domain.AdminUserRow, int64, error) {
 	where := "u.deleted_at IS NULL"
 	var args []any
 	if q := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(query), "@")); q != "" {
-		prefix := escapeLike(strings.ToLower(q)) + "%"
+		pattern := likePattern(q)
 		where += " AND (lower(u.username) LIKE ? OR lower(u.first_name) LIKE ?"
-		args = append(args, prefix, prefix)
+		args = append(args, pattern, pattern)
 		if id, err := strconv.ParseInt(q, 10, 64); err == nil {
 			where += " OR u.id = ? OR u.telegram_id = ?"
 			args = append(args, id, id)
@@ -107,6 +118,18 @@ func (r *AccountRepository) SetCreditBalance(ctx context.Context, userID int64, 
 		`UPDATE users SET credit_balance_usd = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, balanceUSD, userID)
 	if res.Error != nil {
 		return fmt.Errorf("set credit balance: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrUserNotFound
+	}
+	return nil
+}
+
+func (r *AccountRepository) SetTimezone(ctx context.Context, userID int64, timezone string) error {
+	res := r.db.WithContext(ctx).Exec(
+		`UPDATE users SET timezone = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, timezone, userID)
+	if res.Error != nil {
+		return fmt.Errorf("set timezone: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
 		return domain.ErrUserNotFound

@@ -31,6 +31,8 @@ type Account struct {
 	UserID           int64
 	Role             string
 	CreditBalanceUSD float64
+	// Timezone is the user's IANA timezone name; empty when not set.
+	Timezone string
 }
 
 // AdminUserRow is one entry of the admin user list.

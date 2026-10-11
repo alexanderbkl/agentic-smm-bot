@@ -11,9 +11,13 @@ type AccountRepository interface {
 	// Get returns the account of the user with the given internal ID, or
 	// domain.ErrUserNotFound.
 	Get(ctx context.Context, userID int64) (*domain.Account, error)
+	// SetTimezone stores the user's IANA timezone name.
+	SetTimezone(ctx context.Context, userID int64, timezone string) error
 	// ListUsers returns one page of users plus the total match count.
-	// query matches (case-insensitive prefix) username/first name, or the
-	// exact internal/Telegram ID when numeric; empty lists everyone.
+	// query matches username/first name case-insensitively: a plain term is a
+	// prefix match and '*' acts as a wildcard (e.g. "*smith", "jo*n"). A
+	// numeric term also matches the exact internal/Telegram ID. Empty lists
+	// everyone.
 	ListUsers(ctx context.Context, query string, limit, offset int) ([]domain.AdminUserRow, int64, error)
 	// SetCreditBalance overwrites the user's remaining credit, or returns
 	// domain.ErrUserNotFound.

@@ -126,6 +126,7 @@ func main() {
 	)
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetUsageRepository(postgres.NewUsageRepository(db))
+	useCase.SetAccounts(postgres.NewAccountRepository(db))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -198,6 +199,15 @@ func main() {
 
 			if err := useCase.HandleWebLoginButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle web login failed: %v", err)
+			}
+		case strings.EqualFold(text, "/usage"), application.MatchesMenuButton(text, application.MenuKeyUsage):
+			if from == nil {
+				log.Printf("handle usage failed: missing sender info")
+				continue
+			}
+
+			if err := useCase.HandleUsageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle usage failed: %v", err)
 			}
 		case application.MatchesMenuButton(text, application.MenuKeyNewClient):
 			if from == nil {

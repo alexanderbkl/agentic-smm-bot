@@ -127,6 +127,7 @@ func main() {
 	)
 
 	webUseCase.SetUsageRepository(postgres.NewUsageRepository(db))
+	webUseCase.SetAccounts(postgres.NewAccountRepository(db), cfg.AdminTelegramIDs)
 
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret)
 	server := httpapi.NewServer(webUseCase, tokens, cfg.WebAPICORSOrigin)

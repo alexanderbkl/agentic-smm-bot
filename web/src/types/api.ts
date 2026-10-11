@@ -93,3 +93,46 @@ export type GeneratedVideo = {
 export type VideosResponse = {
   videos: GeneratedVideo[];
 };
+
+export type MeResponse = {
+  id: number;
+  telegram_id: number;
+  username?: string;
+  first_name?: string;
+  is_admin: boolean;
+  credit_balance_usd: number;
+};
+
+export type UsageKind = {
+  kind: "text" | "image" | "video";
+  count: number;
+  cost_usd: number;
+};
+
+export type UsagePeriod = {
+  total_usd: number;
+  by_kind: UsageKind[];
+};
+
+export type UsageResponse = {
+  total_usd: number;
+  by_kind: UsageKind[];
+  periods: Record<"day" | "week" | "month" | "total", UsagePeriod>;
+};
+
+export type AdminUser = {
+  id: number;
+  telegram_id: number;
+  username?: string;
+  first_name?: string;
+  role: "user" | "admin";
+  credit_balance_usd: number;
+  spent_usd: number;
+};
+
+export type AdminUsersResponse = {
+  users: AdminUser[];
+  total: number;
+  page: number;
+  page_size: number;
+};

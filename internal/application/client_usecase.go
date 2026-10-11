@@ -591,6 +591,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.savePostDraft(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostUploadMedia:
 		err = u.startPostMediaUploadWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbUsage:
+		err = u.sendUsage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
 		err = u.regeneratePostIdeas(ctx, cb.ChatID, payload)
 	case cbPostModify:
@@ -1035,6 +1037,9 @@ func (u *BotUseCase) getGeneratedPostIdeas(chatID int64) (*generatedPostIdeasSta
 
 func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, topic string, state *postWizardState) error {
 	u.clearPostWizard(chatID)
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateTextCostUSD(state.llm)); err != nil || !ok {
+		return err
+	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "create_post.generating")+"\n"+estCostLine(state.lang, estimateTextCostUSD(state.llm))); err != nil {
 		return err
 	}
@@ -1237,6 +1242,9 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 		return u.tg.SendMessage(chatID, i18n.T(i18n.Default, "create_post.session_expired"))
 	}
 
+	if ok, err := u.ensureCredit(ctx, chatID, cache.lang, cache.userID, estimateTextCostUSD(cache.llm)); err != nil || !ok {
+		return err
+	}
 	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "create_post.regenerating")+"\n"+estCostLine(cache.lang, estimateTextCostUSD(cache.llm))); err != nil {
 		return err
 	}
@@ -1295,6 +1303,9 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 	}
 	prompt := cache.variations[variationIndex].ImagePrompt
 
+	if ok, err := u.ensureCredit(ctx, chatID, lang, user.ID, estimatedImageCostUSD); err != nil || !ok {
+		return err
+	}
 	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(lang, estimatedImageCostUSD)); err != nil {
 		return err
 	}
@@ -1470,6 +1481,9 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 		return fmt.Errorf("image provider %q not configured", ports.ImageProviderDALLE)
 	}
 
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimatedImageCostUSD); err != nil || !ok {
+		return err
+	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {
 		return err
 	}

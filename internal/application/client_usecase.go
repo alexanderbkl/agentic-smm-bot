@@ -55,6 +55,7 @@ type clientWizardState struct {
 }
 
 type postWizardState struct {
+	userID     int64
 	clientID   int64
 	clientName string
 	sysprompt  string
@@ -66,6 +67,7 @@ type postWizardState struct {
 }
 
 type generatedPostIdeasState struct {
+	userID    int64
 	clientID  int64
 	sysprompt string
 	lang      i18n.Language
@@ -127,6 +129,8 @@ type tiktokWizardState struct {
 type scheduleWizardState struct {
 	postDraftID int64
 	lang        i18n.Language
+	// loc is the user's timezone; input is interpreted in it and stored as UTC.
+	loc *time.Location
 }
 
 const (
@@ -325,6 +329,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 
 	postState, ok := u.getPostWizard(chatID)
 	if !ok {
+		if handled, err := u.handleAdminWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
 		if handled, err := u.handleScheduleWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
@@ -589,6 +596,12 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.savePostDraft(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostUploadMedia:
 		err = u.startPostMediaUploadWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbTimezone:
+		err = u.setTimezone(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbAdmin:
+		err = u.handleAdminCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbUsage:
+		err = u.sendUsage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
 		err = u.regeneratePostIdeas(ctx, cb.ChatID, payload)
 	case cbPostModify:
@@ -769,8 +782,8 @@ func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUse
 
 	if len(u.llmProviders) > 1 {
 		rows := [][]ports.InlineButton{
-			{{Text: i18n.T(lang, "button.llm_openai"), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderOpenAI)}},
-			{{Text: i18n.T(lang, "button.llm_gemini"), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderGemini)}},
+			{{Text: i18n.T(lang, "button.llm_openai") + fmt.Sprintf(" (~$%s)", formatCostUSD(estimateTextCostUSD(ports.LLMProviderOpenAI))), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderOpenAI)}},
+			{{Text: i18n.T(lang, "button.llm_gemini") + fmt.Sprintf(" (~$%s)", formatCostUSD(estimateTextCostUSD(ports.LLMProviderGemini))), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderGemini)}},
 		}
 		return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "create_post.choose_llm"), rows)
 	}
@@ -780,6 +793,7 @@ func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUse
 
 func (u *BotUseCase) startPostWizard(chatID int64, client *domain.Client, lang i18n.Language, llmName string) error {
 	u.setPostWizard(chatID, &postWizardState{
+		userID:      client.UserID,
 		clientID:    client.ID,
 		clientName:  client.Name,
 		sysprompt:   buildClientSystemPrompt(*client),
@@ -1032,7 +1046,10 @@ func (u *BotUseCase) getGeneratedPostIdeas(chatID int64) (*generatedPostIdeasSta
 
 func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, topic string, state *postWizardState) error {
 	u.clearPostWizard(chatID)
-	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "create_post.generating")); err != nil {
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateTextCostUSD(state.llm)); err != nil || !ok {
+		return err
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "create_post.generating")+"\n"+estCostLine(state.lang, estimateTextCostUSD(state.llm))); err != nil {
 		return err
 	}
 
@@ -1049,7 +1066,9 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 		return u.replyPostIdeasFailure(chatID, state.lang, "generate post ideas", err)
 	}
 
+	u.recordTextUsage(ctx, state.userID, state.llm, ideas.CostUSD)
 	cache := &generatedPostIdeasState{
+		userID:      state.userID,
 		clientID:    state.clientID,
 		sysprompt:   state.sysprompt,
 		lang:        state.lang,
@@ -1061,7 +1080,7 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 	}
 	u.setGeneratedPostIdeas(chatID, cache)
 
-	return u.sendPostVariations(chatID, state.lang, state.clientID, ideas.Variations)
+	return u.sendPostVariations(chatID, state.lang, state.clientID, ideas.Variations, ideas.CostUSD)
 }
 
 // replyPostIdeasFailure logs the LLM provider error and tells the user what
@@ -1094,7 +1113,7 @@ func llmErrorSummary(lang i18n.Language, err error) string {
 	return msg
 }
 
-func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, clientID int64, variations [3]ports.PostVariation) error {
+func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, clientID int64, variations [3]ports.PostVariation, cost *float64) error {
 	for i, variation := range variations {
 		header := i18n.T(lang, "create_post.variation_header", i+1)
 		text := fmt.Sprintf("%s\n\n%s\n\n🏷 %s\n\n🎨 Image prompt: %s",
@@ -1103,6 +1122,9 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 			strings.TrimSpace(strings.Join(variation.Hashtags, " ")),
 			variation.ImagePrompt,
 		)
+		if i == 0 {
+			text = withActualCost(lang, text, cost)
+		}
 		rows := [][]ports.InlineButton{
 			{
 				{
@@ -1229,7 +1251,10 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 		return u.tg.SendMessage(chatID, i18n.T(i18n.Default, "create_post.session_expired"))
 	}
 
-	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "create_post.regenerating")); err != nil {
+	if ok, err := u.ensureCredit(ctx, chatID, cache.lang, cache.userID, estimateTextCostUSD(cache.llm)); err != nil || !ok {
+		return err
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "create_post.regenerating")+"\n"+estCostLine(cache.lang, estimateTextCostUSD(cache.llm))); err != nil {
 		return err
 	}
 	ideas, err := u.llmByName(cache.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
@@ -1241,10 +1266,11 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 		return u.replyPostIdeasFailure(chatID, cache.lang, "regenerate post ideas", err)
 	}
 
+	u.recordTextUsage(ctx, cache.userID, cache.llm, ideas.CostUSD)
 	cache.variations = ideas.Variations
 	cache.costUSD = ideas.CostUSD
 	u.setGeneratedPostIdeas(chatID, cache)
-	return u.sendPostVariations(chatID, cache.lang, clientID, ideas.Variations)
+	return u.sendPostVariations(chatID, cache.lang, clientID, ideas.Variations, cache.costUSD)
 }
 
 // generateImage handles cbImgGenerate taps: it calls the chosen
@@ -1286,7 +1312,10 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 	}
 	prompt := cache.variations[variationIndex].ImagePrompt
 
-	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {
+	if ok, err := u.ensureCredit(ctx, chatID, lang, user.ID, estimatedImageCostUSD); err != nil || !ok {
+		return err
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(lang, estimatedImageCostUSD)); err != nil {
 		return err
 	}
 
@@ -1331,7 +1360,7 @@ func (u *BotUseCase) generateImageAsync(ctx context.Context, chatID int64, lang 
 		return
 	}
 
-	caption := i18n.T(lang, "image.generated_caption", u.providerDisplayName(provider.Name()))
+	caption := withActualCost(lang, i18n.T(lang, "image.generated_caption", u.providerDisplayName(provider.Name())), asset.CostUSD)
 	rows := [][]ports.InlineButton{
 		{
 			{Text: i18n.T(lang, "button.keep_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)},
@@ -1461,6 +1490,9 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 		return fmt.Errorf("image provider %q not configured", ports.ImageProviderDALLE)
 	}
 
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimatedImageCostUSD); err != nil || !ok {
+		return err
+	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {
 		return err
 	}
@@ -1509,7 +1541,7 @@ func (u *BotUseCase) finishImageWizardAsync(ctx context.Context, chatID int64, s
 		return
 	}
 
-	caption := i18n.T(state.lang, "image.generated_caption", u.providerDisplayName(provider.Name()))
+	caption := withActualCost(state.lang, i18n.T(state.lang, "image.generated_caption", u.providerDisplayName(provider.Name())), asset.CostUSD)
 	rows := [][]ports.InlineButton{
 		{
 			{Text: i18n.T(state.lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
@@ -2391,7 +2423,8 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 
 // startScheduleWizard begins the "Schedule Post" conversation for a saved
 // post draft, prompting for a future date/time in "YYYY-MM-DD HH:MM" format
-// (interpreted as UTC).
+// interpreted in the user's timezone. Users who haven't chosen a timezone are
+// asked to pick one first.
 func (u *BotUseCase) startScheduleWizard(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
 	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
 	if err != nil {
@@ -2408,8 +2441,18 @@ func (u *BotUseCase) startScheduleWizard(ctx context.Context, chatID int64, tgUs
 		return u.tg.SendMessage(chatID, i18n.T(lang, "post.schedule_not_configured"))
 	}
 
-	u.setScheduleWizard(chatID, &scheduleWizardState{postDraftID: draft.ID, lang: lang})
-	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.schedule.prompt"))
+	tzName := ""
+	if u.accounts != nil {
+		if tzName, err = u.userTimezone(ctx, draft.UserID); err != nil {
+			return err
+		}
+		if tzName == "" {
+			return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "timezone.required"), timezonePicker())
+		}
+	}
+	loc := domain.LoadTimezone(tzName)
+	u.setScheduleWizard(chatID, &scheduleWizardState{postDraftID: draft.ID, lang: lang, loc: loc})
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.schedule.prompt", loc.String()))
 }
 
 // handleScheduleWizardText feeds free-text input into an in-progress
@@ -2426,7 +2469,7 @@ func (u *BotUseCase) handleScheduleWizardText(ctx context.Context, chatID int64,
 		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
 	}
 
-	scheduledAt, parseErr := parseScheduleTime(trimmed)
+	scheduledAt, parseErr := parseScheduleTime(trimmed, state.loc)
 	if parseErr != nil {
 		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.schedule.invalid_format"))
 	}
@@ -2438,10 +2481,17 @@ func (u *BotUseCase) handleScheduleWizardText(ctx context.Context, chatID int64,
 	return true, u.finishScheduleWizard(ctx, chatID, state, scheduledAt)
 }
 
-// parseScheduleTime accepts "YYYY-MM-DD HH:MM" (24h clock, UTC) as the
-// single supported schedule input format.
-func parseScheduleTime(text string) (time.Time, error) {
-	return time.Parse("2006-01-02 15:04", text)
+// parseScheduleTime accepts "YYYY-MM-DD HH:MM" (24h clock) in loc as the
+// single supported schedule input format and returns the instant in UTC.
+func parseScheduleTime(text string, loc *time.Location) (time.Time, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04", text, loc)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.UTC(), nil
 }
 
 // finishScheduleWizard transactionally marks the draft as scheduled and
@@ -2460,7 +2510,7 @@ func (u *BotUseCase) finishScheduleWizard(ctx context.Context, chatID int64, sta
 		return fmt.Errorf("schedule post draft: %w", err)
 	}
 
-	return u.tg.SendMessage(chatID, i18n.T(state.lang, "post.scheduled", scheduledAt.Format("2006-01-02 15:04 UTC")))
+	return u.tg.SendMessage(chatID, i18n.T(state.lang, "post.scheduled", scheduledAt.In(scheduleLocation(state)).Format("2006-01-02 15:04 MST")))
 }
 
 // resolvePublicImageURL returns an HTTPS URL Meta's Graph API (or a
@@ -2705,4 +2755,11 @@ func parseClientIDFromPayload(payload string, callbackData string) (int64, error
 		return 0, fmt.Errorf("parse client id from callback data %q: %w", callbackData, err)
 	}
 	return id, nil
+}
+
+func scheduleLocation(state *scheduleWizardState) *time.Location {
+	if state.loc == nil {
+		return time.UTC
+	}
+	return state.loc
 }

@@ -18,11 +18,12 @@ import (
 // mirroring PostDraftRepository rather than the gorm/gen generated query
 // package.
 type GeneratedImageRepository struct {
-	q *query.Query
+	q  *query.Query
+	db *gorm.DB
 }
 
 func NewGeneratedImageRepository(db *gorm.DB) *GeneratedImageRepository {
-	return &GeneratedImageRepository{q: query.Use(db)}
+	return &GeneratedImageRepository{q: query.Use(db), db: db}
 }
 
 func (r *GeneratedImageRepository) Create(ctx context.Context, image *domain.GeneratedImage) error {
@@ -44,7 +45,7 @@ func (r *GeneratedImageRepository) Create(ctx context.Context, image *domain.Gen
 	}
 
 	*image = *toDomainGeneratedImage(record)
-	return nil
+	return recordUsage(ctx, r.db, record.UserID, domain.UsageKindImage, record.Provider, record.CostUSD)
 }
 
 func (r *GeneratedImageRepository) FindByID(ctx context.Context, id int64) (*domain.GeneratedImage, error) {
@@ -125,7 +126,14 @@ func (r *GeneratedImageRepository) UpdateResult(ctx context.Context, id int64, f
 	if result.RowsAffected == 0 {
 		return domain.ErrGeneratedImageNotFound
 	}
-	return nil
+	if costUSD == nil {
+		return nil
+	}
+	row, err := gi.WithContext(ctx).Where(gi.ID.Eq(id)).First()
+	if err != nil {
+		return fmt.Errorf("load generated image for usage: %w", err)
+	}
+	return recordUsage(ctx, r.db, row.UserID, domain.UsageKindImage, row.Provider, costUSD)
 }
 
 func (r *GeneratedImageRepository) Delete(ctx context.Context, id int64) error {

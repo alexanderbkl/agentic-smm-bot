@@ -1,0 +1,135 @@
+package httpapi
+
+import (
+	"net/http"
+	"strconv"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+)
+
+type usageKindDTO struct {
+	Kind    string  `json:"kind"`
+	Count   int64   `json:"count"`
+	CostUSD float64 `json:"cost_usd"`
+}
+
+type usagePeriodDTO struct {
+	TotalUSD float64        `json:"total_usd"`
+	ByKind   []usageKindDTO `json:"by_kind"`
+}
+
+type usageResponse struct {
+	// TotalUSD/ByKind mirror Periods.Total (kept for compatibility).
+	TotalUSD float64                   `json:"total_usd"`
+	ByKind   []usageKindDTO            `json:"by_kind"`
+	Periods  map[string]usagePeriodDTO `json:"periods"`
+}
+
+func toUsagePeriodDTO(s domain.UsageSummary) usagePeriodDTO {
+	dto := usagePeriodDTO{TotalUSD: s.TotalUSD, ByKind: make([]usageKindDTO, 0, len(s.ByKind))}
+	for _, k := range s.ByKind {
+		dto.ByKind = append(dto.ByKind, usageKindDTO{Kind: k.Kind, Count: k.Count, CostUSD: k.CostUSD})
+	}
+	return dto
+}
+
+func (s *Server) handleGetUsage(w http.ResponseWriter, r *http.Request, userID int64) {
+	report, err := s.webUseCase.GetUsage(r.Context(), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load usage")
+		return
+	}
+	total := toUsagePeriodDTO(report.Total)
+	writeJSON(w, http.StatusOK, usageResponse{
+		TotalUSD: total.TotalUSD,
+		ByKind:   total.ByKind,
+		Periods: map[string]usagePeriodDTO{
+			"day":   toUsagePeriodDTO(report.Day),
+			"week":  toUsagePeriodDTO(report.Week),
+			"month": toUsagePeriodDTO(report.Month),
+			"total": total,
+		},
+	})
+}
+
+type meResponse struct {
+	ID               int64   `json:"id"`
+	TelegramID       int64   `json:"telegram_id"`
+	Username         string  `json:"username,omitempty"`
+	FirstName        string  `json:"first_name,omitempty"`
+	IsAdmin          bool    `json:"is_admin"`
+	CreditBalanceUSD float64 `json:"credit_balance_usd"`
+}
+
+func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request, userID int64) {
+	p, err := s.webUseCase.GetProfile(r.Context(), userID)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, meResponse{
+		ID: p.User.ID, TelegramID: p.User.TelegramID, Username: p.User.Username,
+		FirstName: p.User.FirstName, IsAdmin: p.IsAdmin, CreditBalanceUSD: p.CreditBalanceUSD,
+	})
+}
+
+type adminUserDTO struct {
+	ID               int64   `json:"id"`
+	TelegramID       int64   `json:"telegram_id"`
+	Username         string  `json:"username,omitempty"`
+	FirstName        string  `json:"first_name,omitempty"`
+	Role             string  `json:"role"`
+	CreditBalanceUSD float64 `json:"credit_balance_usd"`
+	SpentUSD         float64 `json:"spent_usd"`
+}
+
+type adminUsersResponse struct {
+	Users    []adminUserDTO `json:"users"`
+	Total    int64          `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
+}
+
+func (s *Server) handleAdminListUsers(w http.ResponseWriter, r *http.Request, userID int64) {
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	pageSize, _ := strconv.Atoi(q.Get("page_size"))
+	rows, total, err := s.webUseCase.AdminListUsers(r.Context(), userID, q.Get("q"), page, pageSize)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	if page < 1 {
+		page = 1
+	}
+	resp := adminUsersResponse{Users: make([]adminUserDTO, 0, len(rows)), Total: total, Page: page, PageSize: len(rows)}
+	for _, row := range rows {
+		resp.Users = append(resp.Users, adminUserDTO{
+			ID: row.UserID, TelegramID: row.TelegramID, Username: row.Username, FirstName: row.FirstName,
+			Role: row.Role, CreditBalanceUSD: row.CreditBalanceUSD, SpentUSD: row.SpentUSD,
+		})
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+type setCreditRequest struct {
+	CreditUSD float64 `json:"credit_usd"`
+}
+
+func (s *Server) handleAdminSetCredit(w http.ResponseWriter, r *http.Request, userID int64) {
+	targetID, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	var req setCreditRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.webUseCase.AdminSetCredit(r.Context(), userID, targetID, req.CreditUSD); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

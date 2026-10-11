@@ -17,11 +17,12 @@ import (
 // gorm's naming convention (struct fields map to snake_case columns),
 // mirroring GeneratedImageRepository.
 type GeneratedVideoRepository struct {
-	q *query.Query
+	q  *query.Query
+	db *gorm.DB
 }
 
 func NewGeneratedVideoRepository(db *gorm.DB) *GeneratedVideoRepository {
-	return &GeneratedVideoRepository{q: query.Use(db)}
+	return &GeneratedVideoRepository{q: query.Use(db), db: db}
 }
 
 func (r *GeneratedVideoRepository) Create(ctx context.Context, video *domain.GeneratedVideo) error {
@@ -44,7 +45,7 @@ func (r *GeneratedVideoRepository) Create(ctx context.Context, video *domain.Gen
 	}
 
 	*video = *toDomainGeneratedVideo(record)
-	return nil
+	return recordUsage(ctx, r.db, record.UserID, domain.UsageKindVideo, record.Provider, record.CostUSD)
 }
 
 func (r *GeneratedVideoRepository) FindByID(ctx context.Context, id int64) (*domain.GeneratedVideo, error) {
@@ -125,7 +126,14 @@ func (r *GeneratedVideoRepository) UpdateResult(ctx context.Context, id int64, f
 	if result.RowsAffected == 0 {
 		return domain.ErrGeneratedVideoNotFound
 	}
-	return nil
+	if costUSD == nil {
+		return nil
+	}
+	row, err := gv.WithContext(ctx).Where(gv.ID.Eq(id)).First()
+	if err != nil {
+		return fmt.Errorf("load generated video for usage: %w", err)
+	}
+	return recordUsage(ctx, r.db, row.UserID, domain.UsageKindVideo, row.Provider, costUSD)
 }
 
 func (r *GeneratedVideoRepository) Delete(ctx context.Context, id int64) error {

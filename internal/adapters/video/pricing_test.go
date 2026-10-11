@@ -2,6 +2,7 @@ package video
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -133,7 +134,7 @@ func TestFetchUnitPriceUSD_ParsesPricesArray(t *testing.T) {
 
 func TestCalculateXAIVideoCostUSD(t *testing.T) {
 	os.Unsetenv("XAI_VIDEO_UNIT_PRICE_USD")
-	if got := calculateXAIVideoCostUSD(10); got != staticXAIUnitPriceUSD*10 {
+	if got := calculateXAIVideoCostUSD(10); math.Abs(got-1.4) > 1e-9 {
 		t.Fatalf("got %v", got)
 	}
 	t.Setenv("XAI_VIDEO_UNIT_PRICE_USD", "0.1")

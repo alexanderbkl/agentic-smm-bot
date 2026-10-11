@@ -44,6 +44,7 @@ const (
 	MenuKeyWebLogin   = "menu.web_login"
 	MenuKeyUsage      = "menu.usage"
 	MenuKeyTimezone   = "menu.timezone"
+	MenuKeyAdmin      = "menu.admin"
 )
 
 var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyTimezone}
@@ -53,6 +54,24 @@ func mainMenuButtons(lang i18n.Language) []string {
 	buttons := make([]string, 0, len(mainMenuKeys))
 	for _, key := range mainMenuKeys {
 		buttons = append(buttons, i18n.T(lang, key))
+	}
+	return buttons
+}
+
+// menuButtonsFor renders the main menu for user, appending the admin button
+// only when the user is an admin.
+func (u *BotUseCase) menuButtonsFor(ctx context.Context, user *domain.User, tgUser TelegramUser, lang i18n.Language) []string {
+	buttons := mainMenuButtons(lang)
+	role := ""
+	if u.accounts != nil {
+		acct, err := u.accounts.Get(ctx, user.ID)
+		if err != nil {
+			return buttons
+		}
+		role = acct.Role
+	}
+	if isAdmin(u.adminIDs, tgUser.TelegramID, role) {
+		buttons = append(buttons, i18n.T(lang, MenuKeyAdmin))
 	}
 	return buttons
 }
@@ -279,7 +298,7 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 		greeting = i18n.T(lang, "start.hello", user.FirstName)
 	}
 
-	return u.tg.SendMessageWithKeyboard(chatID, greeting, mainMenuButtons(lang))
+	return u.tg.SendMessageWithKeyboard(chatID, greeting, u.menuButtonsFor(ctx, user, tgUser, lang))
 }
 
 // HandleLanguageButton shows the language picker inline keyboard, letting
@@ -319,7 +338,7 @@ func (u *BotUseCase) setLanguage(ctx context.Context, chatID int64, tgUser Teleg
 		return err
 	}
 
-	return u.tg.SendMessageWithKeyboard(chatID, i18n.T(lang, "start.welcome_back", user.FirstName), mainMenuButtons(lang))
+	return u.tg.SendMessageWithKeyboard(chatID, i18n.T(lang, "start.welcome_back", user.FirstName), u.menuButtonsFor(ctx, user, tgUser, lang))
 }
 
 func (u *BotUseCase) HandleMessageResponse(ctx context.Context, chatID int64, response string) error {
@@ -338,7 +357,7 @@ func (u *BotUseCase) HandleUnrecognizedText(ctx context.Context, chatID int64, t
 
 	lang := i18n.Normalize(user.PreferredLanguage)
 	msg := i18n.T(lang, "message.no_valid_response", text)
-	buttons := mainMenuButtons(lang)
+	buttons := u.menuButtonsFor(ctx, user, tgUser, lang)
 	return u.tg.SendMessageWithKeyboard(chatID, msg, buttons)
 }
 

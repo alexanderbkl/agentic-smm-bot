@@ -210,7 +210,7 @@ func main() {
 			if err := useCase.HandleUsageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle usage failed: %v", err)
 			}
-		case strings.EqualFold(text, "/admin"):
+		case strings.EqualFold(text, "/admin"), application.MatchesMenuButton(text, application.MenuKeyAdmin):
 			if from == nil {
 				continue
 			}

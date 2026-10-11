@@ -20,6 +20,7 @@ func (f fakeAccounts) Get(context.Context, int64) (*domain.Account, error) {
 func (fakeAccounts) ListUsers(context.Context, string, int, int) ([]domain.AdminUserRow, int64, error) {
 	return nil, 0, nil
 }
+func (fakeAccounts) SetTimezone(context.Context, int64, string) error       { return nil }
 func (fakeAccounts) SetCreditBalance(context.Context, int64, float64) error { return nil }
 
 func TestUsageBounds(t *testing.T) {
@@ -103,3 +104,29 @@ func (stubUsers) FindByID(context.Context, int64) (*domain.User, error) {
 func (stubUsers) Create(context.Context, *domain.User) error          { return nil }
 func (stubUsers) UpdateLastSeen(context.Context, int64) error         { return nil }
 func (stubUsers) UpdateLanguage(context.Context, int64, string) error { return nil }
+
+func TestParseScheduleTimeUsesUserTimezone(t *testing.T) {
+	madrid := domain.LoadTimezone("Europe/Madrid")
+	got, err := parseScheduleTime("2026-07-01 18:00", madrid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 7, 1, 16, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("summer Madrid 18:00 = %v, want %v", got, want)
+	}
+	got, _ = parseScheduleTime("2026-01-01 18:00", madrid)
+	if want := time.Date(2026, 1, 1, 17, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("winter Madrid 18:00 = %v, want %v", got, want)
+	}
+	if _, err := parseScheduleTime("nope", madrid); err == nil {
+		t.Error("expected error")
+	}
+}
+
+func TestTimezonesAreLoadable(t *testing.T) {
+	for _, tz := range domain.Timezones {
+		if _, err := time.LoadLocation(tz.Name); err != nil {
+			t.Errorf("%s: %v", tz.Name, err)
+		}
+	}
+}

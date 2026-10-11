@@ -232,6 +232,7 @@ jobs:
             Environment="OPENAI_API_KEY=$OPENAI_API_KEY"
             Environment="FAL_KEY=$FAL_KEY"
             Environment="GEMINI_API_KEY=$GEMINI_API_KEY"
+            Environment="ADMIN_TELEGRAM_IDS=$ADMIN_TELEGRAM_IDS"
             Environment="GEMINI_MODEL=$GEMINI_MODEL"
             Environment="XAI_API_KEY=$XAI_API_KEY"
             Environment="XAI_VIDEO_MODEL=$XAI_VIDEO_MODEL"

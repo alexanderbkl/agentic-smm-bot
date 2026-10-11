@@ -129,6 +129,8 @@ type tiktokWizardState struct {
 type scheduleWizardState struct {
 	postDraftID int64
 	lang        i18n.Language
+	// loc is the user's timezone; input is interpreted in it and stored as UTC.
+	loc *time.Location
 }
 
 const (
@@ -327,6 +329,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 
 	postState, ok := u.getPostWizard(chatID)
 	if !ok {
+		if handled, err := u.handleAdminWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
 		if handled, err := u.handleScheduleWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
@@ -591,6 +596,10 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.savePostDraft(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostUploadMedia:
 		err = u.startPostMediaUploadWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbTimezone:
+		err = u.setTimezone(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbAdmin:
+		err = u.handleAdminCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbUsage:
 		err = u.sendUsage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
@@ -2414,7 +2423,8 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 
 // startScheduleWizard begins the "Schedule Post" conversation for a saved
 // post draft, prompting for a future date/time in "YYYY-MM-DD HH:MM" format
-// (interpreted as UTC).
+// interpreted in the user's timezone. Users who haven't chosen a timezone are
+// asked to pick one first.
 func (u *BotUseCase) startScheduleWizard(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
 	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
 	if err != nil {
@@ -2431,8 +2441,18 @@ func (u *BotUseCase) startScheduleWizard(ctx context.Context, chatID int64, tgUs
 		return u.tg.SendMessage(chatID, i18n.T(lang, "post.schedule_not_configured"))
 	}
 
-	u.setScheduleWizard(chatID, &scheduleWizardState{postDraftID: draft.ID, lang: lang})
-	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.schedule.prompt"))
+	tzName := ""
+	if u.accounts != nil {
+		if tzName, err = u.userTimezone(ctx, draft.UserID); err != nil {
+			return err
+		}
+		if tzName == "" {
+			return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "timezone.required"), timezonePicker())
+		}
+	}
+	loc := domain.LoadTimezone(tzName)
+	u.setScheduleWizard(chatID, &scheduleWizardState{postDraftID: draft.ID, lang: lang, loc: loc})
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.schedule.prompt", loc.String()))
 }
 
 // handleScheduleWizardText feeds free-text input into an in-progress
@@ -2449,7 +2469,7 @@ func (u *BotUseCase) handleScheduleWizardText(ctx context.Context, chatID int64,
 		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
 	}
 
-	scheduledAt, parseErr := parseScheduleTime(trimmed)
+	scheduledAt, parseErr := parseScheduleTime(trimmed, state.loc)
 	if parseErr != nil {
 		return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.schedule.invalid_format"))
 	}
@@ -2461,10 +2481,17 @@ func (u *BotUseCase) handleScheduleWizardText(ctx context.Context, chatID int64,
 	return true, u.finishScheduleWizard(ctx, chatID, state, scheduledAt)
 }
 
-// parseScheduleTime accepts "YYYY-MM-DD HH:MM" (24h clock, UTC) as the
-// single supported schedule input format.
-func parseScheduleTime(text string) (time.Time, error) {
-	return time.Parse("2006-01-02 15:04", text)
+// parseScheduleTime accepts "YYYY-MM-DD HH:MM" (24h clock) in loc as the
+// single supported schedule input format and returns the instant in UTC.
+func parseScheduleTime(text string, loc *time.Location) (time.Time, error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04", text, loc)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.UTC(), nil
 }
 
 // finishScheduleWizard transactionally marks the draft as scheduled and
@@ -2483,7 +2510,7 @@ func (u *BotUseCase) finishScheduleWizard(ctx context.Context, chatID int64, sta
 		return fmt.Errorf("schedule post draft: %w", err)
 	}
 
-	return u.tg.SendMessage(chatID, i18n.T(state.lang, "post.scheduled", scheduledAt.Format("2006-01-02 15:04 UTC")))
+	return u.tg.SendMessage(chatID, i18n.T(state.lang, "post.scheduled", scheduledAt.In(scheduleLocation(state)).Format("2006-01-02 15:04 MST")))
 }
 
 // resolvePublicImageURL returns an HTTPS URL Meta's Graph API (or a
@@ -2728,4 +2755,11 @@ func parseClientIDFromPayload(payload string, callbackData string) (int64, error
 		return 0, fmt.Errorf("parse client id from callback data %q: %w", callbackData, err)
 	}
 	return id, nil
+}
+
+func scheduleLocation(state *scheduleWizardState) *time.Location {
+	if state.loc == nil {
+		return time.UTC
+	}
+	return state.loc
 }

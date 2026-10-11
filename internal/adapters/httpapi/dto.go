@@ -87,10 +87,11 @@ type postVariationDTO struct {
 	Caption     string   `json:"caption"`
 	Hashtags    []string `json:"hashtags"`
 	ImagePrompt string   `json:"image_prompt,omitempty"`
+	CostUSD     *float64 `json:"cost_usd,omitempty"`
 }
 
 func toPostVariationDTO(v ports.PostVariation) postVariationDTO {
-	return postVariationDTO{Caption: v.Caption, Hashtags: v.Hashtags, ImagePrompt: v.ImagePrompt}
+	return postVariationDTO{Caption: v.Caption, Hashtags: v.Hashtags, ImagePrompt: v.ImagePrompt, CostUSD: v.CostUSD}
 }
 
 type postIdeasResponse struct {
@@ -106,6 +107,7 @@ type postDraftDTO struct {
 	Caption     string     `json:"caption"`
 	Hashtags    []string   `json:"hashtags"`
 	ImagePrompt string     `json:"image_prompt,omitempty"`
+	CostUSD     *float64   `json:"cost_usd,omitempty"`
 	Status      string     `json:"status"`
 	CreatedAt   time.Time  `json:"created_at"`
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
@@ -123,6 +125,7 @@ func toPostDraftDTO(d domain.PostDraft) postDraftDTO {
 		Caption:     d.Caption,
 		Hashtags:    hashtags,
 		ImagePrompt: d.ImagePrompt,
+		CostUSD:     d.CostUSD,
 		Status:      d.Status,
 		CreatedAt:   d.CreatedAt,
 		ScheduledAt: d.ScheduledAt,
@@ -147,6 +150,7 @@ type createPostRequest struct {
 	Caption        string   `json:"caption"`
 	Hashtags       []string `json:"hashtags"`
 	ImagePrompt    string   `json:"image_prompt,omitempty"`
+	CostUSD        *float64 `json:"cost_usd,omitempty"`
 }
 
 type publishRequest struct {

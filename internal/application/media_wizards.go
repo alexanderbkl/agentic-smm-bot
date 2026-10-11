@@ -231,7 +231,10 @@ func (u *BotUseCase) finishStandaloneVideoWizard(ctx context.Context, chatID int
 	if err != nil {
 		return err
 	}
-	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(provider.Name()))); err != nil {
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateVideoCostUSD(provider.Name(), state.durationSeconds)); err != nil || !ok {
+		return err
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(state.lang, estimateVideoCostUSD(provider.Name(), state.durationSeconds))); err != nil {
 		return err
 	}
 	imageURL, err := u.resolvePublicImageURL(ctx, domain.GeneratedImage{
@@ -292,7 +295,7 @@ func (u *BotUseCase) finishStandaloneVideoWizardAsync(ctx context.Context, chatI
 		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generation_failed"))
 		return
 	}
-	caption := i18n.T(state.lang, "video.generated_caption", u.providerDisplayName(provider.Name()))
+	caption := withActualCost(state.lang, i18n.T(state.lang, "video.generated_caption", u.providerDisplayName(provider.Name())), asset.CostUSD)
 	rows := [][]ports.InlineButton{
 		{{Text: i18n.T(state.lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)}},
 		{{Text: i18n.T(state.lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)}},
@@ -340,6 +343,9 @@ func (u *BotUseCase) handleStandaloneImageWizardText(ctx context.Context, chatID
 	provider, ok := u.imageProviders[ports.ImageProviderDALLE]
 	if !ok {
 		return true, fmt.Errorf("image provider %q not configured", ports.ImageProviderDALLE)
+	}
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimatedImageCostUSD); err != nil || !ok {
+		return true, err
 	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {
 		return true, err
@@ -393,7 +399,7 @@ func (u *BotUseCase) finishStandaloneImageWizard(ctx context.Context, chatID int
 		return
 	}
 
-	caption := i18n.T(state.lang, "image.generated_caption", u.providerDisplayName(provider.Name()))
+	caption := withActualCost(state.lang, i18n.T(state.lang, "image.generated_caption", u.providerDisplayName(provider.Name())), asset.CostUSD)
 	rows := [][]ports.InlineButton{
 		{{Text: i18n.T(state.lang, "button.attach_new_draft"), CallbackData: fmt.Sprintf("%s:%d", cbImgKeep, record.ID)}},
 		{{Text: i18n.T(state.lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)}},
@@ -714,7 +720,10 @@ func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64,
 	if err != nil {
 		return err
 	}
-	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(provider.Name()))); err != nil {
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateVideoCostUSD(provider.Name(), state.durationSeconds)); err != nil || !ok {
+		return err
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(state.lang, estimateVideoCostUSD(provider.Name(), state.durationSeconds))); err != nil {
 		return err
 	}
 
@@ -786,7 +795,7 @@ func (u *BotUseCase) finishImageToVideoWizardAsync(ctx context.Context, chatID i
 		return
 	}
 
-	caption := i18n.T(state.lang, "video.generated_caption", u.providerDisplayName(provider.Name()))
+	caption := withActualCost(state.lang, i18n.T(state.lang, "video.generated_caption", u.providerDisplayName(provider.Name())), asset.CostUSD)
 	rows := [][]ports.InlineButton{
 		{{Text: i18n.T(state.lang, "button.keep_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidKeep, record.ID)}},
 		{{Text: i18n.T(state.lang, "button.discard_video"), CallbackData: fmt.Sprintf("%s:%d", cbVidDiscard, record.ID)}},
@@ -958,7 +967,10 @@ func (u *BotUseCase) refineVideoPrompt(ctx context.Context, chatID int64, state 
 // startAutoVideoGeneration kicks off video generation once the user has
 // confirmed both prompts of the "AI prompts" flow.
 func (u *BotUseCase) startAutoVideoGeneration(ctx context.Context, chatID int64, state *imageToVideoWizardState) error {
-	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(state.provider.Name()))); err != nil {
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateVideoCostUSD(state.provider.Name(), state.durationSeconds)); err != nil || !ok {
+		return err
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(state.provider.Name()))+"\n"+estCostLine(state.lang, estimateVideoCostUSD(state.provider.Name(), state.durationSeconds))); err != nil {
 		return err
 	}
 	u.runAsync(func() {

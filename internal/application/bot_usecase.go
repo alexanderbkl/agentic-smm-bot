@@ -42,9 +42,11 @@ const (
 	MenuKeySupport    = "menu.support"
 	MenuKeyLanguage   = "menu.language"
 	MenuKeyWebLogin   = "menu.web_login"
+	MenuKeyUsage      = "menu.usage"
+	MenuKeyTimezone   = "menu.timezone"
 )
 
-var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin}
+var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyTimezone}
 
 // mainMenuButtons renders the persistent reply keyboard labels in lang.
 func mainMenuButtons(lang i18n.Language) []string {
@@ -103,6 +105,16 @@ type BotUseCase struct {
 	// jobs is optional: if nil, "Schedule Post" falls back to failing
 	// with a clear error rather than silently doing nothing.
 	jobs ports.JobEnqueuer
+	// usage is optional: if nil, text generation costs are not added to
+	// the per-user usage ledger (see SetUsageRepository).
+	usage ports.UsageRepository
+	// accounts is optional: if nil, credit is not enforced and balances
+	// are not shown (see SetAccounts).
+	accounts ports.AccountRepository
+	adminIDs map[int64]bool
+
+	adminMu     sync.Mutex
+	adminStates map[int64]*adminState
 
 	wizardsMu sync.Mutex
 	// wizards holds in-progress "New Client"/"Edit Client" conversations
@@ -237,6 +249,7 @@ func NewBotUseCase(
 		instagramWizards:       make(map[int64]*instagramWizardState),
 		tiktokWizards:          make(map[int64]*tiktokWizardState),
 		scheduleWizards:        make(map[int64]*scheduleWizardState),
+		adminStates:            make(map[int64]*adminState),
 		imageWizards:           make(map[int64]*imageWizardState),
 		standaloneImageWizards: make(map[int64]*standaloneImageWizardState),
 		standaloneVideoWizards: make(map[int64]*standaloneVideoWizardState),
@@ -413,4 +426,14 @@ func (u *BotUseCase) llmByName(name string) ports.LLMProvider {
 		return p
 	}
 	return u.llm
+}
+
+// SetUsageRepository enables recording text generation costs in the
+// per-user usage ledger (media costs are recorded by their repositories).
+func (u *BotUseCase) SetUsageRepository(usage ports.UsageRepository) {
+	u.usage = usage
+}
+
+func (u *BotUseCase) recordTextUsage(ctx context.Context, userID int64, provider string, cost *float64) {
+	recordTextUsage(ctx, u.usage, userID, provider, cost)
 }

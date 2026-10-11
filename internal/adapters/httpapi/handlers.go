@@ -171,6 +171,7 @@ func (s *Server) handleCreatePost(w http.ResponseWriter, r *http.Request, userID
 		Caption:     req.Caption,
 		Hashtags:    req.Hashtags,
 		ImagePrompt: req.ImagePrompt,
+		CostUSD:     req.CostUSD,
 	}
 	draft, err := s.webUseCase.SaveDraft(r.Context(), userID, req.ClientID, req.VariationIndex, variation)
 	if err != nil {
@@ -479,7 +480,12 @@ func statusForOwnedResourceErr(err error) int {
 		return http.StatusOK
 	case errors.Is(err, application.ErrForbidden):
 		return http.StatusForbidden
-	case errors.Is(err, domain.ErrClientNotFound),
+	case errors.Is(err, domain.ErrInsufficientCredit):
+		return http.StatusPaymentRequired
+	case errors.Is(err, application.ErrInvalidCredit):
+		return http.StatusBadRequest
+	case errors.Is(err, domain.ErrUserNotFound),
+		errors.Is(err, domain.ErrClientNotFound),
 		errors.Is(err, domain.ErrPostDraftNotFound),
 		errors.Is(err, domain.ErrGeneratedImageNotFound),
 		errors.Is(err, domain.ErrGeneratedVideoNotFound):

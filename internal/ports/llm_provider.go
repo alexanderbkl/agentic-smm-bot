@@ -22,6 +22,9 @@ type PostVariation struct {
 	Caption     string
 	Hashtags    []string
 	ImagePrompt string
+	// CostUSD is the generation cost for this variation when known (e.g.
+	// after ModifyPostIdea), or nil.
+	CostUSD *float64
 }
 
 type PostIdeasResponse struct {

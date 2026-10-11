@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // embed zone data so timezones resolve on minimal hosts
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/jobs"
@@ -125,6 +126,8 @@ func main() {
 		cfg.WebUIBaseURL,
 	)
 	useCase.SetLLMProviders(llm.NewLLMProviders())
+	useCase.SetUsageRepository(postgres.NewUsageRepository(db))
+	useCase.SetAccounts(postgres.NewAccountRepository(db), cfg.AdminTelegramIDs)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -197,6 +200,30 @@ func main() {
 
 			if err := useCase.HandleWebLoginButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle web login failed: %v", err)
+			}
+		case strings.EqualFold(text, "/usage"), application.MatchesMenuButton(text, application.MenuKeyUsage):
+			if from == nil {
+				log.Printf("handle usage failed: missing sender info")
+				continue
+			}
+
+			if err := useCase.HandleUsageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle usage failed: %v", err)
+			}
+		case strings.EqualFold(text, "/admin"):
+			if from == nil {
+				continue
+			}
+			if err := useCase.HandleAdminCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle admin failed: %v", err)
+			}
+		case strings.EqualFold(text, "/timezone"), application.MatchesMenuButton(text, application.MenuKeyTimezone):
+			if from == nil {
+				log.Printf("handle timezone failed: missing sender info")
+				continue
+			}
+			if err := useCase.HandleTimezoneButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle timezone failed: %v", err)
 			}
 		case application.MatchesMenuButton(text, application.MenuKeyNewClient):
 			if from == nil {

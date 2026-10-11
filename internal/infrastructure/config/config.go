@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -66,6 +67,10 @@ type Config struct {
 	// layer returns, so the Next.js dev/prod origin can call the API from
 	// a browser. Empty disables CORS headers.
 	WebAPICORSOrigin string
+	// AdminTelegramIDs (ADMIN_TELEGRAM_IDS, comma-separated Telegram user
+	// IDs) lists users who always have the admin role, in addition to rows
+	// with users.role = 'admin'. Admins can list users and set credit.
+	AdminTelegramIDs []int64
 }
 
 func Load() Config {
@@ -125,6 +130,7 @@ func Load() Config {
 		WebAPIPort:       getenv("WEB_API_PORT", "8080"),
 		JWTSecret:        getenv("JWT_SECRET", ""),
 		WebAPICORSOrigin: getenv("WEB_API_CORS_ORIGIN", ""),
+		AdminTelegramIDs: parseInt64List(getenv("ADMIN_TELEGRAM_IDS", "")),
 	}
 }
 
@@ -155,4 +161,16 @@ func mustParseBool(value string) bool {
 		return false
 	}
 	return parsed
+}
+
+// parseInt64List parses a comma-separated list of integers, skipping blank
+// or invalid entries.
+func parseInt64List(value string) []int64 {
+	var out []int64
+	for _, part := range strings.Split(value, ",") {
+		if id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
 }

@@ -59,3 +59,14 @@ func withActualCost(lang i18n.Language, text string, cost *float64) string {
 	}
 	return text + "\n\n💰 " + i18n.T(lang, "generation.actual_cost", formatCostUSD(*cost))
 }
+
+// priceSuffix renders " (~$0.0400)" for appending to button labels.
+func priceSuffix(cost float64) string {
+	return fmt.Sprintf(" (~$%s)", formatCostUSD(cost))
+}
+
+// videoProviderButtonText is the provider button label with the estimated
+// cost of a minimum-length video.
+func videoProviderButtonText(lang i18n.Language, name string) string {
+	return i18n.T(lang, "button.video_provider_"+name) + priceSuffix(estimateVideoCostUSD(name, 0))
+}

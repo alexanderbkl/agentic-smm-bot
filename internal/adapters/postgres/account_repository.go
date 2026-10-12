@@ -125,6 +125,35 @@ func (r *AccountRepository) SetCreditBalance(ctx context.Context, userID int64, 
 	return nil
 }
 
+func (r *AccountRepository) AddStarPayment(ctx context.Context, userID int64, chargeID string, stars int, creditUSD float64) (bool, error) {
+	credited := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Exec(
+			`INSERT INTO star_payments (user_id, telegram_charge_id, stars, credit_usd) VALUES (?, ?, ?, ?) ON CONFLICT (telegram_charge_id) DO NOTHING`,
+			userID, chargeID, stars, creditUSD)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		up := tx.Exec(
+			`UPDATE users SET credit_balance_usd = credit_balance_usd + ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, creditUSD, userID)
+		if up.Error != nil {
+			return up.Error
+		}
+		if up.RowsAffected == 0 {
+			return domain.ErrUserNotFound
+		}
+		credited = true
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("add star payment: %w", err)
+	}
+	return credited, nil
+}
+
 func (r *AccountRepository) SetTimezone(ctx context.Context, userID int64, timezone string) error {
 	res := r.db.WithContext(ctx).Exec(
 		`UPDATE users SET timezone = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, timezone, userID)

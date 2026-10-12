@@ -45,10 +45,11 @@ const (
 	MenuKeyUsage      = "menu.usage"
 	MenuKeyTimezone   = "menu.timezone"
 	MenuKeyBuyCredit  = "menu.buy_credit"
+	MenuKeyReferral   = "menu.referral"
 	MenuKeyAdmin      = "menu.admin"
 )
 
-var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyBuyCredit, MenuKeyTimezone}
+var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyBuyCredit, MenuKeyReferral, MenuKeyTimezone}
 
 // mainMenuButtons renders the persistent reply keyboard labels in lang.
 func mainMenuButtons(lang i18n.Language) []string {
@@ -134,6 +135,13 @@ type BotUseCase struct {
 	adminIDs map[int64]bool
 
 	support ports.SupportRepository
+	// pricing is optional: nil disables the admin markup editor.
+	pricing ports.PricingRepository
+	// referrals is optional: nil disables referrals and the signup bonus.
+	referrals   ports.ReferralRepository
+	botUsername string
+	// plans holds the in-progress content plan per chat (*contentPlanState).
+	plans sync.Map
 	// supportAwaiting marks chats where the next text is a support petition.
 	supportAwaiting sync.Map
 
@@ -290,7 +298,7 @@ func NewBotUseCase(
 // HandleStart implements the /start auth & onboarding flow: it looks up the
 // Telegram user by telegram_id, creating one on first contact, then greets
 // them with the persistent main menu keyboard. It is safe to call repeatedly.
-func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser TelegramUser) error {
+func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
 	if err := u.health.Ping(ctx); err != nil {
 		return u.tg.SendMessage(chatID, i18n.T(i18n.Default, "start.db_unreachable"))
 	}
@@ -298,6 +306,10 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 	user, isNew, err := u.getOrCreateUser(ctx, tgUser)
 	if err != nil {
 		return fmt.Errorf("get or create user: %w", err)
+	}
+
+	if isNew {
+		u.attachReferrer(ctx, user.ID, payload)
 	}
 
 	lang := i18n.Normalize(user.PreferredLanguage)
@@ -437,6 +449,7 @@ func (u *BotUseCase) getOrCreateUser(ctx context.Context, tgUser TelegramUser) (
 		return nil, false, fmt.Errorf("create user: %w", err)
 	}
 
+	u.grantSignupBonus(ctx, newUser.ID)
 	return newUser, true, nil
 }
 

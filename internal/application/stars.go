@@ -21,6 +21,7 @@ const (
 
 	cbBuy            = "buy"
 	buyCustomOption  = "custom"
+	buyMenuOption    = "menu"
 	starsCurrency    = "XTR"
 	fragmentStarsURL = "https://fragment.com/stars"
 )
@@ -62,7 +63,11 @@ func (u *BotUseCase) HandleBuyCommand(ctx context.Context, chatID int64, tgUser 
 	if err != nil {
 		return fmt.Errorf("get or create user: %w", err)
 	}
-	lang := i18n.Normalize(user.PreferredLanguage)
+	return u.sendBuyOptions(chatID, i18n.Normalize(user.PreferredLanguage))
+}
+
+// sendBuyOptions renders the top-up presets plus the Fragment link.
+func (u *BotUseCase) sendBuyOptions(chatID int64, lang i18n.Language) error {
 	u.buyAwaiting.Delete(chatID)
 	rows := make([][]ports.InlineButton, 0, len(topUpPresetsUSD)+3)
 	for _, usd := range topUpPresetsUSD {
@@ -87,6 +92,9 @@ func (u *BotUseCase) handleBuyCallback(ctx context.Context, chatID int64, tgUser
 		return fmt.Errorf("get or create user: %w", err)
 	}
 	lang := i18n.Normalize(user.PreferredLanguage)
+	if payload == buyMenuOption {
+		return u.sendBuyOptions(chatID, lang)
+	}
 	if payload == buyCustomOption {
 		u.buyAwaiting.Store(chatID, tgUser)
 		return u.tg.SendMessage(chatID, i18n.T(lang, "buy.custom_prompt", formatMinUSD(), int(maxTopUpUSD)))

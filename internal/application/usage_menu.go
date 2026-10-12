@@ -27,7 +27,8 @@ func (u *BotUseCase) ensureCredit(ctx context.Context, chatID int64, lang i18n.L
 	var insufficient *domain.InsufficientCreditError
 	if errors.As(err, &insufficient) {
 		msg := i18n.T(lang, "credit.insufficient", formatCostUSD(insufficient.BalanceUSD), formatCostUSD(insufficient.RequiredUSD))
-		return false, u.tg.SendMessage(chatID, msg)
+		rows := [][]ports.InlineButton{{{Text: i18n.T(lang, "menu.buy_credit"), CallbackData: cbBuy + ":" + buyMenuOption}}}
+		return false, u.tg.SendMessageWithInlineKeyboard(chatID, msg, rows)
 	}
 	return false, err
 }

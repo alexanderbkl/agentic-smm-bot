@@ -335,6 +335,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 		if handled, err := u.handleBuyWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
+		if handled, err := u.handleSupportWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
 		if handled, err := u.handleScheduleWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}

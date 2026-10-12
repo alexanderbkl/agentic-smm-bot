@@ -24,6 +24,10 @@ func NewClient(token string, debug bool) (*Client, error) {
 	return &Client{bot: bot}, nil
 }
 
+// BotUsername returns the bot's @username (without the @), used to build
+// referral deeplinks.
+func (c *Client) BotUsername() string { return c.bot.Self.UserName }
+
 func (c *Client) SendMessage(chatID int64, text string) error {
 	msg := tgbotapi.NewMessage(chatID, textlimit.TruncateUTF16(text, textlimit.TelegramMessage))
 	_, err := c.bot.Send(msg)

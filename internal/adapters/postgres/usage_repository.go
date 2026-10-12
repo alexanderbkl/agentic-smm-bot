@@ -77,25 +77,63 @@ func (r *UsageRepository) Report(ctx context.Context, userID int64, bounds domai
 }
 
 // recordUsage inserts a ledger row and debits the user's credit balance in
-// one transaction; nil or non-positive costs are skipped.
+// one transaction, applying the admin-configured markup for the model;
+// nil or non-positive costs are skipped.
 func recordUsage(ctx context.Context, db *gorm.DB, userID int64, kind, provider string, cost *float64) error {
 	if cost == nil || *cost <= 0 {
 		return nil
 	}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var percent float64
+		if err := tx.Raw(
+			`SELECT COALESCE((SELECT percent FROM pricing_markups WHERE kind = ? AND provider = ?), 0)`,
+			kind, provider,
+		).Row().Scan(&percent); err != nil {
+			return err
+		}
+		billed := domain.ApplyMarkup(*cost, percent)
 		if err := tx.Exec(
 			`INSERT INTO usage_events (user_id, kind, provider, cost_usd) VALUES (?, ?, ?, ?)`,
-			userID, kind, provider, *cost,
+			userID, kind, provider, billed,
 		).Error; err != nil {
 			return err
 		}
-		return tx.Exec(
+		if err := tx.Exec(
 			`UPDATE users SET credit_balance_usd = credit_balance_usd - ? WHERE id = ?`,
-			*cost, userID,
-		).Error
+			billed, userID,
+		).Error; err != nil {
+			return err
+		}
+		return creditReferrer(tx, userID, kind, provider, domain.ReferralCommission(*cost, billed))
 	})
 	if err != nil {
 		return fmt.Errorf("record usage: %w", err)
 	}
 	return nil
+}
+
+// creditReferrer pays commission to userID's referrer (if any) and records it
+// in referral_earnings, inside the caller's transaction.
+func creditReferrer(tx *gorm.DB, userID int64, kind, provider string, commission float64) error {
+	if commission <= 0 {
+		return nil
+	}
+	var referrers []int64
+	if err := tx.Raw(
+		`SELECT r.id FROM users u JOIN users r ON r.id = u.referred_by_user_id AND r.deleted_at IS NULL WHERE u.id = ?`, userID,
+	).Scan(&referrers).Error; err != nil {
+		return err
+	}
+	if len(referrers) == 0 {
+		return nil
+	}
+	if err := tx.Exec(
+		`UPDATE users SET credit_balance_usd = credit_balance_usd + ? WHERE id = ?`, commission, referrers[0],
+	).Error; err != nil {
+		return err
+	}
+	return tx.Exec(
+		`INSERT INTO referral_earnings (referrer_user_id, referred_user_id, kind, provider, amount_usd) VALUES (?, ?, ?, ?, ?)`,
+		referrers[0], userID, kind, provider, commission,
+	).Error
 }

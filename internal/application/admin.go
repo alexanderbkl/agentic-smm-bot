@@ -109,6 +109,8 @@ func (u *BotUseCase) handleAdminCallback(ctx context.Context, chatID int64, tgUs
 		st.query, st.awaiting, st.targetID = "", "", 0
 		u.setAdminSession(chatID, st)
 		return u.sendAdminUsers(ctx, chatID, st, 0)
+	case "price":
+		return u.handleAdminPricingCallback(ctx, chatID, st, arg)
 	case "support":
 		return u.handleSupportAdminCallback(ctx, chatID, st, arg)
 	case "user":
@@ -155,6 +157,8 @@ func (u *BotUseCase) handleAdminWizardText(ctx context.Context, chatID int64, te
 	}
 
 	switch st.awaiting {
+	case "markup":
+		return true, u.finishAdminMarkup(ctx, chatID, st, trimmed)
 	case "reply":
 		return true, u.sendSupportReply(ctx, chatID, st, trimmed)
 	case "search":
@@ -219,6 +223,9 @@ func (u *BotUseCase) sendAdminUsers(ctx context.Context, chatID int64, st *admin
 		tools = append(tools, ports.InlineButton{Text: i18n.T(st.lang, "admin.clear_search"), CallbackData: cbAdmin + ":clear"})
 	}
 	rows = append(rows, tools)
+	if u.pricing != nil {
+		rows = append(rows, []ports.InlineButton{{Text: i18n.T(st.lang, "admin.pricing"), CallbackData: cbAdmin + ":price"}})
+	}
 	if u.support != nil {
 		rows = append(rows, []ports.InlineButton{{Text: i18n.T(st.lang, "support.admin_inbox"), CallbackData: cbAdmin + ":support:list:open:0"}})
 	}

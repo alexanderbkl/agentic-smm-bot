@@ -335,6 +335,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 		if handled, err := u.handleBuyWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
+		if handled, err := u.handleWithdrawWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
 		if handled, err := u.handleSupportWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
@@ -608,6 +611,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.handlePlanCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbAdmin:
 		err = u.handleAdminCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbWithdraw:
+		err = u.handleWithdrawCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbBuy:
 		err = u.handleBuyCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbUsage:

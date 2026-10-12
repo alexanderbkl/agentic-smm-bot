@@ -135,6 +135,9 @@ type BotUseCase struct {
 	adminIDs map[int64]bool
 
 	support ports.SupportRepository
+	// withdrawals is optional: nil disables cash withdrawals and redemption.
+	withdrawals    ports.WithdrawalRepository
+	withdrawStates sync.Map
 	// pricing is optional: nil disables the admin markup editor.
 	pricing ports.PricingRepository
 	// referrals is optional: nil disables referrals and the signup bonus.

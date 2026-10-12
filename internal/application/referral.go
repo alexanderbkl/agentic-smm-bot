@@ -87,5 +87,13 @@ func (u *BotUseCase) HandleReferralButton(ctx context.Context, chatID int64, tgU
 		Text: i18n.T(lang, "referral.share"),
 		URL:  "https://t.me/share/url?url=" + url.QueryEscape(link),
 	}}}
+	if u.withdrawals != nil {
+		bal, err := u.withdrawals.Balance(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		b.WriteString("\n\n" + i18n.T(lang, "referral.balance", formatMoney(bal.AvailableUSD())))
+		rows = append(rows, []ports.InlineButton{{Text: i18n.T(lang, "referral.withdraw"), CallbackData: cbWithdraw + ":menu"}})
+	}
 	return u.tg.SendMessageWithInlineKeyboard(chatID, b.String(), rows)
 }

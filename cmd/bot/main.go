@@ -130,6 +130,7 @@ func main() {
 	useCase.SetReferralRepository(postgres.NewReferralRepository(db), tg.BotUsername())
 	useCase.SetPricingRepository(postgres.NewPricingRepository(db))
 	useCase.SetSupportRepository(postgres.NewSupportRepository(db))
+	useCase.SetWithdrawalRepository(postgres.NewWithdrawalRepository(db))
 	useCase.SetAccounts(postgres.NewAccountRepository(db), cfg.AdminTelegramIDs)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

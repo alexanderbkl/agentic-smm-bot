@@ -128,7 +128,7 @@ func creditReferrer(tx *gorm.DB, userID int64, kind, provider string, commission
 		return nil
 	}
 	if err := tx.Exec(
-		`UPDATE users SET credit_balance_usd = credit_balance_usd + ? WHERE id = ?`, commission, referrers[0],
+		`UPDATE users SET referral_balance_usd = referral_balance_usd + ? WHERE id = ?`, commission, referrers[0],
 	).Error; err != nil {
 		return err
 	}

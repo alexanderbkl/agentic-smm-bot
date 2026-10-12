@@ -24,8 +24,8 @@ type adminState struct {
 	actorTGID   int64
 	lang        i18n.Language
 	query       string
-	awaiting    string // "", "search" or "credit"
-	targetID    int64
+	awaiting    string // "", "search", "credit" or "reply"
+	targetID    int64  // user ID (credit) or support request ID (reply)
 }
 
 // SetAccounts enables credit enforcement (generations are refused unless the
@@ -109,6 +109,8 @@ func (u *BotUseCase) handleAdminCallback(ctx context.Context, chatID int64, tgUs
 		st.query, st.awaiting, st.targetID = "", "", 0
 		u.setAdminSession(chatID, st)
 		return u.sendAdminUsers(ctx, chatID, st, 0)
+	case "support":
+		return u.handleSupportAdminCallback(ctx, chatID, st, arg)
 	case "user":
 		id, convErr := strconv.ParseInt(arg, 10, 64)
 		if convErr != nil {
@@ -153,6 +155,8 @@ func (u *BotUseCase) handleAdminWizardText(ctx context.Context, chatID int64, te
 	}
 
 	switch st.awaiting {
+	case "reply":
+		return true, u.sendSupportReply(ctx, chatID, st, trimmed)
 	case "search":
 		st.query, st.awaiting = trimmed, ""
 		return true, u.sendAdminUsers(ctx, chatID, st, 0)
@@ -215,6 +219,9 @@ func (u *BotUseCase) sendAdminUsers(ctx context.Context, chatID int64, st *admin
 		tools = append(tools, ports.InlineButton{Text: i18n.T(st.lang, "admin.clear_search"), CallbackData: cbAdmin + ":clear"})
 	}
 	rows = append(rows, tools)
+	if u.support != nil {
+		rows = append(rows, []ports.InlineButton{{Text: i18n.T(st.lang, "support.admin_inbox"), CallbackData: cbAdmin + ":support:list:open:0"}})
+	}
 
 	curPage, maxPage := page+1, pages
 	if maxPage == 0 {

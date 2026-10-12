@@ -14,8 +14,9 @@ type ReferralRepository interface {
 	EnsureCode(ctx context.Context, userID int64) (string, error)
 	// Attach records code's owner as userID's referrer. It is a no-op
 	// (attached=false) for unknown codes, self-referrals or users who
-	// already have a referrer.
-	Attach(ctx context.Context, userID int64, code string) (attached bool, err error)
+	// already have a referrer. On success the referred user is credited
+	// bonusUSD in the same statement, so the bonus is granted at most once.
+	Attach(ctx context.Context, userID int64, code string, bonusUSD float64) (attached bool, err error)
 	// GrantSignupBonus credits amountUSD once per user (granted=false on repeat).
 	GrantSignupBonus(ctx context.Context, userID int64, amountUSD float64) (granted bool, err error)
 	// Stats returns the referrer's counts and per-model earnings.

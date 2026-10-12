@@ -8,6 +8,9 @@ const (
 	ReferralShare = 0.5
 	// SignupBonusUSD is the free credit every new user receives once.
 	SignupBonusUSD = 1.0
+	// ReferredBonusUSD is the extra free credit a new user receives, on top
+	// of SignupBonusUSD, when joining through a referral deeplink.
+	ReferredBonusUSD = 1.0
 	// ReferralStartPrefix prefixes the deeplink payload: /start ref_<code>.
 	ReferralStartPrefix = "ref_"
 )

@@ -61,12 +61,12 @@ func (r *ReferralRepository) EnsureCode(ctx context.Context, userID int64) (stri
 	return "", fmt.Errorf("generate referral code: too many collisions")
 }
 
-func (r *ReferralRepository) Attach(ctx context.Context, userID int64, code string) (bool, error) {
+func (r *ReferralRepository) Attach(ctx context.Context, userID int64, code string, bonusUSD float64) (bool, error) {
 	res := r.db.WithContext(ctx).Exec(`
-		UPDATE users SET referred_by_user_id = ref.id
+		UPDATE users SET referred_by_user_id = ref.id, credit_balance_usd = credit_balance_usd + ?
 		FROM (SELECT id FROM users WHERE referral_code = ? AND deleted_at IS NULL) ref
 		WHERE users.id = ? AND users.referred_by_user_id IS NULL AND ref.id <> users.id`,
-		strings.ToLower(code), userID)
+		bonusUSD, strings.ToLower(code), userID)
 	if res.Error != nil {
 		return false, fmt.Errorf("attach referrer: %w", res.Error)
 	}

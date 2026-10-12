@@ -134,6 +134,10 @@ type BotUseCase struct {
 	adminIDs map[int64]bool
 
 	support ports.SupportRepository
+	// pricing is optional: nil disables the admin markup editor.
+	pricing ports.PricingRepository
+	// plans holds the in-progress content plan per chat (*contentPlanState).
+	plans sync.Map
 	// supportAwaiting marks chats where the next text is a support petition.
 	supportAwaiting sync.Map
 

@@ -127,6 +127,7 @@ func main() {
 	)
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetUsageRepository(postgres.NewUsageRepository(db))
+	useCase.SetPricingRepository(postgres.NewPricingRepository(db))
 	useCase.SetSupportRepository(postgres.NewSupportRepository(db))
 	useCase.SetAccounts(postgres.NewAccountRepository(db), cfg.AdminTelegramIDs)
 

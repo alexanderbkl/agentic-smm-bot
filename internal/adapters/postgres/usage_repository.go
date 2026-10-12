@@ -77,21 +77,30 @@ func (r *UsageRepository) Report(ctx context.Context, userID int64, bounds domai
 }
 
 // recordUsage inserts a ledger row and debits the user's credit balance in
-// one transaction; nil or non-positive costs are skipped.
+// one transaction, applying the admin-configured markup for the model;
+// nil or non-positive costs are skipped.
 func recordUsage(ctx context.Context, db *gorm.DB, userID int64, kind, provider string, cost *float64) error {
 	if cost == nil || *cost <= 0 {
 		return nil
 	}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var percent float64
+		if err := tx.Raw(
+			`SELECT COALESCE((SELECT percent FROM pricing_markups WHERE kind = ? AND provider = ?), 0)`,
+			kind, provider,
+		).Row().Scan(&percent); err != nil {
+			return err
+		}
+		billed := domain.ApplyMarkup(*cost, percent)
 		if err := tx.Exec(
 			`INSERT INTO usage_events (user_id, kind, provider, cost_usd) VALUES (?, ?, ?, ?)`,
-			userID, kind, provider, *cost,
+			userID, kind, provider, billed,
 		).Error; err != nil {
 			return err
 		}
 		return tx.Exec(
 			`UPDATE users SET credit_balance_usd = credit_balance_usd - ? WHERE id = ?`,
-			*cost, userID,
+			billed, userID,
 		).Error
 	})
 	if err != nil {

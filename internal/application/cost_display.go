@@ -60,9 +60,13 @@ func withActualCost(lang i18n.Language, text string, cost *float64) string {
 	return text + "\n\n💰 " + i18n.T(lang, "generation.actual_cost", formatCostUSD(*cost))
 }
 
-// priceSuffix renders " (~$0.0400)" for appending to button labels.
+// priceSuffix renders a compact " · $0.04" for appending to button labels
+// (Telegram truncates long labels on narrow screens).
 func priceSuffix(cost float64) string {
-	return fmt.Sprintf(" (~$%s)", formatCostUSD(cost))
+	if cost < 0.01 {
+		return fmt.Sprintf(" · $%.3f", cost)
+	}
+	return fmt.Sprintf(" · $%.2f", cost)
 }
 
 // videoProviderButtonText is the provider button label with the estimated

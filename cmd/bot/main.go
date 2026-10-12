@@ -127,6 +127,7 @@ func main() {
 	)
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetUsageRepository(postgres.NewUsageRepository(db))
+	useCase.SetReferralRepository(postgres.NewReferralRepository(db), tg.BotUsername())
 	useCase.SetPricingRepository(postgres.NewPricingRepository(db))
 	useCase.SetSupportRepository(postgres.NewSupportRepository(db))
 	useCase.SetAccounts(postgres.NewAccountRepository(db), cfg.AdminTelegramIDs)
@@ -189,13 +190,13 @@ func main() {
 		text := update.Message.Text
 
 		switch {
-		case strings.EqualFold(text, "/start"):
+		case strings.EqualFold(text, "/start"), strings.HasPrefix(strings.ToLower(text), "/start "):
 			if from == nil {
 				log.Printf("handle /start failed: missing sender info")
 				continue
 			}
 
-			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, toTelegramUser(from), update.Message.CommandArguments()); err != nil {
 				log.Printf("handle /start failed: %v", err)
 			}
 		case strings.EqualFold(text, "/language"), application.MatchesMenuButton(text, application.MenuKeyLanguage):
@@ -238,6 +239,13 @@ func main() {
 			}
 			if err := useCase.HandleBuyCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle buy failed: %v", err)
+			}
+		case strings.EqualFold(text, "/referral"), application.MatchesMenuButton(text, application.MenuKeyReferral):
+			if from == nil {
+				continue
+			}
+			if err := useCase.HandleReferralButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle referral failed: %v", err)
 			}
 		case strings.EqualFold(text, "/admin"), application.MatchesMenuButton(text, application.MenuKeyAdmin):
 			if from == nil {

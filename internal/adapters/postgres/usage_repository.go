@@ -98,13 +98,42 @@ func recordUsage(ctx context.Context, db *gorm.DB, userID int64, kind, provider 
 		).Error; err != nil {
 			return err
 		}
-		return tx.Exec(
+		if err := tx.Exec(
 			`UPDATE users SET credit_balance_usd = credit_balance_usd - ? WHERE id = ?`,
 			billed, userID,
-		).Error
+		).Error; err != nil {
+			return err
+		}
+		return creditReferrer(tx, userID, kind, provider, domain.ReferralCommission(*cost, billed))
 	})
 	if err != nil {
 		return fmt.Errorf("record usage: %w", err)
 	}
 	return nil
+}
+
+// creditReferrer pays commission to userID's referrer (if any) and records it
+// in referral_earnings, inside the caller's transaction.
+func creditReferrer(tx *gorm.DB, userID int64, kind, provider string, commission float64) error {
+	if commission <= 0 {
+		return nil
+	}
+	var referrers []int64
+	if err := tx.Raw(
+		`SELECT r.id FROM users u JOIN users r ON r.id = u.referred_by_user_id AND r.deleted_at IS NULL WHERE u.id = ?`, userID,
+	).Scan(&referrers).Error; err != nil {
+		return err
+	}
+	if len(referrers) == 0 {
+		return nil
+	}
+	if err := tx.Exec(
+		`UPDATE users SET credit_balance_usd = credit_balance_usd + ? WHERE id = ?`, commission, referrers[0],
+	).Error; err != nil {
+		return err
+	}
+	return tx.Exec(
+		`INSERT INTO referral_earnings (referrer_user_id, referred_user_id, kind, provider, amount_usd) VALUES (?, ?, ?, ?, ?)`,
+		referrers[0], userID, kind, provider, commission,
+	).Error
 }

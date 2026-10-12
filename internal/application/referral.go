@@ -38,7 +38,7 @@ func (u *BotUseCase) attachReferrer(ctx context.Context, userID int64, payload s
 	if u.referrals == nil || code == "" {
 		return
 	}
-	if _, err := u.referrals.Attach(ctx, userID, code); err != nil {
+	if _, err := u.referrals.Attach(ctx, userID, code, domain.ReferredBonusUSD); err != nil {
 		log.Printf("attach referrer for user %d: %v", userID, err)
 	}
 }
@@ -75,7 +75,7 @@ func (u *BotUseCase) HandleReferralButton(ctx context.Context, chatID int64, tgU
 
 	link := u.referralLink(stats.Code)
 	var b strings.Builder
-	b.WriteString(i18n.T(lang, "referral.intro", formatPercent(domain.ReferralShare*100), formatCostUSD(domain.SignupBonusUSD)))
+	b.WriteString(i18n.T(lang, "referral.intro", formatPercent(domain.ReferralShare*100), formatCostUSD(domain.SignupBonusUSD), formatCostUSD(domain.ReferredBonusUSD)))
 	b.WriteString("\n\n" + i18n.T(lang, "referral.link", link))
 	b.WriteString("\n" + i18n.T(lang, "referral.stats", stats.ReferredCount, formatCostUSD(stats.TotalUSD)))
 	b.WriteString("\n\n" + i18n.T(lang, "referral.models_header"))

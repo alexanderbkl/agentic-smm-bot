@@ -113,6 +113,8 @@ func (u *BotUseCase) handleAdminCallback(ctx context.Context, chatID int64, tgUs
 		return u.handleAdminPricingCallback(ctx, chatID, st, arg)
 	case "support":
 		return u.handleSupportAdminCallback(ctx, chatID, st, arg)
+	case "wd":
+		return u.handleWithdrawalAdminCallback(ctx, chatID, st, arg)
 	case "user":
 		id, convErr := strconv.ParseInt(arg, 10, 64)
 		if convErr != nil {
@@ -159,6 +161,8 @@ func (u *BotUseCase) handleAdminWizardText(ctx context.Context, chatID int64, te
 	switch st.awaiting {
 	case "markup":
 		return true, u.finishAdminMarkup(ctx, chatID, st, trimmed)
+	case "wdinfo", "wdreject":
+		return true, u.finishWithdrawalAdminText(ctx, chatID, st, trimmed)
 	case "reply":
 		return true, u.sendSupportReply(ctx, chatID, st, trimmed)
 	case "search":
@@ -228,6 +232,10 @@ func (u *BotUseCase) sendAdminUsers(ctx context.Context, chatID int64, st *admin
 	}
 	if u.support != nil {
 		rows = append(rows, []ports.InlineButton{{Text: i18n.T(st.lang, "support.admin_inbox"), CallbackData: cbAdmin + ":support:list:open:0"}})
+	}
+
+	if u.withdrawals != nil {
+		rows = append(rows, []ports.InlineButton{{Text: i18n.T(st.lang, "wd.admin_inbox"), CallbackData: cbAdmin + ":wd:list:pending:0"}})
 	}
 
 	curPage, maxPage := page+1, pages

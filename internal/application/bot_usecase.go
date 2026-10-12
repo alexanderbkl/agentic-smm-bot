@@ -44,10 +44,11 @@ const (
 	MenuKeyWebLogin   = "menu.web_login"
 	MenuKeyUsage      = "menu.usage"
 	MenuKeyTimezone   = "menu.timezone"
+	MenuKeyBuyCredit  = "menu.buy_credit"
 	MenuKeyAdmin      = "menu.admin"
 )
 
-var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyTimezone}
+var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyBuyCredit, MenuKeyTimezone}
 
 // mainMenuButtons renders the persistent reply keyboard labels in lang.
 func mainMenuButtons(lang i18n.Language) []string {
@@ -131,6 +132,13 @@ type BotUseCase struct {
 	// are not shown (see SetAccounts).
 	accounts ports.AccountRepository
 	adminIDs map[int64]bool
+
+	support ports.SupportRepository
+	// supportAwaiting marks chats where the next text is a support petition.
+	supportAwaiting sync.Map
+
+	// buyAwaiting marks chats where the next text is a custom top-up amount.
+	buyAwaiting sync.Map
 
 	adminMu     sync.Mutex
 	adminStates map[int64]*adminState
@@ -449,6 +457,11 @@ func (u *BotUseCase) llmByName(name string) ports.LLMProvider {
 
 // SetUsageRepository enables recording text generation costs in the
 // per-user usage ledger (media costs are recorded by their repositories).
+// SetSupportRepository enables the Support button and the admin inbox.
+func (u *BotUseCase) SetSupportRepository(support ports.SupportRepository) {
+	u.support = support
+}
+
 func (u *BotUseCase) SetUsageRepository(usage ports.UsageRepository) {
 	u.usage = usage
 }

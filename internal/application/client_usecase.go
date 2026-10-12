@@ -332,6 +332,12 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 		if handled, err := u.handleAdminWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
+		if handled, err := u.handleBuyWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handleSupportWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
 		if handled, err := u.handleScheduleWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
@@ -600,6 +606,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.setTimezone(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbAdmin:
 		err = u.handleAdminCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbBuy:
+		err = u.handleBuyCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbUsage:
 		err = u.sendUsage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
@@ -762,10 +770,10 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.view_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_videos"), CallbackData: fmt.Sprintf("%s:%d", cbClientVideos, client.ID)}},
-		{{Text: i18n.T(lang, "button.image_from_examples"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageFromExamples, client.ID)}},
-		{{Text: i18n.T(lang, "button.edit_image"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageEdit, client.ID)}},
-		{{Text: i18n.T(lang, "button.generate_image_standalone"), CallbackData: fmt.Sprintf("%s:%d", cbClientImageGenerate, client.ID)}},
-		{{Text: i18n.T(lang, "button.generate_standalone_video"), CallbackData: fmt.Sprintf("%s:%d", cbClientVideoStandalone, client.ID)}},
+		{{Text: i18n.T(lang, "button.image_from_examples") + priceSuffix(estimatedImageCostUSD), CallbackData: fmt.Sprintf("%s:%d", cbClientImageFromExamples, client.ID)}},
+		{{Text: i18n.T(lang, "button.edit_image") + priceSuffix(estimatedImageCostUSD), CallbackData: fmt.Sprintf("%s:%d", cbClientImageEdit, client.ID)}},
+		{{Text: i18n.T(lang, "button.generate_image_standalone") + priceSuffix(estimatedImageCostUSD), CallbackData: fmt.Sprintf("%s:%d", cbClientImageGenerate, client.ID)}},
+		{{Text: i18n.T(lang, "button.generate_standalone_video") + priceSuffix(estimateVideoCostUSD(ports.VideoProviderWan25, 0)), CallbackData: fmt.Sprintf("%s:%d", cbClientVideoStandalone, client.ID)}},
 		{{Text: i18n.T(lang, "button.connect_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectInstagram, client.ID)}},
 		{{Text: i18n.T(lang, "button.connect_tiktok"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectTikTok, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
@@ -1141,7 +1149,7 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 		for _, provider := range providers {
 			rows = append(rows, []ports.InlineButton{
 				{
-					Text:         i18n.T(lang, "button.generate_image"),
+					Text:         i18n.T(lang, "button.generate_image") + priceSuffix(estimatedImageCostUSD),
 					CallbackData: fmt.Sprintf("%s:%d:%d:%s", cbImgGenerate, i, clientID, provider.Name()),
 				},
 			})
@@ -1369,7 +1377,7 @@ func (u *BotUseCase) generateImageAsync(ctx context.Context, chatID int64, lang 
 			{Text: i18n.T(lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
 		},
 		{
-			{Text: i18n.T(lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
+			{Text: i18n.T(lang, "button.generate_video") + priceSuffix(estimateVideoCostUSD(ports.VideoProviderWan25, 0)), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
 		},
 	}
 	_ = u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
@@ -1547,7 +1555,7 @@ func (u *BotUseCase) finishImageWizardAsync(ctx context.Context, chatID int64, s
 			{Text: i18n.T(state.lang, "button.discard_image"), CallbackData: fmt.Sprintf("%s:%d", cbImgDiscard, record.ID)},
 		},
 		{
-			{Text: i18n.T(state.lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
+			{Text: i18n.T(state.lang, "button.generate_video") + priceSuffix(estimateVideoCostUSD(ports.VideoProviderWan25, 0)), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
 		},
 	}
 	_ = u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
@@ -1684,7 +1692,7 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 
 		caption := i18n.T(lang, "image.list_caption", u.providerDisplayName(img.Provider), img.Status, img.Prompt)
 		videoBtnRow := []ports.InlineButton{
-			{Text: i18n.T(lang, "button.generate_video"), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, img.ID, ports.VideoProviderWan25)},
+			{Text: i18n.T(lang, "button.generate_video") + priceSuffix(estimateVideoCostUSD(ports.VideoProviderWan25, 0)), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, img.ID, ports.VideoProviderWan25)},
 		}
 		var rows [][]ports.InlineButton
 		if img.Status == domain.ImageStatusSaved {
@@ -1735,7 +1743,7 @@ func (u *BotUseCase) generateVideo(ctx context.Context, chatID int64, tgUser Tel
 		rows := make([][]ports.InlineButton, 0, len(u.videoProviders))
 		for _, name := range u.sortedVideoProviderNames() {
 			rows = append(rows, []ports.InlineButton{{
-				Text:         i18n.T(lang, "button.video_provider_"+name),
+				Text:         videoProviderButtonText(lang, name),
 				CallbackData: fmt.Sprintf("%s:%d:%s", cbVidProvider, imageID, name),
 			}})
 		}

@@ -127,6 +127,7 @@ func main() {
 	)
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetUsageRepository(postgres.NewUsageRepository(db))
+	useCase.SetSupportRepository(postgres.NewSupportRepository(db))
 	useCase.SetAccounts(postgres.NewAccountRepository(db), cfg.AdminTelegramIDs)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -150,12 +151,25 @@ func main() {
 	updates := tg.Updates()
 
 	for update := range updates {
+		if pc := update.PreCheckoutQuery; pc != nil {
+			if err := useCase.HandlePreCheckout(context.Background(), pc.ID, toTelegramUser(pc.From), pc.Currency, pc.TotalAmount, pc.InvoicePayload); err != nil {
+				log.Printf("handle pre-checkout failed: %v", err)
+			}
+			continue
+		}
 		if update.CallbackQuery != nil {
 			handleCallbackQuery(useCase, update.CallbackQuery)
 			continue
 		}
 
 		if update.Message == nil {
+			continue
+		}
+
+		if sp := update.Message.SuccessfulPayment; sp != nil && update.Message.From != nil {
+			if err := useCase.HandleSuccessfulPayment(context.Background(), update.Message.Chat.ID, toTelegramUser(update.Message.From), sp.Currency, sp.TotalAmount, sp.InvoicePayload, sp.TelegramPaymentChargeID); err != nil {
+				log.Printf("handle successful payment failed: %v", err)
+			}
 			continue
 		}
 
@@ -209,6 +223,20 @@ func main() {
 
 			if err := useCase.HandleUsageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle usage failed: %v", err)
+			}
+		case strings.EqualFold(text, "/support"), application.MatchesMenuButton(text, application.MenuKeySupport):
+			if from == nil {
+				continue
+			}
+			if err := useCase.HandleSupportButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle support failed: %v", err)
+			}
+		case strings.EqualFold(text, "/buy"), application.MatchesMenuButton(text, application.MenuKeyBuyCredit):
+			if from == nil {
+				continue
+			}
+			if err := useCase.HandleBuyCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle buy failed: %v", err)
 			}
 		case strings.EqualFold(text, "/admin"), application.MatchesMenuButton(text, application.MenuKeyAdmin):
 			if from == nil {

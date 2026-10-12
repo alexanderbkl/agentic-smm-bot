@@ -99,7 +99,7 @@ func (u *BotUseCase) askStandaloneVideoProvider(ctx context.Context, chatID int6
 	rows := make([][]ports.InlineButton, 0, len(u.videoProviders))
 	for _, name := range u.sortedVideoProviderNames() {
 		rows = append(rows, []ports.InlineButton{{
-			Text:         i18n.T(lang, "button.video_provider_"+name),
+			Text:         videoProviderButtonText(lang, name),
 			CallbackData: fmt.Sprintf("%s:%d:%s", cbVideoStandaloneProvider, clientID, name),
 		}})
 	}

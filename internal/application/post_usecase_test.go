@@ -63,6 +63,15 @@ func (f *fakeTelegramSender) AnswerCallbackQuery(callbackID string, text string)
 	return nil
 }
 
+func (f *fakeTelegramSender) SendStarsInvoice(chatID int64, title, description, payload string, stars int) error {
+	f.messages = append(f.messages, fmt.Sprintf("invoice:%s:%d", payload, stars))
+	return nil
+}
+
+func (f *fakeTelegramSender) AnswerPreCheckoutQuery(queryID string, ok bool, errorMessage string) error {
+	return nil
+}
+
 func (f *fakeTelegramSender) DownloadFile(fileID string) ([]byte, error) {
 	return []byte("fake-photo-bytes:" + fileID), nil
 }

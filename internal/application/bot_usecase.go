@@ -44,10 +44,11 @@ const (
 	MenuKeyWebLogin   = "menu.web_login"
 	MenuKeyUsage      = "menu.usage"
 	MenuKeyTimezone   = "menu.timezone"
+	MenuKeyBuyCredit  = "menu.buy_credit"
 	MenuKeyAdmin      = "menu.admin"
 )
 
-var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyTimezone}
+var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyBuyCredit, MenuKeyTimezone}
 
 // mainMenuButtons renders the persistent reply keyboard labels in lang.
 func mainMenuButtons(lang i18n.Language) []string {
@@ -131,6 +132,9 @@ type BotUseCase struct {
 	// are not shown (see SetAccounts).
 	accounts ports.AccountRepository
 	adminIDs map[int64]bool
+
+	// buyAwaiting marks chats where the next text is a custom top-up amount.
+	buyAwaiting sync.Map
 
 	adminMu     sync.Mutex
 	adminStates map[int64]*adminState

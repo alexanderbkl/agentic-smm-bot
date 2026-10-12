@@ -21,5 +21,9 @@ type AccountRepository interface {
 	ListUsers(ctx context.Context, query string, limit, offset int) ([]domain.AdminUserRow, int64, error)
 	// SetCreditBalance overwrites the user's remaining credit, or returns
 	// domain.ErrUserNotFound.
+	// AddStarPayment records a Telegram Stars payment and adds creditUSD to
+	// the user's balance atomically. It is idempotent on chargeID: a repeat
+	// returns credited=false without touching the balance.
+	AddStarPayment(ctx context.Context, userID int64, chargeID string, stars int, creditUSD float64) (credited bool, err error)
 	SetCreditBalance(ctx context.Context, userID int64, balanceUSD float64) error
 }

@@ -4,6 +4,8 @@ package ports
 type InlineButton struct {
 	Text         string
 	CallbackData string
+	// URL, when set, makes the button open a link instead of sending a callback.
+	URL string
 }
 
 type TelegramSender interface {
@@ -27,4 +29,9 @@ type TelegramSender interface {
 	// (e.g. a photo), identified by the Telegram file_id from the
 	// incoming message, so it can be handed to an ImageProvider.
 	DownloadFile(fileID string) ([]byte, error)
+	// SendStarsInvoice sends a Telegram Stars (XTR) invoice for the given
+	// number of stars; payload is echoed back in the payment updates.
+	SendStarsInvoice(chatID int64, title, description, payload string, stars int) error
+	// AnswerPreCheckoutQuery approves or rejects a pending payment.
+	AnswerPreCheckoutQuery(queryID string, ok bool, errorMessage string) error
 }

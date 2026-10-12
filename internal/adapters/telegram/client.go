@@ -122,11 +122,34 @@ func (c *Client) DownloadFile(fileID string) ([]byte, error) {
 	return data, nil
 }
 
+// SendStarsInvoice sends an invoice in Telegram Stars (currency XTR, no
+// provider token).
+func (c *Client) SendStarsInvoice(chatID int64, title, description, payload string, stars int) error {
+	invoice := tgbotapi.NewInvoice(chatID, title, description, payload, "", "", "XTR",
+		[]tgbotapi.LabeledPrice{{Label: title, Amount: stars}})
+	if _, err := c.bot.Send(invoice); err != nil {
+		return fmt.Errorf("send stars invoice: %w", err)
+	}
+	return nil
+}
+
+func (c *Client) AnswerPreCheckoutQuery(queryID string, ok bool, errorMessage string) error {
+	cfg := tgbotapi.PreCheckoutConfig{PreCheckoutQueryID: queryID, OK: ok, ErrorMessage: errorMessage}
+	if _, err := c.bot.Request(cfg); err != nil {
+		return fmt.Errorf("answer pre-checkout query: %w", err)
+	}
+	return nil
+}
+
 func inlineKeyboard(rows [][]ports.InlineButton) tgbotapi.InlineKeyboardMarkup {
 	keyboardRows := make([][]tgbotapi.InlineKeyboardButton, 0, len(rows))
 	for _, row := range rows {
 		buttons := make([]tgbotapi.InlineKeyboardButton, 0, len(row))
 		for _, btn := range row {
+			if btn.URL != "" {
+				buttons = append(buttons, tgbotapi.NewInlineKeyboardButtonURL(btn.Text, btn.URL))
+				continue
+			}
 			buttons = append(buttons, tgbotapi.NewInlineKeyboardButtonData(btn.Text, btn.CallbackData))
 		}
 		keyboardRows = append(keyboardRows, buttons)

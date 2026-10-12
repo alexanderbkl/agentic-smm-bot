@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	supportContactEmail = "asederado@gmail.com"
-	maxSupportMessage   = 2000
-	supportPageSize     = 8
+	supportContactEmail       = "asederado@gmail.com"
+	supportContactTelegramURL = "https://t.me/codingtheworldonelineatatime"
+	maxSupportMessage         = 2000
+	supportPageSize           = 8
 )
 
 var supportStatuses = []string{
@@ -32,10 +33,15 @@ func (u *BotUseCase) HandleSupportButton(ctx context.Context, chatID int64, tgUs
 	}
 	lang := i18n.Normalize(user.PreferredLanguage)
 	if u.support == nil {
-		return u.tg.SendMessage(chatID, i18n.T(lang, "support.email_only", supportContactEmail))
+		return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "support.email_only", supportContactEmail), supportChatKeyboard(lang))
 	}
 	u.supportAwaiting.Store(chatID, tgUser)
-	return u.tg.SendMessage(chatID, i18n.T(lang, "support.prompt", supportContactEmail))
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "support.prompt", supportContactEmail), supportChatKeyboard(lang))
+}
+
+// supportChatKeyboard offers a direct chat with the owner on Telegram.
+func supportChatKeyboard(lang i18n.Language) [][]ports.InlineButton {
+	return [][]ports.InlineButton{{{Text: i18n.T(lang, "support.chat_direct"), URL: supportContactTelegramURL}}}
 }
 
 // handleSupportWizardText stores the petition typed after the Support button.

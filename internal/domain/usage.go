@@ -49,3 +49,14 @@ type UsageReport struct {
 	Month  UsageSummary
 	Total  UsageSummary
 }
+
+// MaxMarkupPercent bounds the admin-configurable markup per model.
+const MaxMarkupPercent = 1000.0
+
+// ApplyMarkup returns cost increased by percent (e.g. 30 => cost * 1.30).
+func ApplyMarkup(cost, percent float64) float64 {
+	if percent <= 0 {
+		return cost
+	}
+	return cost * (1 + percent/100)
+}

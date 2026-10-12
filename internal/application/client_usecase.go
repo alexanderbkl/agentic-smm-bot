@@ -604,6 +604,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.startPostMediaUploadWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbTimezone:
 		err = u.setTimezone(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbPlan:
+		err = u.handlePlanCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbAdmin:
 		err = u.handleAdminCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbBuy:
@@ -766,6 +768,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 
 	rows := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.generate_content"), CallbackData: fmt.Sprintf("%s:%d", cbClientGenerate, client.ID)}},
+		{{Text: i18n.T(lang, "button.content_plan"), CallbackData: fmt.Sprintf("%s:start:%d", cbPlan, client.ID)}},
 		{{Text: i18n.T(lang, "button.profile"), CallbackData: fmt.Sprintf("%s:%d", cbClientProfile, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
@@ -790,8 +793,8 @@ func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUse
 
 	if len(u.llmProviders) > 1 {
 		rows := [][]ports.InlineButton{
-			{{Text: i18n.T(lang, "button.llm_openai") + fmt.Sprintf(" (~$%s)", formatCostUSD(estimateTextCostUSD(ports.LLMProviderOpenAI))), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderOpenAI)}},
-			{{Text: i18n.T(lang, "button.llm_gemini") + fmt.Sprintf(" (~$%s)", formatCostUSD(estimateTextCostUSD(ports.LLMProviderGemini))), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderGemini)}},
+			{{Text: i18n.T(lang, "button.llm_openai") + priceSuffix(estimateTextCostUSD(ports.LLMProviderOpenAI)), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderOpenAI)}},
+			{{Text: i18n.T(lang, "button.llm_gemini") + priceSuffix(estimateTextCostUSD(ports.LLMProviderGemini)), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderGemini)}},
 		}
 		return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "create_post.choose_llm"), rows)
 	}

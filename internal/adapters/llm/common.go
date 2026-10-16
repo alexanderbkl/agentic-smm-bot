@@ -13,7 +13,11 @@ func buildUserPrompt(req ports.PostIdeasRequest) string {
 	if topic == "" {
 		topic = "AI decides the topic."
 	}
-	return fmt.Sprintf("Language: %s\nTopic: %s\n\n%s", req.Lang, topic, ports.PostIdeasJSONContract)
+	imageLang := strings.TrimSpace(req.ImagePromptLang)
+	if imageLang == "" {
+		imageLang = req.Lang
+	}
+	return fmt.Sprintf("Language: %s\nImage prompt language: %s (write every image_prompt strictly in this language, not in English unless it is English)\nTopic: %s\n\n%s", req.Lang, imageLang, topic, ports.PostIdeasJSONContract)
 }
 
 // buildModifyUserPrompt renders the user-turn prompt for ModifyPostIdea:

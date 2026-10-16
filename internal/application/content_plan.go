@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -27,7 +28,18 @@ var (
 	// planDayHours are the default local posting hours per posts/day.
 	planDayHours = map[int][]int{1: {12}, 2: {9, 18}, 3: {9, 13, 19}}
 	// planKindCycle rotates formats: image-heavy with some text and video.
-	planKindCycle = []string{domain.UsageKindImage, domain.UsageKindText, domain.UsageKindImage, domain.UsageKindVideo}
+	// planKinds are the content types the user picks from for the whole plan.
+	planKinds = []string{domain.UsageKindText, domain.UsageKindImage, domain.UsageKindVideo}
+	// planMasterPlanMinDays is the shortest plan that asks for the optional
+	// master plan (campaign description).
+	planMasterPlanMinDays = 7
+)
+
+const (
+	planAwaitMaster  = "master"
+	planAwaitCaption = "caption"
+	planAwaitImage   = "image"
+	planAwaitVideo   = "video"
 )
 
 type planSlot struct {
@@ -36,6 +48,10 @@ type planSlot struct {
 	generated bool
 	keep      bool
 	variation ports.PostVariation
+	// imagePath/videoPath are media the user uploaded while editing the
+	// slot; when empty, media is generated from the image prompt on save.
+	imagePath string
+	videoPath string
 }
 
 // contentPlanState is the in-memory plan being edited in a chat. Generated
@@ -51,7 +67,13 @@ type contentPlanState struct {
 	loc         *time.Location
 	days        int
 	perDay      int
-	slots       []planSlot
+	kind        string
+	masterPlan  string
+	// awaiting is the free-text/media input the chat is currently expected
+	// to send (one of planAwait*), for the slot awaitSlot.
+	awaiting  string
+	awaitSlot int
+	slots     []planSlot
 }
 
 func (u *BotUseCase) getPlan(chatID int64) (*contentPlanState, bool) {
@@ -81,7 +103,7 @@ func (u *BotUseCase) handlePlanCallback(ctx context.Context, chatID int64, tgUse
 		if err1 != nil || err2 != nil || !containsInt(planDayOptions, days) {
 			return fmt.Errorf("invalid plan payload %q", payload)
 		}
-		return u.askPlanPerDay(ctx, chatID, tgUser, id, days)
+		return u.askPlanKind(ctx, chatID, tgUser, id, days)
 	}
 
 	plan, ok := u.getPlan(chatID)
@@ -92,12 +114,44 @@ func (u *BotUseCase) handlePlanCallback(ctx context.Context, chatID int64, tgUse
 	slotIdx := func() (int, bool) { return n, n >= 0 && n < len(plan.slots) }
 
 	switch action {
+	case "ctype":
+		if !containsString(planKinds, rest) {
+			return fmt.Errorf("invalid plan payload %q", payload)
+		}
+		plan.kind = rest
+		return u.askPlanPerDay(chatID, plan)
 	case "ppd":
 		if !containsInt(planPerDay, n) {
 			return fmt.Errorf("invalid plan payload %q", payload)
 		}
 		plan.buildSlots(n)
+		if plan.days >= planMasterPlanMinDays {
+			plan.awaiting = planAwaitMaster
+			return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(plan.lang, "plan.ask_master"),
+				[][]ports.InlineButton{{{Text: i18n.T(plan.lang, "plan.skip"), CallbackData: cbPlan + ":skip"}}})
+		}
 		return u.sendPlanOverview(chatID, plan, 0)
+	case "skip":
+		plan.awaiting = ""
+		return u.sendPlanOverview(chatID, plan, 0)
+	case "edit":
+		if i, ok := slotIdx(); ok {
+			return u.sendPlanEditMenu(chatID, plan, i)
+		}
+	case "editc", "editi", "editv":
+		if i, ok := slotIdx(); ok {
+			plan.awaitSlot = i
+			key := ""
+			switch action {
+			case "editc":
+				plan.awaiting, key = planAwaitCaption, "plan.ask_caption"
+			case "editi":
+				plan.awaiting, key = planAwaitImage, "plan.ask_image"
+			default:
+				plan.awaiting, key = planAwaitVideo, "plan.ask_video"
+			}
+			return u.tg.SendMessage(chatID, i18n.T(plan.lang, key))
+		}
 	case "page":
 		return u.sendPlanOverview(chatID, plan, n)
 	case "v":
@@ -150,6 +204,15 @@ func containsInt(list []int, v int) bool {
 	return false
 }
 
+func containsString(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
 func nextPlanKind(k string) string {
 	switch k {
 	case domain.UsageKindImage:
@@ -182,7 +245,7 @@ func (u *BotUseCase) startPlan(ctx context.Context, chatID int64, tgUser Telegra
 	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "plan.choose_days"), [][]ports.InlineButton{row})
 }
 
-func (u *BotUseCase) askPlanPerDay(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64, days int) error {
+func (u *BotUseCase) askPlanKind(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64, days int) error {
 	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
 	if err != nil {
 		return u.replyClientNotFound(chatID, lang, err)
@@ -209,6 +272,15 @@ func (u *BotUseCase) askPlanPerDay(ctx context.Context, chatID int64, tgUser Tel
 		userID: user.ID, clientID: client.ID, sysprompt: buildClientSystemPrompt(*client),
 		contentLang: client.Language, lang: lang, llm: llm, loc: domain.LoadTimezone(tzName), days: days,
 	})
+	var kinds []ports.InlineButton
+	for _, k := range planKinds {
+		kinds = append(kinds, ports.InlineButton{Text: planKindIcon(k) + " " + i18n.T(lang, "plan.type_"+k), CallbackData: fmt.Sprintf("%s:ctype:%s", cbPlan, k)})
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "plan.choose_type"), [][]ports.InlineButton{kinds})
+}
+
+func (u *BotUseCase) askPlanPerDay(chatID int64, plan *contentPlanState) error {
+	lang := plan.lang
 	var row []ports.InlineButton
 	for _, n := range planPerDay {
 		row = append(row, ports.InlineButton{Text: i18n.T(lang, "plan.perday_option", n), CallbackData: fmt.Sprintf("%s:ppd:%d", cbPlan, n)})
@@ -225,7 +297,7 @@ func (p *contentPlanState) buildSlots(perDay int) {
 		for _, h := range planDayHours[perDay] {
 			day := start.AddDate(0, 0, d)
 			at := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, p.loc).UTC()
-			p.slots = append(p.slots, planSlot{at: at, kind: planKindCycle[len(p.slots)%len(planKindCycle)], keep: true})
+			p.slots = append(p.slots, planSlot{at: at, kind: p.kind, keep: true})
 		}
 	}
 }
@@ -315,6 +387,7 @@ func (u *BotUseCase) sendPlanSlot(chatID int64, p *contentPlanState, i int) erro
 	}
 	rows = append(rows,
 		[]ports.InlineButton{{Text: i18n.T(p.lang, genKey) + priceSuffix(estimateTextCostUSD(p.llm)), CallbackData: fmt.Sprintf("%s:gen:%d", cbPlan, i)}},
+		[]ports.InlineButton{{Text: i18n.T(p.lang, "plan.edit"), CallbackData: fmt.Sprintf("%s:edit:%d", cbPlan, i)}},
 		[]ports.InlineButton{{Text: i18n.T(p.lang, "plan.change_format"), CallbackData: fmt.Sprintf("%s:kind:%d", cbPlan, i)}},
 		[]ports.InlineButton{{Text: i18n.T(p.lang, "plan.back"), CallbackData: fmt.Sprintf("%s:page:%d", cbPlan, i/planPageSize)}},
 	)
@@ -349,8 +422,11 @@ func (u *BotUseCase) generatePlanSlots(ctx context.Context, chatID int64, p *con
 		group := idxs[start:end]
 		first := p.slots[group[0]]
 		topic := i18n.T(p.lang, "plan.topic_hint", group[0]/p.perDay+1, p.days, first.kind)
+		if p.masterPlan != "" {
+			topic += "\nCampaign master plan: " + p.masterPlan
+		}
 		ideas, err := u.llmByName(p.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
-			ClientSystemPrompt: p.sysprompt, UserTopic: topic, Lang: p.contentLang,
+			ClientSystemPrompt: p.sysprompt, UserTopic: topic, Lang: p.contentLang, ImagePromptLang: string(p.lang),
 		})
 		if err != nil {
 			return u.replyPostIdeasFailure(chatID, p.lang, "generate plan posts", err)
@@ -370,7 +446,7 @@ func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanS
 	if u.jobs == nil {
 		return u.tg.SendMessage(chatID, i18n.T(p.lang, "post.schedule_not_configured"))
 	}
-	saved := 0
+	saved, failed := 0, 0
 	for i := range p.slots {
 		s := &p.slots[i]
 		if !s.generated || !s.keep || !s.at.After(time.Now().UTC()) {
@@ -387,6 +463,12 @@ func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanS
 		if err := u.postDrafts.Create(ctx, draft); err != nil {
 			return fmt.Errorf("create plan draft: %w", err)
 		}
+		if err := u.attachPlanMedia(ctx, chatID, p, s, draft); err != nil {
+			_ = u.deletePostDraftAssets(ctx, draft.ID)
+			_ = u.postDrafts.Delete(ctx, draft.ID)
+			failed++
+			continue
+		}
 		at := s.at
 		err := u.postDrafts.Schedule(ctx, draft.ID, at, chatID, func(ctx context.Context, tx *sql.Tx) (int64, error) {
 			return u.jobs.EnqueuePublishPost(ctx, tx, draft.ID, chatID, at)
@@ -397,5 +479,168 @@ func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanS
 		s.keep = false
 		saved++
 	}
+	if failed > 0 {
+		_ = u.tg.SendMessage(chatID, i18n.T(p.lang, "plan.media_failed", failed))
+	}
 	return u.tg.SendMessage(chatID, i18n.T(p.lang, "plan.saved", saved))
+}
+
+// attachPlanMedia links the media for a plan slot to its post_drafts row so
+// the publish_post job can find it at publish time: user-uploaded media is
+// used as-is, otherwise it is generated from the slot's image prompt (for
+// video slots, an image is generated first and animated).
+func (u *BotUseCase) attachPlanMedia(ctx context.Context, chatID int64, p *contentPlanState, s *planSlot, draft *domain.PostDraft) error {
+	postDraftID := draft.ID
+	saveImage := func(path, provider string, cost *float64) error {
+		return u.generatedImages.Create(ctx, &domain.GeneratedImage{
+			ClientID: p.clientID, UserID: p.userID, PostDraftID: &postDraftID,
+			Provider: provider, Prompt: draft.ImagePrompt, FilePath: path, CostUSD: cost, Status: domain.ImageStatusSaved,
+		})
+	}
+	saveVideo := func(path, provider string, cost *float64) error {
+		return u.generatedVideos.Create(ctx, &domain.GeneratedVideo{
+			ClientID: p.clientID, UserID: p.userID, PostDraftID: &postDraftID,
+			Provider: provider, Prompt: draft.ImagePrompt, FilePath: path, CostUSD: cost, Status: domain.VideoStatusSaved,
+		})
+	}
+
+	if s.videoPath != "" {
+		return saveVideo(s.videoPath, ports.MediaProviderUserUpload, nil)
+	}
+	if s.imagePath != "" && s.kind != domain.UsageKindVideo {
+		return saveImage(s.imagePath, ports.MediaProviderUserUpload, nil)
+	}
+	if s.kind == domain.UsageKindText {
+		return nil
+	}
+	if u.imageStore == nil {
+		return fmt.Errorf("image storage not configured")
+	}
+
+	imagePath, imageProvider := s.imagePath, ports.MediaProviderUserUpload
+	var imageCost *float64
+	if imagePath == "" {
+		provider := defaultImageProvider(u.imageProviders)
+		if provider == nil {
+			return fmt.Errorf("no image providers configured")
+		}
+		if ok, err := u.ensureCredit(ctx, chatID, p.lang, p.userID, estimatedImageCostUSD); err != nil || !ok {
+			return errors.Join(err, errPlanNoCredit)
+		}
+		asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{Prompt: draft.ImagePrompt, Lang: string(p.lang)})
+		if err != nil {
+			return fmt.Errorf("generate plan image: %w", err)
+		}
+		if imagePath, err = u.imageStore.Save(asset.Data, asset.Extension); err != nil {
+			return fmt.Errorf("save plan image: %w", err)
+		}
+		imageProvider, imageCost = provider.Name(), asset.CostUSD
+	}
+	if err := saveImage(imagePath, imageProvider, imageCost); err != nil {
+		return err
+	}
+	if s.kind != domain.UsageKindVideo {
+		return nil
+	}
+
+	vp, err := u.defaultVideoProvider()
+	if err != nil {
+		return err
+	}
+	if ok, err := u.ensureCredit(ctx, chatID, p.lang, p.userID, estimateVideoCostUSD(vp.Name(), 0)); err != nil || !ok {
+		return errors.Join(err, errPlanNoCredit)
+	}
+	var img domain.GeneratedImage
+	img.FilePath = imagePath
+	imageURL, err := u.resolvePublicImageURL(ctx, img)
+	if err != nil {
+		return err
+	}
+	asset, err := vp.GenerateVideo(ctx, ports.VideoGenerationRequest{
+		Prompt: ports.DefaultMotionPrompt, ImageURL: imageURL, Lang: string(p.lang),
+	})
+	if err != nil {
+		return fmt.Errorf("generate plan video: %w", err)
+	}
+	videoPath, err := u.videoStore.Save(asset.Data, asset.Extension)
+	if err != nil {
+		return fmt.Errorf("save plan video: %w", err)
+	}
+	return saveVideo(videoPath, vp.Name(), asset.CostUSD)
+}
+
+var errPlanNoCredit = errors.New("insufficient credit for plan media")
+
+func (u *BotUseCase) sendPlanEditMenu(chatID int64, p *contentPlanState, i int) error {
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(p.lang, "plan.edit_menu", i+1), [][]ports.InlineButton{
+		{{Text: "📝 " + i18n.T(p.lang, "plan.type_text"), CallbackData: fmt.Sprintf("%s:editc:%d", cbPlan, i)}},
+		{{Text: "🖼 " + i18n.T(p.lang, "plan.type_image"), CallbackData: fmt.Sprintf("%s:editi:%d", cbPlan, i)}},
+		{{Text: "🎬 " + i18n.T(p.lang, "plan.type_video"), CallbackData: fmt.Sprintf("%s:editv:%d", cbPlan, i)}},
+		{{Text: i18n.T(p.lang, "plan.back"), CallbackData: fmt.Sprintf("%s:v:%d", cbPlan, i)}},
+	})
+}
+
+// handlePlanText consumes free text for the master plan or an inline
+// caption edit when the chat's content plan is waiting for it.
+func (u *BotUseCase) handlePlanText(ctx context.Context, chatID int64, text string) (bool, error) {
+	p, ok := u.getPlan(chatID)
+	if !ok || (p.awaiting != planAwaitMaster && p.awaiting != planAwaitCaption) {
+		return false, nil
+	}
+	text = strings.TrimSpace(text)
+	switch p.awaiting {
+	case planAwaitMaster:
+		p.awaiting = ""
+		if !strings.EqualFold(text, "/skip") {
+			p.masterPlan = text
+		}
+		return true, u.sendPlanOverview(chatID, p, 0)
+	default:
+		p.awaiting = ""
+		if text == "" || p.awaitSlot >= len(p.slots) {
+			return true, nil
+		}
+		s := &p.slots[p.awaitSlot]
+		s.variation.Caption = text
+		s.generated = true
+		s.keep = true
+		return true, u.sendPlanSlot(chatID, p, p.awaitSlot)
+	}
+}
+
+// handlePlanMedia stores a photo/video uploaded for a plan slot.
+func (u *BotUseCase) handlePlanMedia(ctx context.Context, chatID int64, fileID string, video bool) (bool, error) {
+	p, ok := u.getPlan(chatID)
+	want := planAwaitImage
+	if video {
+		want = planAwaitVideo
+	}
+	if !ok || p.awaiting != want || p.awaitSlot >= len(p.slots) {
+		return false, nil
+	}
+	data, err := u.tg.DownloadFile(fileID)
+	if err != nil {
+		return true, fmt.Errorf("download plan media: %w", err)
+	}
+	s := &p.slots[p.awaitSlot]
+	if video {
+		path, err := u.videoStore.Save(data, ".mp4")
+		if err != nil {
+			return true, fmt.Errorf("save plan video: %w", err)
+		}
+		s.videoPath, s.kind = path, domain.UsageKindVideo
+	} else {
+		path, err := u.imageStore.Save(data, ".jpg")
+		if err != nil {
+			return true, fmt.Errorf("save plan image: %w", err)
+		}
+		s.imagePath, s.videoPath = path, ""
+		if s.kind == domain.UsageKindText {
+			s.kind = domain.UsageKindImage
+		}
+	}
+	p.awaiting = ""
+	s.generated = true
+	s.keep = true
+	return true, u.sendPlanSlot(chatID, p, p.awaitSlot)
 }

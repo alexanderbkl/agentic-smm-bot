@@ -233,6 +233,7 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 		return zero, err
 	}
 
+	imagePromptLang := lang
 	if v := strings.TrimSpace(client.Language); v != "" {
 		lang = v
 	}
@@ -246,6 +247,7 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 		ClientSystemPrompt: buildClientSystemPrompt(*client),
 		UserTopic:          strings.TrimSpace(topic),
 		Lang:               lang,
+		ImagePromptLang:    imagePromptLang,
 	})
 	if err != nil {
 		return zero, fmt.Errorf("generate post ideas: %w", err)

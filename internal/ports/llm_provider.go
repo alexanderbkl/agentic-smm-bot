@@ -6,6 +6,10 @@ type PostIdeasRequest struct {
 	ClientSystemPrompt string
 	UserTopic          string
 	Lang               string
+	// ImagePromptLang is the language (e.g. the user's Telegram language
+	// code) the image_prompt field must be written in. Empty falls back to
+	// Lang.
+	ImagePromptLang string
 }
 
 const PostIdeasJSONContract = `Generate exactly 3 distinct post variations as a JSON object.

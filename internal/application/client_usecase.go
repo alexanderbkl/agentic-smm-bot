@@ -344,6 +344,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 		if handled, err := u.handleScheduleWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
+		if handled, err := u.handlePlanText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
 		if handled, err := u.handleStandaloneVideoWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
@@ -1077,6 +1080,7 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 		ClientSystemPrompt: state.sysprompt,
 		UserTopic:          topic,
 		Lang:               state.contentLang,
+		ImagePromptLang:    string(state.lang),
 	})
 	if err != nil {
 		return u.replyPostIdeasFailure(chatID, state.lang, "generate post ideas", err)
@@ -1277,6 +1281,7 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 		ClientSystemPrompt: cache.sysprompt,
 		UserTopic:          cache.topic,
 		Lang:               cache.contentLang,
+		ImagePromptLang:    string(cache.lang),
 	})
 	if err != nil {
 		return u.replyPostIdeasFailure(chatID, cache.lang, "regenerate post ideas", err)
@@ -1437,6 +1442,9 @@ func (u *BotUseCase) HandleWizardPhoto(ctx context.Context, chatID int64, fileID
 	state, ok := u.getImageWizard(chatID)
 	if !ok || state.stage != imageWizardStageCollectingPhotos {
 		if handled, err := u.handleStandaloneVideoWizardPhoto(ctx, chatID, fileID); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handlePlanMedia(ctx, chatID, fileID, false); handled || err != nil {
 			return handled, err
 		}
 		return u.handlePostMediaUploadWizardPhoto(ctx, chatID, fileID)

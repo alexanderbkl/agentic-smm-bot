@@ -6,7 +6,7 @@ type PostIdeasRequest struct {
 	ClientSystemPrompt string
 	UserTopic          string
 	Lang               string
-	// ImagePromptLang is the language (e.g. the user's Telegram language
+	// ImagePromptLang is the language (the client's content language
 	// code) the image_prompt field must be written in. Empty falls back to
 	// Lang.
 	ImagePromptLang string

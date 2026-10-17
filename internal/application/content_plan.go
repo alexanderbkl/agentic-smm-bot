@@ -426,7 +426,7 @@ func (u *BotUseCase) generatePlanSlots(ctx context.Context, chatID int64, p *con
 			topic += "\nCampaign master plan: " + p.masterPlan
 		}
 		ideas, err := u.llmByName(p.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
-			ClientSystemPrompt: p.sysprompt, UserTopic: topic, Lang: p.contentLang, ImagePromptLang: string(p.lang),
+			ClientSystemPrompt: p.sysprompt, UserTopic: topic, Lang: p.contentLang, ImagePromptLang: p.contentLang,
 		})
 		if err != nil {
 			return u.replyPostIdeasFailure(chatID, p.lang, "generate plan posts", err)

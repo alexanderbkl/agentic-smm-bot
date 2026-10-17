@@ -1080,7 +1080,7 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 		ClientSystemPrompt: state.sysprompt,
 		UserTopic:          topic,
 		Lang:               state.contentLang,
-		ImagePromptLang:    string(state.lang),
+		ImagePromptLang:    state.contentLang,
 	})
 	if err != nil {
 		return u.replyPostIdeasFailure(chatID, state.lang, "generate post ideas", err)
@@ -1281,7 +1281,7 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 		ClientSystemPrompt: cache.sysprompt,
 		UserTopic:          cache.topic,
 		Lang:               cache.contentLang,
-		ImagePromptLang:    string(cache.lang),
+		ImagePromptLang:    cache.contentLang,
 	})
 	if err != nil {
 		return u.replyPostIdeasFailure(chatID, cache.lang, "regenerate post ideas", err)

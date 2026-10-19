@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"errors"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 )
@@ -40,3 +41,7 @@ const (
 	PublisherInstagram = "instagram"
 	PublisherTikTok    = "tiktok"
 )
+
+// ErrPublisherAuthExpired indicates the publisher's access token is invalid or
+// expired and the user must reconnect the account.
+var ErrPublisherAuthExpired = errors.New("publisher access token invalid or expired")

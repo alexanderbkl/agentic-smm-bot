@@ -10,6 +10,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -172,7 +173,11 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 
 	mediaID, err := publisher.PublishPost(ctx, client, opts)
 	if err != nil {
-		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+		failKey := "post.publish_failed"
+		if errors.Is(err, ports.ErrPublisherAuthExpired) {
+			failKey = "post.publish_token_expired"
+		}
+		w.notify(job.Args.ChatID, i18n.T(lang, failKey))
 		return fmt.Errorf("publish post to %s: %w", platform, err)
 	}
 

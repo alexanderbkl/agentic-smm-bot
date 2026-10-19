@@ -217,6 +217,14 @@ func (a *InstagramAdapter) do(req *http.Request, out interface{}) error {
 	}
 
 	if resp.StatusCode >= 300 {
+		var apiErr struct {
+			Error struct {
+				Code int `json:"code"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(body, &apiErr) == nil && (apiErr.Error.Code == 190 || resp.StatusCode == http.StatusUnauthorized) {
+			return fmt.Errorf("%w: instagram graph api returned status %d: %s", ports.ErrPublisherAuthExpired, resp.StatusCode, string(body))
+		}
 		return fmt.Errorf("instagram graph api returned status %d: %s", resp.StatusCode, string(body))
 	}
 

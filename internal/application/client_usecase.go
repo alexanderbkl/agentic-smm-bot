@@ -2432,8 +2432,12 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 
 	mediaID, err := publisher.PublishPost(ctx, client, opts)
 	if err != nil {
+		failKey := "post.publish_failed"
+		if errors.Is(err, ports.ErrPublisherAuthExpired) {
+			failKey = "post.publish_token_expired"
+		}
 		return errors.Join(
-			u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_failed")),
+			u.tg.SendMessage(chatID, i18n.T(lang, failKey)),
 			fmt.Errorf("publish post to %s: %w", platform, err),
 		)
 	}

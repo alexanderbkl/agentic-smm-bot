@@ -441,16 +441,49 @@ func (u *BotUseCase) generatePlanSlots(ctx context.Context, chatID int64, p *con
 	return nil
 }
 
+// needsGeneratedMedia reports whether saving the slot requires calling an
+// image/video generation provider (no user-uploaded media covers it).
+func (s *planSlot) needsGeneratedMedia() bool {
+	if s.kind == domain.UsageKindText || s.videoPath != "" {
+		return false
+	}
+	return s.imagePath == "" || s.kind == domain.UsageKindVideo
+}
+
 // savePlan stores every kept, generated slot as a draft scheduled at its slot time.
 func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanState) error {
 	if u.jobs == nil {
 		return u.tg.SendMessage(chatID, i18n.T(p.lang, "post.schedule_not_configured"))
 	}
-	saved, failed := 0, 0
+	if !p.mu.TryLock() {
+		return u.tg.SendMessage(chatID, i18n.T(p.lang, "plan.busy"))
+	}
+	defer p.mu.Unlock()
+	now := time.Now().UTC()
+	toGenerate := 0
+	for i := range p.slots {
+		if sl := &p.slots[i]; sl.generated && sl.keep && sl.at.After(now) && sl.needsGeneratedMedia() {
+			toGenerate++
+		}
+	}
+	if toGenerate > 0 {
+		if err := u.tg.SendMessage(chatID, i18n.T(p.lang, "plan.media_start", toGenerate)); err != nil {
+			return err
+		}
+	}
+	saved, failed, done := 0, 0, 0
 	for i := range p.slots {
 		s := &p.slots[i]
 		if !s.generated || !s.keep || !s.at.After(time.Now().UTC()) {
 			continue
+		}
+		if s.needsGeneratedMedia() {
+			done++
+			key := "plan.media_progress"
+			if s.kind == domain.UsageKindVideo {
+				key = "plan.media_progress_video"
+			}
+			_ = u.tg.SendMessage(chatID, i18n.T(p.lang, key, done, toGenerate))
 		}
 		draft := &domain.PostDraft{
 			ClientID: p.clientID, UserID: p.userID, Caption: s.variation.Caption,

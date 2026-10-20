@@ -16,6 +16,8 @@ Golang boilerplate for a Telegram SMM bot built with hexagonal architecture.
 
 ## Documentation
 
+- [`INSTAGRAM_CONNECTION.md`](./INSTAGRAM_CONNECTION.md) — how to get the Instagram account ID and long-lived token the bot asks for.
+- [`TIKTOK_CONNECTION.md`](./TIKTOK_CONNECTION.md) — what TikTok's `open_id` is, how to obtain it and an access token from your client key/secret, and the remaining backend work (OAuth callback, token refresh).
 - [`ENDPOINTS.md`](./ENDPOINTS.md) — a full reference of every currently implemented Telegram command, menu button, callback action, and wizard step, with their outcomes and nested options.
 - [`API.md`](./API.md) — a full reference of the REST API backing the web frontend (`web/`).
 - [`ROADMAP.md`](./ROADMAP.md) — the planned command map and architecture, showing which items are already implemented and which are still upcoming.

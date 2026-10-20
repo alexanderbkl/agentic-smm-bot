@@ -409,8 +409,21 @@ func (u *BotUseCase) startInstagramWizard(ctx context.Context, chatID int64, tgU
 	}
 
 	u.setInstagramWizard(chatID, &instagramWizardState{clientID: client.ID, lang: lang})
-	prompt := i18n.T(lang, "wizard.instagram.start") + "\n\n" + i18n.T(lang, "wizard.instagram.prompt_account")
-	return u.tg.SendMessage(chatID, prompt)
+
+	guide := i18n.T(lang, "wizard.instagram.start") + "\n\n" +
+		i18n.T(lang, "wizard.instagram.guide", u.contactEmail, u.contactTelegram)
+	if u.contactTelegram != "" {
+		rows := [][]ports.InlineButton{{{
+			Text: i18n.T(lang, "button.contact_developer"),
+			URL:  "https://t.me/" + u.contactTelegram,
+		}}}
+		if err := u.tg.SendMessageWithInlineKeyboard(chatID, guide, rows); err != nil {
+			return err
+		}
+	} else if err := u.tg.SendMessage(chatID, guide); err != nil {
+		return err
+	}
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.instagram.prompt_account"))
 }
 
 // finishInstagramWizard persists the collected Instagram Graph API
@@ -466,9 +479,23 @@ func (u *BotUseCase) startTikTokWizard(ctx context.Context, chatID int64, tgUser
 		return u.replyClientNotFound(chatID, lang, err)
 	}
 
+	if u.tiktokLinker != nil && u.tiktokLinker.Enabled() {
+		rows := [][]ports.InlineButton{{{
+			Text: i18n.T(lang, "button.tiktok_authorize"),
+			URL:  u.tiktokLinker.LinkFor(client.ID, chatID, string(lang)),
+		}}}
+		text := i18n.T(lang, "wizard.tiktok.start") + "\n\n" +
+			i18n.T(lang, "wizard.tiktok.oauth_intro", u.contactEmail, u.contactTelegram)
+		return u.tg.SendMessageWithInlineKeyboard(chatID, text, rows)
+	}
+
 	u.setTikTokWizard(chatID, &tiktokWizardState{clientID: client.ID, lang: lang})
-	prompt := i18n.T(lang, "wizard.tiktok.start") + "\n\n" + i18n.T(lang, "wizard.tiktok.prompt_account")
-	return u.tg.SendMessage(chatID, prompt)
+	intro := i18n.T(lang, "wizard.tiktok.start") + "\n\n" +
+		i18n.T(lang, "wizard.tiktok.manual_intro", u.contactEmail, u.contactTelegram)
+	if err := u.tg.SendMessage(chatID, intro); err != nil {
+		return err
+	}
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.tiktok.prompt_account"))
 }
 
 // finishTikTokWizard persists the collected TikTok Content Posting API

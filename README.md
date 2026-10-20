@@ -11,6 +11,7 @@ Golang boilerplate for a Telegram SMM bot built with hexagonal architecture.
 - SQL seed boilerplate (`database/seeds`)
 - Environment config with `.env` and `.env.example`
 - Multi-language support (English, Spanish, Russian, German) via `internal/infrastructure/i18n`, with each user's language preference stored in the `users.preferred_language` column and switchable at any time via the `/language` command or the "🌐 Language" menu button
+- TikTok publishing via the Content Posting API with an OAuth (Login Kit) connect flow: **🔗 Connect TikTok** sends an authorization link, `cmd/webapi` handles the callback and tokens are refreshed automatically (see `TIKTOK_CONNECTION.md`)
 - Instagram publishing via Meta's Graph API (`internal/adapters/publisher/instagram.go`): connect a client's account/access token with the **🔗 Connect Instagram** button, then publish a saved post's image with **🚀 Publish to Instagram**
 - Web REST API (`cmd/webapi`, `internal/adapters/httpapi`) backing a Next.js web frontend (`web/`): JWT-authenticated, reusing the same business rules (`internal/application/web_usecase.go`) as the Telegram bot. Log in to the web UI via the bot's **🌐 Web UI Login** button/`/weblogin` command, which mints a one-time login link.
 

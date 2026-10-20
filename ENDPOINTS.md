@@ -235,7 +235,9 @@ Publishing to Instagram requires two things: the client must have Instagram Grap
 connected (**🔗 Connect Instagram** on the client menu), and the post draft must have at least one
 attached image or video.
 
-1. **🔗 Connect Instagram** (`client_connect_instagram`) starts a 2-step wizard
+1. **🔗 Connect Instagram** (`client_connect_instagram`) first shows a guide (Meta Graph API/app, required
+   permissions, how to get the account ID and token) with a **💬 Contact developer** button (and email) for
+   getting the account added to the Meta app's authorized list (`CONTACT_EMAIL`/`CONTACT_TELEGRAM`), then starts a 2-step wizard
    (`startInstagramWizard`/`handleInstagramWizardText`) that prompts for the Instagram
    Business/Creator account ID, then the Meta Graph API access token, and persists both via
    `ClientRepository.UpdateInstagramCredentials` (`clients.instagram_account_id` /
@@ -267,11 +269,15 @@ Publishing to TikTok requires the client to have TikTok Content Posting API cred
 (**🔗 Connect TikTok** on the client menu) and the post draft to have an attached **video** (TikTok's
 Content Posting API only accepts video uploads, unlike Instagram which also accepts a still image).
 
-1. **🔗 Connect TikTok** (`client_connect_tiktok`) starts a 2-step wizard
-   (`startTikTokWizard`/`handleTikTokWizardText`) that prompts for the TikTok account's `open_id`,
-   then the long-lived Content Posting API access token, and persists both via
-   `ClientRepository.UpdateTikTokCredentials` (`clients.tiktok_open_id` / `tiktok_access_token` /
-   `tiktok_token_expires_at`). Send `/cancel` at any time to stop, same as the other wizards.
+1. **🔗 Connect TikTok** (`client_connect_tiktok`, `startTikTokWizard`): when `TIKTOK_CLIENT_KEY`,
+   `TIKTOK_CLIENT_SECRET` and `TIKTOK_REDIRECT_URI` are set, the bot explains the steps and sends an
+   **🎵 Authorize with TikTok** URL button (a signed 30-minute `state` binds client + chat). After the
+   user approves, TikTok redirects to `GET /oauth/tiktok/callback` on `cmd/webapi`
+   (`internal/adapters/tiktokoauth`), which exchanges the code, stores `open_id`, access/refresh tokens
+   and expiries (`ClientRepository.UpdateTikTokOAuthTokens`) and messages the chat. Expired access
+   tokens are refreshed automatically before publishing. If OAuth isn't configured, the bot falls back
+   to a 2-step manual wizard (`open_id`, then access token) with an explanation of both values. Send
+   `/cancel` at any time to stop the manual wizard. See `TIKTOK_CONNECTION.md`.
 2. Once a post draft has a video attached, its listing (`client_posts`) also shows a
    **🚀 Publish to TikTok** (`post_publish_tiktok`) button alongside **🚀 Publish to Instagram**.
 3. Tapping **🚀 Publish to TikTok** (`publishPostDraft` with `platform=tiktok`) checks the post

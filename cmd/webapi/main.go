@@ -23,9 +23,11 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/publisher"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/storage"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/telegram"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/tiktokoauth"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/video"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/config"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
@@ -68,9 +70,18 @@ func main() {
 		objectStorage = s3Storage
 	}
 
+	tiktokOAuth := tiktokoauth.NewService(tiktokoauth.Config{
+		ClientKey:    cfg.TikTokClientKey,
+		ClientSecret: cfg.TikTokClientSecret,
+		RedirectURI:  cfg.TikTokRedirectURI,
+		StateSecret:  cfg.TikTokStateSecret,
+	}, postgres.NewClientRepository(db))
+	tiktokPublisher := publisher.NewTikTokAdapter()
+	tiktokPublisher.SetTokenRefresher(tiktokOAuth)
+
 	publishers := map[string]ports.SocialPublisher{
 		ports.PublisherInstagram: publisher.NewInstagramAdapter(cfg.InstagramAPIVersion),
-		ports.PublisherTikTok:    publisher.NewTikTokAdapter(),
+		ports.PublisherTikTok:    tiktokPublisher,
 	}
 
 	// tg is optional here: it only enables scheduled-post completion
@@ -132,9 +143,28 @@ func main() {
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret)
 	server := httpapi.NewServer(webUseCase, tokens, cfg.WebAPICORSOrigin)
 
+	rootMux := http.NewServeMux()
+	if tiktokOAuth.Enabled() {
+		rootMux.Handle("GET /oauth/tiktok/callback", tiktokOAuth.CallbackHandler(func(st tiktokoauth.State, success bool) {
+			if tg == nil {
+				return
+			}
+			key := "client.tiktok_oauth_failed"
+			if success {
+				key = "client.tiktok_oauth_success"
+			}
+			if err := tg.SendMessage(st.ChatID, i18n.T(i18n.Normalize(st.Lang), key)); err != nil {
+				log.Printf("tiktok oauth notify failed: %v", err)
+			}
+		}))
+	} else {
+		log.Printf("TikTok OAuth callback disabled: set TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET and TIKTOK_REDIRECT_URI")
+	}
+	rootMux.Handle("/", server.Handler())
+
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.WebAPIPort,
-		Handler:           server.Handler(),
+		Handler:           rootMux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

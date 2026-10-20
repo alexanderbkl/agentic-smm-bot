@@ -1,13 +1,34 @@
 # Connecting a TikTok account
 
-The bot's **Connect TikTok** wizard asks for two values per client:
+The bot connects TikTok through **TikTok Login Kit (OAuth 2.0)**. The user never types IDs or tokens: in Telegram, **client → 🔗 Connect TikTok** sends an *Authorize with TikTok* button. After the account owner approves, TikTok redirects to the backend callback, which stores the account's **`open_id`** (TikTok's unique per-app ID for the user — not the @username), the access token (24 h) and refresh token (~365 days). Access tokens are refreshed automatically before publishing, and the Telegram chat is notified when the connection succeeds or fails.
 
-1. **`open_id`** – TikTok's unique, per-app identifier for a TikTok user. It is *not* the @username. You get it when the user authorizes **your app** via OAuth (it is returned together with the access token).
-2. **Access token** – an OAuth `user access token` with the `video.publish` (and/or `video.upload`) scope. It is valid for 24 hours and can be refreshed with a refresh token (valid ~365 days).
+Your **client key** and **client secret** are app credentials used only by the backend.
 
-Your **client key** and **client secret** (TikTok developer portal → your app) are *app* credentials. They are used to obtain the two values above; they are never typed into the bot.
+## Backend setup (implemented)
 
-## Manual flow (works today, no backend changes)
+1. In [developers.tiktok.com](https://developers.tiktok.com) → your app, add **Login Kit** and **Content Posting API** (enable scopes `user.info.basic`, `video.publish`).
+2. Register a **Redirect URI** that points to `cmd/webapi`'s callback, e.g. `https://api.example.com/oauth/tiktok/callback` (must be public HTTPS and match exactly).
+3. Set in `.env` (both `cmd/bot` and `cmd/webapi` read these):
+   ```
+   TIKTOK_CLIENT_KEY=...
+   TIKTOK_CLIENT_SECRET=...
+   TIKTOK_REDIRECT_URI=https://api.example.com/oauth/tiktok/callback
+   TIKTOK_STATE_SECRET=...   # optional, defaults to JWT_SECRET
+   ```
+   `cmd/webapi` must be running and reachable at that URL, and should have `TELEGRAM_BOT_TOKEN` set so it can message the user.
+4. Apply the migration: `make migration-up` (adds `tiktok_refresh_token` and `tiktok_refresh_token_expires_at` to `clients`).
+5. While the app is **unaudited**, add each TikTok account as a *target user* (Sandbox) in the developer portal, and note posts are forced private (`SELF_ONLY`). The Meta/TikTok contact details shown in the bot come from `CONTACT_EMAIL` / `CONTACT_TELEGRAM`.
+6. If any of the three `TIKTOK_*` settings is missing, the bot falls back to the manual flow below (with an explanatory message).
+
+How it works in code: `internal/adapters/tiktokoauth` (signed, 30-minute `state` binding client + chat; code exchange; refresh), wired in `cmd/webapi/main.go` (`GET /oauth/tiktok/callback`) and `cmd/bot/main.go`; `internal/adapters/publisher/tiktok.go` refreshes tokens before posting.
+
+## Remaining (not code)
+
+- [ ] **Domain/URL verification**: publishing uses `PULL_FROM_URL`, so verify the domain/URL prefix of your media host (S3/CDN) in the TikTok portal → Content Posting API → URL properties.
+- [ ] **App audit**: submit for TikTok audit; until then posts are private only. After approval, consider making the privacy level configurable (`/post/publish/creator_info/query/`).
+- [ ] Optional: Telegram notice when a refresh token itself expires (~365 days); users then just tap Connect TikTok again.
+
+## Manual flow (fallback / debugging)
 
 1. In [developers.tiktok.com](https://developers.tiktok.com) → your app → add the **Login Kit** and **Content Posting API** products, and enable the `user.info.basic` and `video.publish` scopes. Add a **Redirect URI** (any HTTPS URL you control, e.g. a page that just shows the `code` query param).
 2. While the app is unaudited, add the client's TikTok account under **Sandbox → Target Users** (or the app's test users). Unaudited apps can only post with `privacy_level=SELF_ONLY` (private) – which is what the adapter currently sends.
@@ -25,18 +46,5 @@ Your **client key** and **client secret** (TikTok developer portal → your app)
    The response contains `open_id`, `access_token`, `refresh_token`, `expires_in`.
 6. In the bot: client → connect TikTok → send `open_id`, then `access_token`.
 
-The access token lasts only 24 h, so manual use is for testing. For real use, implement the backend work below.
+Manually entered tokens expire after 24 h and are not refreshed, so use this only for testing.
 
-## What is left to configure on the backend (to delegate to a coding agent)
-
-Current state: `internal/adapters/publisher/tiktok.go` publishes videos (PULL_FROM_URL) using the stored `tiktok_open_id` / `tiktok_access_token`. Nothing else exists: no OAuth, no callback, no refresh, and the client key/secret are not read anywhere.
-
-TODO:
-
-- [ ] **Config**: add `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_REDIRECT_URI` to `internal/infrastructure` config and `.env.example`.
-- [ ] **OAuth callback endpoint** in `cmd/webapi` (e.g. `GET /oauth/tiktok/callback`, public HTTPS, must exactly match the Redirect URI registered in TikTok): validate a signed/random `state` that maps to the client ID, exchange `code` at `https://open.tiktokapis.com/v2/oauth/token/`, then store `open_id`, access token, expiry via `ClientRepository.UpdateTikTokCredentials`.
-- [ ] **Bot flow**: make **Connect TikTok** send the user an authorization link (with `state`) instead of asking for `open_id`/token by hand; notify the chat on success.
-- [ ] **Refresh tokens**: add a `tiktok_refresh_token` column (migration + `make gen`), and refresh the access token (`grant_type=refresh_token`) when expired or on an auth error before publishing.
-- [ ] **Domain verification / URL ownership**: because publishing uses PULL_FROM_URL, verify the domain/URL prefix of the media host (S3/CDN) in TikTok developer portal → Content Posting API → URL properties.
-- [ ] **App audit**: submit the app for TikTok audit; until then posts are forced private (`SELF_ONLY`). After approval, let the privacy level be configurable (query `/post/publish/creator_info/query/` for allowed options).
-- [ ] Update `ENDPOINTS.md`, `API.md`, and tests accordingly.

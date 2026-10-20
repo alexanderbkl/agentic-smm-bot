@@ -42,8 +42,14 @@ type Client struct {
 	// TikTokTokenExpiresAt records when TikTokAccessToken expires, if
 	// known, so callers can warn/refresh ahead of expiry.
 	TikTokTokenExpiresAt *time.Time
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	// TikTokRefreshToken is the OAuth refresh token (valid ~365 days) used
+	// to mint a new TikTokAccessToken once it expires. Nil for credentials
+	// entered manually.
+	TikTokRefreshToken *string
+	// TikTokRefreshTokenExpiresAt records when TikTokRefreshToken expires.
+	TikTokRefreshTokenExpiresAt *time.Time
+	CreatedAt                   time.Time
+	UpdatedAt                   time.Time
 }
 
 // HasInstagramCredentials reports whether the client has both an Instagram
@@ -60,4 +66,13 @@ func (c Client) HasInstagramCredentials() bool {
 func (c Client) HasTikTokCredentials() bool {
 	return c.TikTokOpenID != nil && *c.TikTokOpenID != "" &&
 		c.TikTokAccessToken != nil && *c.TikTokAccessToken != ""
+}
+
+// TikTokTokens is the result of a TikTok OAuth token exchange or refresh.
+type TikTokTokens struct {
+	OpenID                string
+	AccessToken           string
+	AccessTokenExpiresAt  time.Time
+	RefreshToken          string
+	RefreshTokenExpiresAt time.Time
 }

@@ -14,23 +14,25 @@ const TableNameClient = "clients"
 
 // Client mapped from table <clients>
 type Client struct {
-	ID                      int64          `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
-	UserID                  int64          `gorm:"column:user_id;not null" json:"user_id"`
-	Name                    string         `gorm:"column:name;not null" json:"name"`
-	Material                string         `gorm:"column:material;not null" json:"material"`
-	Goals                   string         `gorm:"column:goals;not null" json:"goals"`
-	Platform                string         `gorm:"column:platform;not null" json:"platform"`
-	Language                string         `gorm:"column:language;not null" json:"language"`
-	Status                  string         `gorm:"column:status;not null;default:active" json:"status"`
-	CreatedAt               time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
-	UpdatedAt               time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
-	DeletedAt               gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
-	InstagramAccountID      *string        `gorm:"column:instagram_account_id" json:"instagram_account_id"`
-	InstagramAccessToken    *string        `gorm:"column:instagram_access_token" json:"instagram_access_token"`
-	InstagramTokenExpiresAt *time.Time     `gorm:"column:instagram_token_expires_at" json:"instagram_token_expires_at"`
-	TikTokOpenID            *string        `gorm:"column:tiktok_open_id" json:"tiktok_open_id"`
-	TikTokAccessToken       *string        `gorm:"column:tiktok_access_token" json:"tiktok_access_token"`
-	TikTokTokenExpiresAt    *time.Time     `gorm:"column:tiktok_token_expires_at" json:"tiktok_token_expires_at"`
+	ID                          int64          `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
+	UserID                      int64          `gorm:"column:user_id;not null" json:"user_id"`
+	Name                        string         `gorm:"column:name;not null" json:"name"`
+	Material                    string         `gorm:"column:material;not null" json:"material"`
+	Goals                       string         `gorm:"column:goals;not null" json:"goals"`
+	Platform                    string         `gorm:"column:platform;not null" json:"platform"`
+	Language                    string         `gorm:"column:language;not null" json:"language"`
+	Status                      string         `gorm:"column:status;not null;default:active" json:"status"`
+	CreatedAt                   time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	UpdatedAt                   time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	DeletedAt                   gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
+	InstagramAccountID          *string        `gorm:"column:instagram_account_id" json:"instagram_account_id"`
+	InstagramAccessToken        *string        `gorm:"column:instagram_access_token" json:"instagram_access_token"`
+	InstagramTokenExpiresAt     *time.Time     `gorm:"column:instagram_token_expires_at" json:"instagram_token_expires_at"`
+	TikTokOpenID                *string        `gorm:"column:tiktok_open_id" json:"tiktok_open_id"`
+	TikTokAccessToken           *string        `gorm:"column:tiktok_access_token" json:"tiktok_access_token"`
+	TikTokTokenExpiresAt        *time.Time     `gorm:"column:tiktok_token_expires_at" json:"tiktok_token_expires_at"`
+	TikTokRefreshToken          *string        `gorm:"column:tiktok_refresh_token" json:"tiktok_refresh_token"`
+	TikTokRefreshTokenExpiresAt *time.Time     `gorm:"column:tiktok_refresh_token_expires_at" json:"tiktok_refresh_token_expires_at"`
 }
 
 // TableName Client's table name

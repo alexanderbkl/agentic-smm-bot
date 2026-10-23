@@ -30,6 +30,11 @@ type clientDTO struct {
 	Language  string    `json:"language"`
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
+
+	InstagramConnected        bool       `json:"instagram_connected"`
+	TikTokConnected           bool       `json:"tiktok_connected"`
+	TikTokTokenExpiresAt      *time.Time `json:"tiktok_token_expires_at,omitempty"`
+	TikTokRefreshTokenExpires *time.Time `json:"tiktok_refresh_token_expires_at,omitempty"`
 }
 
 func toClientDTO(c domain.Client) clientDTO {
@@ -42,6 +47,11 @@ func toClientDTO(c domain.Client) clientDTO {
 		Language:  c.Language,
 		Status:    c.Status,
 		CreatedAt: c.CreatedAt,
+
+		InstagramConnected:        c.HasInstagramCredentials(),
+		TikTokConnected:           c.HasTikTokCredentials(),
+		TikTokTokenExpiresAt:      c.TikTokTokenExpiresAt,
+		TikTokRefreshTokenExpires: c.TikTokRefreshTokenExpiresAt,
 	}
 }
 

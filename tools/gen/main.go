@@ -132,7 +132,7 @@ func nullableInstagramFields(f gen.Field) gen.Field {
 	case "instagram_account_id", "instagram_access_token",
 		"tiktok_open_id", "tiktok_access_token", "tiktok_refresh_token":
 		f.Type = "*string"
-	case "instagram_token_expires_at", "tiktok_token_expires_at", "tiktok_refresh_token_expires_at":
+	case "instagram_token_expires_at", "tiktok_token_expires_at", "tiktok_refresh_token_expires_at", "tiktok_expiry_notified_at":
 		f.Type = "*time.Time"
 	}
 	return f

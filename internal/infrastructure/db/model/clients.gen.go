@@ -31,6 +31,7 @@ type Client struct {
 	TikTokOpenID                *string        `gorm:"column:tiktok_open_id" json:"tiktok_open_id"`
 	TikTokAccessToken           *string        `gorm:"column:tiktok_access_token" json:"tiktok_access_token"`
 	TikTokTokenExpiresAt        *time.Time     `gorm:"column:tiktok_token_expires_at" json:"tiktok_token_expires_at"`
+	TikTokExpiryNotifiedAt      *time.Time     `gorm:"column:tiktok_expiry_notified_at" json:"tiktok_expiry_notified_at"`
 	TikTokRefreshToken          *string        `gorm:"column:tiktok_refresh_token" json:"tiktok_refresh_token"`
 	TikTokRefreshTokenExpiresAt *time.Time     `gorm:"column:tiktok_refresh_token_expires_at" json:"tiktok_refresh_token_expires_at"`
 }

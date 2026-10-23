@@ -166,6 +166,7 @@ func (r *ClientRepository) UpdateTikTokOAuthTokens(ctx context.Context, id int64
 		c.TikTokTokenExpiresAt.Value(tokens.AccessTokenExpiresAt),
 		c.TikTokRefreshToken.Value(tokens.RefreshToken),
 		c.TikTokRefreshTokenExpiresAt.Value(tokens.RefreshTokenExpiresAt),
+		c.TikTokExpiryNotifiedAt.Null(),
 	}
 
 	result, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(assigns...)
@@ -176,6 +177,35 @@ func (r *ClientRepository) UpdateTikTokOAuthTokens(ctx context.Context, id int64
 		return domain.ErrClientNotFound
 	}
 
+	return nil
+}
+
+// ListTikTokRefreshExpiring returns clients with an OAuth refresh token
+// that expires at or before the given time and whose owner hasn't been
+// notified yet.
+func (r *ClientRepository) ListTikTokRefreshExpiring(ctx context.Context, before time.Time) ([]domain.Client, error) {
+	c := r.q.Client
+	rows, err := c.WithContext(ctx).
+		Where(c.TikTokRefreshToken.IsNotNull(), c.TikTokRefreshTokenExpiresAt.Lte(before), c.TikTokExpiryNotifiedAt.IsNull()).
+		Find()
+	if err != nil {
+		return nil, fmt.Errorf("list tiktok refresh expiring clients: %w", err)
+	}
+	out := make([]domain.Client, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, *toDomainClient(m))
+	}
+	return out, nil
+}
+
+// MarkTikTokExpiryNotified records that the owner was warned about the
+// client's TikTok refresh token expiry.
+func (r *ClientRepository) MarkTikTokExpiryNotified(ctx context.Context, id int64, at time.Time) error {
+	c := r.q.Client
+	_, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(c.TikTokExpiryNotifiedAt.Value(at))
+	if err != nil {
+		return fmt.Errorf("mark tiktok expiry notified: %w", err)
+	}
 	return nil
 }
 

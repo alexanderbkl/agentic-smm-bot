@@ -135,6 +135,14 @@ func main() {
 	)
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetTikTokOAuth(tiktokOAuth)
+	if tiktokOAuth.Enabled() {
+		notifier := &tiktokoauth.ExpiryNotifier{
+			Store: postgres.NewClientRepository(db),
+			Users: postgres.NewUserRepository(db),
+			TG:    tg,
+		}
+		go notifier.Run(context.Background())
+	}
 	useCase.SetContact(cfg.ContactEmail, cfg.ContactTelegram)
 	useCase.SetUsageRepository(postgres.NewUsageRepository(db))
 	useCase.SetReferralRepository(postgres.NewReferralRepository(db), tg.BotUsername())

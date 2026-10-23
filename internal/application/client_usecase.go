@@ -2699,7 +2699,32 @@ func currentFieldValue(client domain.Client, field clientWizardField) string {
 
 func formatClientProfile(lang i18n.Language, c domain.Client) string {
 	return i18n.T(lang, "client.profile",
-		c.Name, orDash(c.Material), orDash(c.Goals), orDash(c.Platform), orDash(c.Language), c.Status)
+		c.Name, orDash(c.Material), orDash(c.Goals), orDash(c.Platform), orDash(c.Language), c.Status) +
+		i18n.T(lang, "client.profile_connections", instagramStatus(lang, c), tiktokStatus(lang, c))
+}
+
+func instagramStatus(lang i18n.Language, c domain.Client) string {
+	if c.HasInstagramCredentials() {
+		return i18n.T(lang, "client.connection_connected")
+	}
+	return i18n.T(lang, "client.connection_none")
+}
+
+// tiktokStatus describes the TikTok connection, including when the access
+// token (and, for OAuth connections, the refresh token) expires.
+func tiktokStatus(lang i18n.Language, c domain.Client) string {
+	if !c.HasTikTokCredentials() {
+		return i18n.T(lang, "client.connection_none")
+	}
+	const layout = "2006-01-02 15:04 UTC"
+	if c.TikTokTokenExpiresAt == nil {
+		return i18n.T(lang, "client.tiktok_status_noexpiry")
+	}
+	access := c.TikTokTokenExpiresAt.UTC().Format(layout)
+	if c.TikTokRefreshToken != nil && *c.TikTokRefreshToken != "" && c.TikTokRefreshTokenExpiresAt != nil {
+		return i18n.T(lang, "client.tiktok_status", access, c.TikTokRefreshTokenExpiresAt.UTC().Format("2006-01-02"))
+	}
+	return i18n.T(lang, "client.tiktok_status_manual", access)
 }
 
 // FormatImageModelName turns an IMAGE_MODEL id into a user-facing label,

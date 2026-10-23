@@ -26,7 +26,9 @@ How it works in code: `internal/adapters/tiktokoauth` (signed, 30-minute `state`
 
 - [ ] **Domain/URL verification**: publishing uses `PULL_FROM_URL`, so verify the domain/URL prefix of your media host (S3/CDN) in the TikTok portal → Content Posting API → URL properties.
 - [ ] **App audit**: submit for TikTok audit; until then posts are private only. After approval, consider making the privacy level configurable (`/post/publish/creator_info/query/`).
-- [ ] Optional: Telegram notice when a refresh token itself expires (~365 days); users then just tap Connect TikTok again.
+- [x] Telegram notice when a refresh token itself expires (~365 days): `tiktokoauth.ExpiryNotifier` (runs in `cmd/bot`, every 6 h) warns 7 days ahead and once more when expired; users just tap Connect TikTok again. Needs migration `000027`.
+- Expiry is visible in the bot's client profile and in the web API (`tiktok_token_expires_at`, `tiktok_refresh_token_expires_at` on `/api/v1/clients`).
+- TikTok audit URLs: Terms of Service `https://<web-ui-host>/terms`, Privacy Policy `https://<web-ui-host>/privacy` (public pages in `web/`).
 
 ## Manual flow (fallback / debugging)
 

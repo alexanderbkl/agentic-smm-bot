@@ -23,6 +23,10 @@ export type Client = {
   platform: string;
   language: string;
   created_at: string;
+  instagram_connected?: boolean;
+  tiktok_connected?: boolean;
+  tiktok_token_expires_at?: string;
+  tiktok_refresh_token_expires_at?: string;
   [key: string]: unknown;
 };
 

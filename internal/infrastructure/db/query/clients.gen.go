@@ -42,6 +42,7 @@ func newClient(db *gorm.DB, opts ...gen.DOOption) client {
 	_client.TikTokOpenID = field.NewString(tableName, "tiktok_open_id")
 	_client.TikTokAccessToken = field.NewString(tableName, "tiktok_access_token")
 	_client.TikTokTokenExpiresAt = field.NewTime(tableName, "tiktok_token_expires_at")
+	_client.TikTokExpiryNotifiedAt = field.NewTime(tableName, "tiktok_expiry_notified_at")
 	_client.TikTokRefreshToken = field.NewString(tableName, "tiktok_refresh_token")
 	_client.TikTokRefreshTokenExpiresAt = field.NewTime(tableName, "tiktok_refresh_token_expires_at")
 
@@ -71,6 +72,7 @@ type client struct {
 	TikTokOpenID                field.String
 	TikTokAccessToken           field.String
 	TikTokTokenExpiresAt        field.Time
+	TikTokExpiryNotifiedAt      field.Time
 	TikTokRefreshToken          field.String
 	TikTokRefreshTokenExpiresAt field.Time
 
@@ -106,6 +108,7 @@ func (c *client) updateTableName(table string) *client {
 	c.TikTokOpenID = field.NewString(table, "tiktok_open_id")
 	c.TikTokAccessToken = field.NewString(table, "tiktok_access_token")
 	c.TikTokTokenExpiresAt = field.NewTime(table, "tiktok_token_expires_at")
+	c.TikTokExpiryNotifiedAt = field.NewTime(table, "tiktok_expiry_notified_at")
 	c.TikTokRefreshToken = field.NewString(table, "tiktok_refresh_token")
 	c.TikTokRefreshTokenExpiresAt = field.NewTime(table, "tiktok_refresh_token_expires_at")
 
@@ -150,6 +153,7 @@ func (c *client) fillFieldMap() {
 	c.fieldMap["tiktok_open_id"] = c.TikTokOpenID
 	c.fieldMap["tiktok_access_token"] = c.TikTokAccessToken
 	c.fieldMap["tiktok_token_expires_at"] = c.TikTokTokenExpiresAt
+	c.fieldMap["tiktok_expiry_notified_at"] = c.TikTokExpiryNotifiedAt
 	c.fieldMap["tiktok_refresh_token"] = c.TikTokRefreshToken
 	c.fieldMap["tiktok_refresh_token_expires_at"] = c.TikTokRefreshTokenExpiresAt
 }

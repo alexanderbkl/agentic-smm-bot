@@ -45,6 +45,22 @@ type Config struct {
 
 	InstagramAPIVersion string
 
+	// TikTok Login Kit / Content Posting API app credentials, from the
+	// TikTok developer portal. TikTokRedirectURI must exactly match a
+	// Redirect URI registered for the app and point at cmd/webapi's
+	// /oauth/tiktok/callback (e.g. https://api.example.com/oauth/tiktok/callback).
+	TikTokClientKey    string
+	TikTokClientSecret string
+	TikTokRedirectURI  string
+	// TikTokStateSecret signs the OAuth state parameter; defaults to
+	// JWTSecret when unset.
+	TikTokStateSecret string
+
+	// ContactEmail and ContactTelegram tell users how to reach the
+	// developer, e.g. to be added as testers of the Meta app.
+	ContactEmail    string
+	ContactTelegram string
+
 	S3Bucket        string
 	S3Region        string
 	S3Endpoint      string
@@ -117,6 +133,14 @@ func Load() Config {
 		VideosStorageDir: getenv("VIDEOS_STORAGE_DIR", "../videos"),
 
 		InstagramAPIVersion: getenv("INSTAGRAM_API_VERSION", "v19.0"),
+
+		TikTokClientKey:    getenv("TIKTOK_CLIENT_KEY", ""),
+		TikTokClientSecret: getenv("TIKTOK_CLIENT_SECRET", ""),
+		TikTokRedirectURI:  getenv("TIKTOK_REDIRECT_URI", ""),
+		TikTokStateSecret:  getenv("TIKTOK_STATE_SECRET", getenv("JWT_SECRET", "")),
+
+		ContactEmail:    getenv("CONTACT_EMAIL", "asederado@gmail.com"),
+		ContactTelegram: getenv("CONTACT_TELEGRAM", "codingtheworldonelineatatime"),
 
 		S3Bucket:        getenv("S3_BUCKET", ""),
 		S3Region:        getenv("S3_REGION", ""),

@@ -409,8 +409,21 @@ func (u *BotUseCase) startInstagramWizard(ctx context.Context, chatID int64, tgU
 	}
 
 	u.setInstagramWizard(chatID, &instagramWizardState{clientID: client.ID, lang: lang})
-	prompt := i18n.T(lang, "wizard.instagram.start") + "\n\n" + i18n.T(lang, "wizard.instagram.prompt_account")
-	return u.tg.SendMessage(chatID, prompt)
+
+	guide := i18n.T(lang, "wizard.instagram.start") + "\n\n" +
+		i18n.T(lang, "wizard.instagram.guide", u.contactEmail, u.contactTelegram)
+	if u.contactTelegram != "" {
+		rows := [][]ports.InlineButton{{{
+			Text: i18n.T(lang, "button.contact_developer"),
+			URL:  "https://t.me/" + u.contactTelegram,
+		}}}
+		if err := u.tg.SendMessageWithInlineKeyboard(chatID, guide, rows); err != nil {
+			return err
+		}
+	} else if err := u.tg.SendMessage(chatID, guide); err != nil {
+		return err
+	}
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.instagram.prompt_account"))
 }
 
 // finishInstagramWizard persists the collected Instagram Graph API
@@ -466,9 +479,23 @@ func (u *BotUseCase) startTikTokWizard(ctx context.Context, chatID int64, tgUser
 		return u.replyClientNotFound(chatID, lang, err)
 	}
 
+	if u.tiktokLinker != nil && u.tiktokLinker.Enabled() {
+		rows := [][]ports.InlineButton{{{
+			Text: i18n.T(lang, "button.tiktok_authorize"),
+			URL:  u.tiktokLinker.LinkFor(client.ID, chatID, string(lang)),
+		}}}
+		text := i18n.T(lang, "wizard.tiktok.start") + "\n\n" +
+			i18n.T(lang, "wizard.tiktok.oauth_intro", u.contactEmail, u.contactTelegram)
+		return u.tg.SendMessageWithInlineKeyboard(chatID, text, rows)
+	}
+
 	u.setTikTokWizard(chatID, &tiktokWizardState{clientID: client.ID, lang: lang})
-	prompt := i18n.T(lang, "wizard.tiktok.start") + "\n\n" + i18n.T(lang, "wizard.tiktok.prompt_account")
-	return u.tg.SendMessage(chatID, prompt)
+	intro := i18n.T(lang, "wizard.tiktok.start") + "\n\n" +
+		i18n.T(lang, "wizard.tiktok.manual_intro", u.contactEmail, u.contactTelegram)
+	if err := u.tg.SendMessage(chatID, intro); err != nil {
+		return err
+	}
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.tiktok.prompt_account"))
 }
 
 // finishTikTokWizard persists the collected TikTok Content Posting API
@@ -2672,7 +2699,32 @@ func currentFieldValue(client domain.Client, field clientWizardField) string {
 
 func formatClientProfile(lang i18n.Language, c domain.Client) string {
 	return i18n.T(lang, "client.profile",
-		c.Name, orDash(c.Material), orDash(c.Goals), orDash(c.Platform), orDash(c.Language), c.Status)
+		c.Name, orDash(c.Material), orDash(c.Goals), orDash(c.Platform), orDash(c.Language), c.Status) +
+		i18n.T(lang, "client.profile_connections", instagramStatus(lang, c), tiktokStatus(lang, c))
+}
+
+func instagramStatus(lang i18n.Language, c domain.Client) string {
+	if c.HasInstagramCredentials() {
+		return i18n.T(lang, "client.connection_connected")
+	}
+	return i18n.T(lang, "client.connection_none")
+}
+
+// tiktokStatus describes the TikTok connection, including when the access
+// token (and, for OAuth connections, the refresh token) expires.
+func tiktokStatus(lang i18n.Language, c domain.Client) string {
+	if !c.HasTikTokCredentials() {
+		return i18n.T(lang, "client.connection_none")
+	}
+	const layout = "2006-01-02 15:04 UTC"
+	if c.TikTokTokenExpiresAt == nil {
+		return i18n.T(lang, "client.tiktok_status_noexpiry")
+	}
+	access := c.TikTokTokenExpiresAt.UTC().Format(layout)
+	if c.TikTokRefreshToken != nil && *c.TikTokRefreshToken != "" && c.TikTokRefreshTokenExpiresAt != nil {
+		return i18n.T(lang, "client.tiktok_status", access, c.TikTokRefreshTokenExpiresAt.UTC().Format("2006-01-02"))
+	}
+	return i18n.T(lang, "client.tiktok_status_manual", access)
 }
 
 // FormatImageModelName turns an IMAGE_MODEL id into a user-facing label,

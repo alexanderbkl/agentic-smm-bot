@@ -132,6 +132,10 @@ func (r *ClientRepository) UpdateTikTokCredentials(ctx context.Context, id int64
 	assigns := []field.AssignExpr{
 		c.TikTokOpenID.Value(openID),
 		c.TikTokAccessToken.Value(accessToken),
+		// Manually entered credentials have no refresh token; clear any
+		// previous OAuth one so it can't overwrite the new credentials.
+		c.TikTokRefreshToken.Null(),
+		c.TikTokRefreshTokenExpiresAt.Null(),
 	}
 	if expiresAt != nil {
 		assigns = append(assigns, c.TikTokTokenExpiresAt.Value(*expiresAt))
@@ -150,23 +154,80 @@ func (r *ClientRepository) UpdateTikTokCredentials(ctx context.Context, id int64
 	return nil
 }
 
+// UpdateTikTokOAuthTokens persists the result of a TikTok OAuth
+// authorization-code exchange or token refresh: the account's open_id,
+// the short-lived access token and its expiry, and the long-lived refresh
+// token and its expiry.
+func (r *ClientRepository) UpdateTikTokOAuthTokens(ctx context.Context, id int64, tokens domain.TikTokTokens) error {
+	c := r.q.Client
+	assigns := []field.AssignExpr{
+		c.TikTokOpenID.Value(tokens.OpenID),
+		c.TikTokAccessToken.Value(tokens.AccessToken),
+		c.TikTokTokenExpiresAt.Value(tokens.AccessTokenExpiresAt),
+		c.TikTokRefreshToken.Value(tokens.RefreshToken),
+		c.TikTokRefreshTokenExpiresAt.Value(tokens.RefreshTokenExpiresAt),
+		c.TikTokExpiryNotifiedAt.Null(),
+	}
+
+	result, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(assigns...)
+	if err != nil {
+		return fmt.Errorf("update client tiktok oauth tokens: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrClientNotFound
+	}
+
+	return nil
+}
+
+// ListTikTokRefreshExpiring returns clients with an OAuth refresh token
+// that expires at or before the given time and whose owner hasn't been
+// notified yet.
+func (r *ClientRepository) ListTikTokRefreshExpiring(ctx context.Context, before time.Time) ([]domain.Client, error) {
+	c := r.q.Client
+	rows, err := c.WithContext(ctx).
+		Where(c.TikTokRefreshToken.IsNotNull(), c.TikTokRefreshTokenExpiresAt.Lte(before), c.TikTokExpiryNotifiedAt.IsNull()).
+		Find()
+	if err != nil {
+		return nil, fmt.Errorf("list tiktok refresh expiring clients: %w", err)
+	}
+	out := make([]domain.Client, 0, len(rows))
+	for _, m := range rows {
+		out = append(out, *toDomainClient(m))
+	}
+	return out, nil
+}
+
+// MarkTikTokExpiryNotified records that the owner was warned about the
+// client's TikTok refresh token expiry.
+func (r *ClientRepository) MarkTikTokExpiryNotified(ctx context.Context, id int64, at time.Time) error {
+	c := r.q.Client
+	_, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(c.TikTokExpiryNotifiedAt.Value(at))
+	if err != nil {
+		return fmt.Errorf("mark tiktok expiry notified: %w", err)
+	}
+	return nil
+}
+
 func toDomainClient(m *model.Client) *domain.Client {
 	return &domain.Client{
-		ID:                      m.ID,
-		UserID:                  m.UserID,
-		Name:                    m.Name,
-		Material:                m.Material,
-		Goals:                   m.Goals,
-		Platform:                m.Platform,
-		Language:                m.Language,
-		Status:                  m.Status,
-		InstagramAccountID:      m.InstagramAccountID,
-		InstagramAccessToken:    m.InstagramAccessToken,
-		InstagramTokenExpiresAt: m.InstagramTokenExpiresAt,
-		TikTokOpenID:            m.TikTokOpenID,
-		TikTokAccessToken:       m.TikTokAccessToken,
-		TikTokTokenExpiresAt:    m.TikTokTokenExpiresAt,
-		CreatedAt:               m.CreatedAt,
-		UpdatedAt:               m.UpdatedAt,
+		ID:                          m.ID,
+		UserID:                      m.UserID,
+		Name:                        m.Name,
+		Material:                    m.Material,
+		Goals:                       m.Goals,
+		Platform:                    m.Platform,
+		Language:                    m.Language,
+		Status:                      m.Status,
+		InstagramAccountID:          m.InstagramAccountID,
+		InstagramAccessToken:        m.InstagramAccessToken,
+		InstagramTokenExpiresAt:     m.InstagramTokenExpiresAt,
+		TikTokOpenID:                m.TikTokOpenID,
+		TikTokAccessToken:           m.TikTokAccessToken,
+		TikTokTokenExpiresAt:        m.TikTokTokenExpiresAt,
+		TikTokRefreshToken:          m.TikTokRefreshToken,
+		TikTokRefreshTokenExpiresAt: m.TikTokRefreshTokenExpiresAt,
+		CreatedAt:                   m.CreatedAt,
+		UpdatedAt:                   m.UpdatedAt,
 	}
 }

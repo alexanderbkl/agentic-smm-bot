@@ -46,6 +46,19 @@ const (
 type TikTokAdapter struct {
 	httpClient *http.Client
 	baseURL    string
+	refresher  TikTokTokenRefresher
+}
+
+// TikTokTokenRefresher renews a client's expired TikTok access token (and
+// persists it), updating the passed client in place. Optional.
+type TikTokTokenRefresher interface {
+	RefreshClient(ctx context.Context, client *domain.Client) error
+}
+
+// SetTokenRefresher enables automatic access-token refresh before
+// publishing.
+func (a *TikTokAdapter) SetTokenRefresher(r TikTokTokenRefresher) {
+	a.refresher = r
 }
 
 // NewTikTokAdapter builds a TikTokAdapter.
@@ -68,6 +81,11 @@ func (a *TikTokAdapter) PublishPost(ctx context.Context, client *domain.Client, 
 		return "", fmt.Errorf("tiktok publishing requires a video URL: TikTok's Content Posting API is video-only")
 	}
 
+	if a.refresher != nil {
+		if err := a.refresher.RefreshClient(ctx, client); err != nil {
+			return "", fmt.Errorf("failed to refresh tiktok access token: %w", err)
+		}
+	}
 	accessToken := *client.TikTokAccessToken
 
 	publishID, err := a.initVideoPost(ctx, accessToken, opts)

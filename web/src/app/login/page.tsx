@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { LoaderCircle, LogIn } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { useToast } from "@/contexts/toast-context";
 import { ApiError, publicApiFetch } from "@/lib/api";
+import { BOT_URL, BOT_USERNAME } from "@/lib/public-routes";
 import type { AuthExchangeResponse } from "@/types/api";
 
 export default function LoginPage() {
@@ -69,6 +71,21 @@ export default function LoginPage() {
           Use the Telegram bot&apos;s <span className="font-medium text-foreground">🌐 Web UI Login</span> button to receive a secure one-time login link. If the link opens with a token, we will exchange it automatically.
         </p>
 
+        <a
+          className="mt-5 flex items-center justify-between gap-3 rounded-[var(--radius-control)] border border-border bg-background px-4 py-3 text-sm transition-colors hover:border-[var(--accent)]"
+          href={BOT_URL}
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          <span>
+            <span className="block font-medium text-foreground">New here? Meet the Telegram bot</span>
+            <span className="block text-foreground/65">
+              Agentic SMM is a Telegram bot that writes and publishes your social content. Open @{BOT_USERNAME} to get started.
+            </span>
+          </span>
+          <span className="shrink-0 font-medium text-[var(--accent)]">Open bot →</span>
+        </a>
+
         <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
           <label className="block text-sm font-medium text-foreground" htmlFor="token">
             One-time token
@@ -103,6 +120,12 @@ export default function LoginPage() {
             Return to the Telegram bot, tap <span className="font-medium text-foreground">🌐 Web UI Login</span>, and open the new link right away. Expired, used, or invalid tokens are rejected for safety.
           </p>
         </div>
+
+        <nav className="mt-6 flex flex-wrap gap-4 text-xs text-foreground/60">
+          <Link className="hover:text-foreground" href="/docs">Documentation</Link>
+          <Link className="hover:text-foreground" href="/terms">Terms of Service</Link>
+          <Link className="hover:text-foreground" href="/privacy">Privacy Policy</Link>
+        </nav>
       </div>
     </div>
   );

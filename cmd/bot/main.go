@@ -18,6 +18,7 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/publisher"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/storage"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/telegram"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/tiktokoauth"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/video"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
@@ -72,6 +73,13 @@ func main() {
 
 	socialPublisher := publisher.NewInstagramAdapter(cfg.InstagramAPIVersion)
 	tiktokPublisher := publisher.NewTikTokAdapter()
+	tiktokOAuth := tiktokoauth.NewService(tiktokoauth.Config{
+		ClientKey:    cfg.TikTokClientKey,
+		ClientSecret: cfg.TikTokClientSecret,
+		RedirectURI:  cfg.TikTokRedirectURI,
+		StateSecret:  cfg.TikTokStateSecret,
+	}, postgres.NewClientRepository(db))
+	tiktokPublisher.SetTokenRefresher(tiktokOAuth)
 	publishers := map[string]ports.SocialPublisher{
 		ports.PublisherInstagram: socialPublisher,
 		ports.PublisherTikTok:    tiktokPublisher,
@@ -126,6 +134,16 @@ func main() {
 		cfg.WebUIBaseURL,
 	)
 	useCase.SetLLMProviders(llm.NewLLMProviders())
+	useCase.SetTikTokOAuth(tiktokOAuth)
+	if tiktokOAuth.Enabled() {
+		notifier := &tiktokoauth.ExpiryNotifier{
+			Store: postgres.NewClientRepository(db),
+			Users: postgres.NewUserRepository(db),
+			TG:    tg,
+		}
+		go notifier.Run(context.Background())
+	}
+	useCase.SetContact(cfg.ContactEmail, cfg.ContactTelegram)
 	useCase.SetUsageRepository(postgres.NewUsageRepository(db))
 	useCase.SetReferralRepository(postgres.NewReferralRepository(db), tg.BotUsername())
 	useCase.SetPricingRepository(postgres.NewPricingRepository(db))

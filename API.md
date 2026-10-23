@@ -56,6 +56,8 @@ Request: `{ "token": string }` — Response: `{ "access_token": string, "expires
 | PUT    | `/api/v1/clients/{id}` | same as POST (partial update; blank fields keep existing value)                   |                                          |
 | DELETE | `/api/v1/clients/{id}` | —                                                                                 | `204`                                    |
 
+
+Client objects also include `instagram_connected`, `tiktok_connected`, and (when known) `tiktok_token_expires_at` / `tiktok_refresh_token_expires_at` (RFC 3339), so the UI can show when a TikTok connection needs renewing.
 ## Content engine (`/create_post` wizard → chat UI)
 
 `POST /api/v1/llm/post-ideas` — `{ client_id, topic, language }` →

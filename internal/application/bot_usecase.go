@@ -221,6 +221,22 @@ type BotUseCase struct {
 	// empty, the web login button replies that the feature isn't
 	// configured.
 	webUIBaseURL string
+
+	// tiktokLinker, when enabled, lets "Connect TikTok" send the user a
+	// TikTok OAuth authorization link instead of asking for raw
+	// credentials (see SetTikTokOAuth).
+	tiktokLinker TikTokAuthLinker
+	// contactEmail/contactTelegram tell users how to reach the developer
+	// (see SetContact).
+	contactEmail    string
+	contactTelegram string
+}
+
+// TikTokAuthLinker builds TikTok OAuth authorization links; implemented by
+// tiktokoauth.Service.
+type TikTokAuthLinker interface {
+	Enabled() bool
+	LinkFor(clientID, chatID int64, lang string) string
 }
 
 // runAsync runs fn on a new goroutine, unless syncAsyncMediaGeneration is
@@ -476,6 +492,18 @@ func (u *BotUseCase) llmByName(name string) ports.LLMProvider {
 // SetSupportRepository enables the Support button and the admin inbox.
 func (u *BotUseCase) SetSupportRepository(support ports.SupportRepository) {
 	u.support = support
+}
+
+// SetTikTokOAuth enables the OAuth-based "Connect TikTok" flow.
+func (u *BotUseCase) SetTikTokOAuth(l TikTokAuthLinker) {
+	u.tiktokLinker = l
+}
+
+// SetContact configures the developer contact details shown in the
+// Instagram/TikTok connection guides.
+func (u *BotUseCase) SetContact(email, telegram string) {
+	u.contactEmail = strings.TrimSpace(email)
+	u.contactTelegram = strings.TrimPrefix(strings.TrimSpace(telegram), "@")
 }
 
 func (u *BotUseCase) SetUsageRepository(usage ports.UsageRepository) {

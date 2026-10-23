@@ -5,12 +5,13 @@ import { usePathname } from "next/navigation";
 import { AppWindow } from "lucide-react";
 import { ClientOnboardingWizard } from "@/components/client-onboarding-wizard";
 import { Sidebar } from "@/components/sidebar";
+import { isPublicRoute } from "@/lib/public-routes";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [wizardOpen, setWizardOpen] = useState(false);
 
-  if (pathname === "/login") {
+  if (isPublicRoute(pathname)) {
     return <>{children}</>;
   }
 

@@ -47,7 +47,7 @@ export function buildAuthenticatedMediaUrl(
     return fallbackPath;
   }
 
-  const absoluteUrl = media.url.startsWith("http") ? new URL(media.url) : new URL(media.url, getApiBaseUrl());
+  const absoluteUrl = media.url.startsWith("http") ? new URL(media.url) : new URL(media.url, window.location.origin);
   absoluteUrl.searchParams.set("access_token", token);
   return absoluteUrl.toString();
 }

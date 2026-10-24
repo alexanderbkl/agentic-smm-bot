@@ -1,7 +1,6 @@
 import { AUTH_STORAGE_KEY, AUTH_CHANGED_EVENT, clearStoredSession } from "@/lib/auth";
 import type { ApiErrorResponse } from "@/types/api";
 
-const DEFAULT_API_BASE_URL = "http://localhost:8080";
 const API_PREFIX = "/api/v1";
 
 export class ApiError extends Error {
@@ -17,8 +16,9 @@ export class ApiError extends Error {
 }
 
 export function getApiBaseUrl() {
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? DEFAULT_API_BASE_URL;
-  return `${baseUrl}${API_PREFIX}`;
+  // Same-origin: next.config.ts proxies /api/v1/* to the backend, which
+  // avoids mixed-content errors when the site is served over HTTPS.
+  return API_PREFIX;
 }
 
 export function getStoredAuthToken() {

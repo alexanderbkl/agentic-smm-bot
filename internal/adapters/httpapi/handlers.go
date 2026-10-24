@@ -145,6 +145,25 @@ func (s *Server) handlePostIdeas(w http.ResponseWriter, r *http.Request, userID 
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (s *Server) handleModifyPostIdea(w http.ResponseWriter, r *http.Request, userID int64) {
+	var req modifyPostIdeaRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.OriginalText) == "" || strings.TrimSpace(req.Instructions) == "" {
+		writeError(w, http.StatusBadRequest, "original_text and instructions are required")
+		return
+	}
+
+	updated, err := s.webUseCase.ModifyPostIdea(r.Context(), userID, req.ClientID, req.OriginalText, req.Instructions)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, modifyPostIdeaResponse{Variation: toPostVariationDTO(*updated)})
+}
+
 // --- Post drafts ---------------------------------------------------------
 
 func (s *Server) handleListPosts(w http.ResponseWriter, r *http.Request, userID int64) {

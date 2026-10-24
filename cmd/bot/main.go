@@ -347,6 +347,7 @@ func handleCallbackQuery(useCase *application.BotUseCase, cb *tgbotapi.CallbackQ
 	callback := application.CallbackQuery{
 		ID:           cb.ID,
 		ChatID:       cb.Message.Chat.ID,
+		MessageID:    cb.Message.MessageID,
 		TelegramUser: toTelegramUser(cb.From),
 		Data:         cb.Data,
 	}

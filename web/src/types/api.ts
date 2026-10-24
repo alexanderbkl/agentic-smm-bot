@@ -71,7 +71,7 @@ export type PostsResponse = {
 
 export type GeneratedImage = {
   id: number;
-  status: "generating" | "completed" | "failed";
+  status: "generating" | "cached" | "saved" | "failed" | "discarded";
   url: string | null;
   created_at: string;
   client_id?: number;
@@ -85,7 +85,7 @@ export type ImagesResponse = {
 
 export type GeneratedVideo = {
   id: number;
-  status: "generating" | "completed" | "failed";
+  status: "generating" | "cached" | "saved" | "failed" | "discarded";
   url: string | null;
   created_at: string;
   client_id?: number;

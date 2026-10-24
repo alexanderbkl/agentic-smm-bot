@@ -108,7 +108,7 @@ export function Sidebar({ onOpenWizard }: { onOpenWizard: () => void }) {
                 "w-full rounded-[var(--radius)] border px-3 py-3 text-left transition-colors",
                 activeClientId === client.id
                   ? "border-[var(--accent)] bg-background"
-                  : "border-border bg-transparent hover:bg-background",
+                  : "border-border bg-transparent opacity-60 hover:bg-background hover:opacity-100",
               )}
               onClick={() => selectClient(client.id)}
               type="button"
@@ -126,6 +126,11 @@ export function Sidebar({ onOpenWizard }: { onOpenWizard: () => void }) {
       </div>
 
       <div className="mt-4 space-y-2 border-t border-border pt-4">
+        <div className="flex items-center justify-center gap-3 text-xs text-foreground/60">
+          <Link className="hover:text-foreground hover:underline" href="/docs">Docs</Link>
+          <Link className="hover:text-foreground hover:underline" href="/terms">Terms</Link>
+          <Link className="hover:text-foreground hover:underline" href="/privacy">Privacy</Link>
+        </div>
         <button
           className="flex w-full items-center justify-between rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background"
           onClick={toggleMode}

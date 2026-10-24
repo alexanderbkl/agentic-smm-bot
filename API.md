@@ -84,7 +84,7 @@ variation's serialized `original_text` instead of regenerating all 3 from scratc
 
 `POST /api/v1/images` — `{ client_id, prompt, variation_index, language }` → `202 Accepted` with a
 `GeneratedImage` row in `status: "generating"`. Poll `GET /api/v1/images/{id}` (recommended every
-~3s) until `status` becomes `"completed"` or `"failed"`; `url` is populated only once completed,
+~3s) until `status` becomes `"cached"` (ready to preview; `POST /images/{id}/keep` then moves it to `"saved"`) or `"failed"`; `url` is populated only once cached,
 pointing at the authenticated `GET /api/v1/media/images/{id}` endpoint.
 
 - `GET /api/v1/usage` → `{ total_usd, by_kind, periods: { day, week, month, total } }` where each period is

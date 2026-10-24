@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -421,6 +422,7 @@ func (u *BotUseCase) HandleWebLoginButton(ctx context.Context, chatID int64, tgU
 	lang := i18n.Normalize(user.PreferredLanguage)
 
 	if u.loginTokens == nil || u.webUIBaseURL == "" {
+		log.Printf("weblogin: not configured (user_id=%d, token_repo_set=%t, WEB_UI_BASE_URL_set=%t): set WEB_UI_BASE_URL in the bot process environment (e.g. systemd unit) and restart it", user.ID, u.loginTokens != nil, u.webUIBaseURL != "")
 		return u.tg.SendMessage(chatID, i18n.T(lang, "weblogin.not_configured"))
 	}
 
@@ -435,9 +437,11 @@ func (u *BotUseCase) HandleWebLoginButton(ctx context.Context, chatID int64, tgU
 		ExpiresAt: time.Now().Add(domain.LoginTokenValidity),
 	}
 	if err := u.loginTokens.Create(ctx, token); err != nil {
+		log.Printf("weblogin: failed to persist login token (user_id=%d): %v", user.ID, err)
 		return fmt.Errorf("create login token: %w", err)
 	}
 
+	log.Printf("weblogin: issued token (user_id=%d, expires_at=%s, base_url=%s)", user.ID, token.ExpiresAt.Format(time.RFC3339), u.webUIBaseURL)
 	link := fmt.Sprintf("%s/login?token=%s", strings.TrimRight(u.webUIBaseURL, "/"), tokenStr)
 	return u.tg.SendMessage(chatID, i18n.T(lang, "weblogin.link", link))
 }

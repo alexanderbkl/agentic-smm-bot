@@ -132,3 +132,11 @@ with the correct `Content-Type`, gated by the same JWT ownership check as every 
 Every error response is `{ "error": string }` with an appropriate status code: `400` (bad
 request), `401` (missing/invalid/expired token), `403` (resource owned by another user), `404`
 (not found), `422` (e.g. publishing without configured credentials/media), `500` (unexpected).
+
+## Web UI crawling (robots.txt & sitemap.xml)
+
+The Next.js frontend serves `/robots.txt` and `/sitemap.xml` (`web/src/app/robots.ts`, `web/src/app/sitemap.ts`). Both are generated at request time using `WEB_UI_BASE_URL` as the public origin (falls back to `NEXT_PUBLIC_SITE_URL`, then `https://agentic-smm.duckdns.org`). Public pages (`/login`, `/docs/*`, `/terms`, `/privacy`) are listed and allowed; authenticated pages (`/admin`, `/gallery`, `/usage`) are disallowed. Make sure your reverse proxy forwards these paths to Next.js (the default `location /` does).
+
+## Troubleshooting web login
+
+If `/weblogin` replies "Web UI login isn't configured yet", the **bot** process has an empty `WEB_UI_BASE_URL` (the web UI service having it is not enough). Check the bot's logs for `weblogin: not configured ...` and the startup line `web login links will use base URL ...`, confirm `Environment="WEB_UI_BASE_URL=..."` in the bot's systemd unit, then `systemctl daemon-reload && systemctl restart` the bot.

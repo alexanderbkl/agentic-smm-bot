@@ -17,7 +17,7 @@ Create a `.env.local` file (or copy `.env.example`) and set:
 NEXT_PUBLIC_API_BASE_URL=http://localhost:8080
 ```
 
-The app talks to the backend REST API at `${NEXT_PUBLIC_API_BASE_URL}/api/v1`.
+The browser calls same-origin `/api/v1/*`, which Next.js proxies (rewrites, resolved at build time) to `${NEXT_PUBLIC_API_BASE_URL}/api/v1` (or `API_PROXY_TARGET` if set). This avoids mixed-content errors when the site is HTTPS and the backend is HTTP.
 
 ## Notes
 

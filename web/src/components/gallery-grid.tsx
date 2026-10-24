@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CalendarClock, Image as ImageIcon, LoaderCircle, Rocket, Video } from "lucide-react";
+import { CalendarClock, Eye, Image as ImageIcon, LoaderCircle, Rocket, Trash2, Video } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
+import { MediaModal, type MediaModalItem } from "@/components/media-modal";
 import { useClient } from "@/contexts/client-context";
 import { useToast } from "@/contexts/toast-context";
 import { apiFetch, ApiError } from "@/lib/api";
-import { buildAuthenticatedMediaUrl } from "@/lib/media";
 import { formatDateTime } from "@/lib/utils";
 import type { GeneratedImage, GeneratedVideo, ImagesResponse, PostDraft, PostsResponse, VideosResponse } from "@/types/api";
 
@@ -21,6 +21,8 @@ export function GalleryGrid() {
   const [schedulePostId, setSchedulePostId] = useState<number | null>(null);
   const [scheduleValue, setScheduleValue] = useState("");
   const [publishingKey, setPublishingKey] = useState<string | null>(null);
+  const [modalItem, setModalItem] = useState<MediaModalItem | null>(null);
+  const [deletingPostId, setDeletingPostId] = useState<number | null>(null);
 
   useEffect(() => {
     if (!activeClient) {
@@ -77,8 +79,8 @@ export function GalleryGrid() {
     return map;
   }, [videos]);
 
-  const unattachedImages = images.filter((image) => !image.post_draft_id && image.status === "completed");
-  const unattachedVideos = videos.filter((video) => !video.post_draft_id && video.status === "completed");
+  const unattachedImages = images.filter((image) => !image.post_draft_id && image.status === "saved");
+  const unattachedVideos = videos.filter((video) => !video.post_draft_id && video.status === "saved");
 
   const publishPost = async (postId: number, platform: "instagram" | "tiktok") => {
     setPublishingKey(`${postId}-${platform}`);
@@ -92,6 +94,27 @@ export function GalleryGrid() {
       notify(caughtError instanceof ApiError ? caughtError.message : "Failed to publish post.", "error");
     } finally {
       setPublishingKey(null);
+    }
+  };
+
+  const deletePost = async (postId: number) => {
+    if (!window.confirm("Delete this post and its attached media?")) {
+      return;
+    }
+
+    setDeletingPostId(postId);
+    const previousPosts = posts;
+    setPosts((current) => current.filter((post) => post.id !== postId));
+    try {
+      await apiFetch<void>(`/posts/${postId}`, { method: "DELETE" });
+      setImages((current) => current.filter((image) => image.post_draft_id !== postId));
+      setVideos((current) => current.filter((video) => video.post_draft_id !== postId));
+      notify("Post deleted.", "success");
+    } catch (caughtError) {
+      setPosts(previousPosts);
+      notify(caughtError instanceof ApiError ? caughtError.message : "Failed to delete post.", "error");
+    } finally {
+      setDeletingPostId(null);
     }
   };
 
@@ -159,22 +182,26 @@ export function GalleryGrid() {
               {(imagesByPost.get(post.id)?.length || videosByPost.get(post.id)?.length) ? (
                 <div className="mt-4 space-y-3">
                   {imagesByPost.get(post.id)?.map((image) => (
-                    <img
-                      key={`image-${image.id}`}
-                      alt={`Draft ${post.id} image`}
-                      className="w-full rounded-[var(--radius-control)] border border-border object-cover"
-                      src={buildAuthenticatedMediaUrl(image, "images") ?? ""}
-                    />
+                    <div key={`image-${image.id}`}>
+                    <button
+                      className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-xs text-foreground transition-colors hover:bg-background"
+                      onClick={() => setModalItem({ kind: "images", media: image })}
+                      type="button"
+                    >
+                      <Eye className="h-4 w-4" /> 👁️ View image
+                    </button>
+                    </div>
                   ))}
                   {videosByPost.get(post.id)?.map((video) => (
-                    <video
-                      key={`video-${video.id}`}
-                      className="w-full rounded-[var(--radius-control)] border border-border"
-                      controls
-                      src={buildAuthenticatedMediaUrl(video, "videos") ?? ""}
+                    <div key={`video-${video.id}`}>
+                    <button
+                      className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-xs text-foreground transition-colors hover:bg-background"
+                      onClick={() => setModalItem({ kind: "videos", media: video })}
+                      type="button"
                     >
-                      <track default kind="captions" label="Generated video" srcLang="en" />
-                    </video>
+                      <Eye className="h-4 w-4" /> 👁️ View video
+                    </button>
+                    </div>
                   ))}
                 </div>
               ) : null}
@@ -203,6 +230,14 @@ export function GalleryGrid() {
                 >
                   <CalendarClock className="h-4 w-4" /> 🕒 Schedule Post
                 </button>
+                <button
+                  className="inline-flex items-center justify-center gap-2 rounded-[var(--radius-control)] border border-[var(--destructive)] px-3 py-2 text-sm text-[var(--destructive)] transition-colors hover:bg-[color-mix(in_srgb,var(--destructive)_10%,var(--bg))] disabled:opacity-60"
+                  disabled={deletingPostId === post.id}
+                  onClick={() => void deletePost(post.id)}
+                  type="button"
+                >
+                  <Trash2 className="h-4 w-4" /> 🗑 Delete
+                </button>
               </div>
 
               {schedulePostId === post.id ? (
@@ -230,11 +265,15 @@ export function GalleryGrid() {
               <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                 <ImageIcon className="h-4 w-4 text-[var(--accent)]" /> Kept image #{image.id}
               </div>
-              <img
-                alt={`Saved image ${image.id}`}
-                className="mt-4 w-full rounded-[var(--radius-control)] border border-border object-cover"
-                src={buildAuthenticatedMediaUrl(image, "images") ?? ""}
-              />
+              <div className="mt-4">
+              <button
+                      className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-xs text-foreground transition-colors hover:bg-background"
+                      onClick={() => setModalItem({ kind: "images", media: image })}
+                      type="button"
+                    >
+                      <Eye className="h-4 w-4" /> 👁️ View media
+                    </button>
+              </div>
               <p className="mt-3 text-xs text-foreground/55">Publish and scheduling actions are available from the linked draft card when the API exposes that association.</p>
             </div>
           ))}
@@ -244,13 +283,15 @@ export function GalleryGrid() {
               <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                 <Video className="h-4 w-4 text-[var(--accent)]" /> Kept video #{video.id}
               </div>
-              <video
-                className="mt-4 w-full rounded-[var(--radius-control)] border border-border"
-                controls
-                src={buildAuthenticatedMediaUrl(video, "videos") ?? ""}
-              >
-                <track default kind="captions" label="Generated video" srcLang="en" />
-              </video>
+              <div className="mt-4">
+              <button
+                      className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-xs text-foreground transition-colors hover:bg-background"
+                      onClick={() => setModalItem({ kind: "videos", media: video })}
+                      type="button"
+                    >
+                      <Eye className="h-4 w-4" /> 👁️ View media
+                    </button>
+              </div>
               <p className="mt-3 text-xs text-foreground/55">Publish and scheduling actions are available from the linked draft card when the API exposes that association.</p>
             </div>
           ))}
@@ -262,6 +303,7 @@ export function GalleryGrid() {
           No saved drafts or kept media yet.
         </div>
       ) : null}
+      {modalItem ? <MediaModal item={modalItem} onClose={() => setModalItem(null)} /> : null}
     </div>
   );
 }

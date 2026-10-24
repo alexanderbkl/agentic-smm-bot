@@ -133,6 +133,11 @@ func main() {
 		postgres.NewLoginTokenRepository(db),
 		cfg.WebUIBaseURL,
 	)
+	if cfg.WebUIBaseURL == "" {
+		log.Println("WARNING: WEB_UI_BASE_URL is empty; /weblogin will reply \"not configured\"")
+	} else {
+		log.Printf("web login links will use base URL %q", cfg.WebUIBaseURL)
+	}
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetTikTokOAuth(tiktokOAuth)
 	if tiktokOAuth.Enabled() {

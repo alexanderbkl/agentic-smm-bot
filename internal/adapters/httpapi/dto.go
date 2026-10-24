@@ -93,6 +93,18 @@ type postIdeasRequest struct {
 	Language string `json:"language"`
 }
 
+type modifyPostIdeaRequest struct {
+	ClientID     int64  `json:"client_id"`
+	SystemPrompt string `json:"system_prompt,omitempty"` // accepted for compatibility; ignored, the server rebuilds it
+	OriginalText string `json:"original_text"`
+	Instructions string `json:"instructions"`
+	Language     string `json:"language"`
+}
+
+type modifyPostIdeaResponse struct {
+	Variation postVariationDTO `json:"variation"`
+}
+
 type postVariationDTO struct {
 	Caption     string   `json:"caption"`
 	Hashtags    []string `json:"hashtags"`

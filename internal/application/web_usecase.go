@@ -265,6 +265,26 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 	return ideas.Variations, nil
 }
 
+// ModifyPostIdea mirrors the bot's post_modify callback: it applies the
+// free-text instructions to a single previously generated variation. The
+// system prompt is always rebuilt server-side from the owned client.
+func (w *WebUseCase) ModifyPostIdea(ctx context.Context, userID, clientID int64, originalText, instructions string) (*ports.PostVariation, error) {
+	client, err := w.loadOwnedClient(ctx, userID, clientID)
+	if err != nil {
+		return nil, err
+	}
+	textEstimate := math.Max(estimateTextCostUSD(ports.LLMProviderOpenAI), estimateTextCostUSD(ports.LLMProviderGemini))
+	if err := requireCredit(ctx, w.accounts, userID, textEstimate); err != nil {
+		return nil, err
+	}
+	updated, err := w.llm.ModifyPostIdea(ctx, buildClientSystemPrompt(*client), originalText, strings.TrimSpace(instructions))
+	if err != nil {
+		return nil, fmt.Errorf("modify post idea: %w", err)
+	}
+	recordTextUsage(ctx, w.usage, userID, "", updated.CostUSD)
+	return updated, nil
+}
+
 // --- Post drafts ---------------------------------------------------------
 
 func (w *WebUseCase) SaveDraft(ctx context.Context, userID, clientID int64, variationIndex int, variation ports.PostVariation) (*domain.PostDraft, error) {

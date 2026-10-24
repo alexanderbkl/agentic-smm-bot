@@ -28,6 +28,7 @@ type TelegramUser struct {
 type CallbackQuery struct {
 	ID           string
 	ChatID       int64
+	MessageID    int
 	TelegramUser TelegramUser
 	Data         string
 }

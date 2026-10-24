@@ -19,6 +19,7 @@ import (
 
 type fakeTelegramSender struct {
 	messages []string
+	deleted  []int
 	photos   int
 	videos   int
 	// rowsHistory records the inline keyboard rows passed to every
@@ -56,6 +57,11 @@ func (f *fakeTelegramSender) SendVideoWithInlineKeyboard(chatID int64, video []b
 	f.videos++
 	f.messages = append(f.messages, caption)
 	f.rowsHistory = append(f.rowsHistory, rows)
+	return nil
+}
+
+func (f *fakeTelegramSender) DeleteMessage(chatID int64, messageID int) error {
+	f.deleted = append(f.deleted, messageID)
 	return nil
 }
 
@@ -838,7 +844,7 @@ func TestRemovePostDraft_DeletesDraftAndImages(t *testing.T) {
 		t.Fatalf("create image: %v", err)
 	}
 
-	if err := uc.removePostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+	if err := uc.removePostDraft(ctx, CallbackQuery{ChatID: 100, MessageID: 7, TelegramUser: tgUser}, draft.ID); err != nil {
 		t.Fatalf("removePostDraft: %v", err)
 	}
 
@@ -852,14 +858,11 @@ func TestRemovePostDraft_DeletesDraftAndImages(t *testing.T) {
 		t.Fatalf("expected image file to be deleted from disk, stat err = %v", err)
 	}
 
-	found := false
-	for _, msg := range tg.messages {
-		if msg != "" {
-			found = true
-		}
+	if len(tg.deleted) != 1 || tg.deleted[0] != 7 {
+		t.Fatalf("expected confirmation message 7 to be deleted, got %v", tg.deleted)
 	}
-	if !found {
-		t.Fatalf("expected at least one confirmation message to be sent")
+	if len(tg.messages) != 0 {
+		t.Fatalf("expected no new chat messages, got %v", tg.messages)
 	}
 }
 
@@ -888,7 +891,7 @@ func TestRemovePostDraft_DeletesDraftAndVideos(t *testing.T) {
 		t.Fatalf("create video: %v", err)
 	}
 
-	if err := uc.removePostDraft(ctx, 100, tgUser, draft.ID); err != nil {
+	if err := uc.removePostDraft(ctx, CallbackQuery{ChatID: 100, MessageID: 7, TelegramUser: tgUser}, draft.ID); err != nil {
 		t.Fatalf("removePostDraft: %v", err)
 	}
 
@@ -902,14 +905,8 @@ func TestRemovePostDraft_DeletesDraftAndVideos(t *testing.T) {
 		t.Fatalf("expected video file to be deleted from disk, stat err = %v", err)
 	}
 
-	found := false
-	for _, msg := range tg.messages {
-		if msg != "" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected at least one confirmation message to be sent")
+	if len(tg.deleted) != 1 || tg.deleted[0] != 7 {
+		t.Fatalf("expected confirmation message 7 to be deleted, got %v", tg.deleted)
 	}
 }
 
@@ -1152,7 +1149,7 @@ func TestRemovePostDraft_NotOwnedByUser(t *testing.T) {
 		t.Fatalf("create draft: %v", err)
 	}
 
-	if err := uc.removePostDraft(ctx, 100, intruder, draft.ID); err != nil {
+	if err := uc.removePostDraft(ctx, CallbackQuery{ChatID: 100, TelegramUser: intruder}, draft.ID); err != nil {
 		t.Fatalf("removePostDraft should not error even when not found: %v", err)
 	}
 

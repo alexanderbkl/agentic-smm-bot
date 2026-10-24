@@ -1,13 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Image as ImageIcon, LoaderCircle, RefreshCcw, Save, Trash2, Video } from "lucide-react";
+import { Image as ImageIcon, LoaderCircle, Pencil, RefreshCcw, Save, Trash2, Video } from "lucide-react";
 import { usePolling } from "@/hooks/use-polling";
 import { apiFetch, ApiError } from "@/lib/api";
 import { buildAuthenticatedMediaUrl, getVariationHashtags, getVariationText } from "@/lib/media";
 import { formatDateTime } from "@/lib/utils";
 import { useToast } from "@/contexts/toast-context";
 import type { Client, GeneratedImage, GeneratedVideo, PostDraft, PostVariation } from "@/types/api";
+
+function serializeVariation(caption: string, hashtags: string[], imagePrompt: unknown) {
+  return `Caption: ${caption}\nHashtags: ${hashtags.join(" ")}\nImage prompt: ${typeof imagePrompt === "string" ? imagePrompt : ""}`;
+}
 
 type VariationCardProps = {
   client: Client;
@@ -17,7 +21,7 @@ type VariationCardProps = {
   onRegenerate: () => void;
 };
 
-export function VariationCard({ client, topic, variation, variationIndex, onRegenerate }: VariationCardProps) {
+export function VariationCard({ client, topic, variation: baseVariation, variationIndex, onRegenerate }: VariationCardProps) {
   const { notify } = useToast();
   const [draft, setDraft] = useState<PostDraft | null>(null);
   const [image, setImage] = useState<GeneratedImage | null>(null);
@@ -26,6 +30,14 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
   const [isSaving, setIsSaving] = useState(false);
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
   const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
+  const [isKeepingImage, setIsKeepingImage] = useState(false);
+  const [isKeepingVideo, setIsKeepingVideo] = useState(false);
+  const [isModifyOpen, setIsModifyOpen] = useState(false);
+  const [instructions, setInstructions] = useState("");
+  const [isModifying, setIsModifying] = useState(false);
+  // Tied to the variation it modified so a regenerate resets the edit.
+  const [modified, setModified] = useState<{ base: PostVariation; value: PostVariation } | null>(null);
+  const variation = modified?.base === baseVariation ? modified.value : baseVariation;
   const caption = useMemo(() => getVariationText(variation), [variation]);
   const hashtags = useMemo(() => getVariationHashtags(variation), [variation]);
 
@@ -109,19 +121,23 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
   };
 
   const keepImage = async () => {
+    if (!image) {
+      return;
+    }
+
+    setIsKeepingImage(true);
     try {
       const savedDraft = await saveDraft();
-      if (!image) {
-        return;
-      }
-
       await apiFetch<void>(`/images/${image.id}/keep`, {
         method: "POST",
         body: JSON.stringify({ post_draft_id: savedDraft.id }),
       });
+      setImage((current) => (current ? { ...current, status: "saved", post_draft_id: savedDraft.id } : current));
       notify("Image kept for this draft.", "success");
-    } catch {
-      // handled upstream
+    } catch (caughtError) {
+      setActionError(caughtError instanceof ApiError ? caughtError.message : "Failed to keep image.");
+    } finally {
+      setIsKeepingImage(false);
     }
   };
 
@@ -137,6 +153,36 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
       notify("Image discarded.", "info");
     } catch (caughtError) {
       setActionError(caughtError instanceof ApiError ? caughtError.message : "Failed to discard image.");
+    }
+  };
+
+  const modifyVariation = async () => {
+    const trimmed = instructions.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    setIsModifying(true);
+    setActionError(null);
+    try {
+      const response = await apiFetch<{ variation: PostVariation }>("/llm/post-ideas/modify", {
+        method: "POST",
+        body: JSON.stringify({
+          client_id: client.id,
+          original_text: serializeVariation(caption, hashtags, variation.image_prompt),
+          instructions: trimmed,
+          language: client.language,
+        }),
+      });
+      setModified({ base: baseVariation, value: response.variation });
+      setDraft(null);
+      setIsModifyOpen(false);
+      setInstructions("");
+      notify("Post idea updated.", "success");
+    } catch (caughtError) {
+      setActionError(caughtError instanceof ApiError ? caughtError.message : "Failed to modify post idea.");
+    } finally {
+      setIsModifying(false);
     }
   };
 
@@ -162,19 +208,23 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
   };
 
   const keepVideo = async () => {
+    if (!video) {
+      return;
+    }
+
+    setIsKeepingVideo(true);
     try {
       const savedDraft = await saveDraft();
-      if (!video) {
-        return;
-      }
-
       await apiFetch<void>(`/videos/${video.id}/keep`, {
         method: "POST",
         body: JSON.stringify({ post_draft_id: savedDraft.id }),
       });
+      setVideo((current) => (current ? { ...current, status: "saved", post_draft_id: savedDraft.id } : current));
       notify("Video kept for this draft.", "success");
-    } catch {
-      // handled by saveDraft
+    } catch (caughtError) {
+      setActionError(caughtError instanceof ApiError ? caughtError.message : "Failed to keep video.");
+    } finally {
+      setIsKeepingVideo(false);
     }
   };
 
@@ -233,6 +283,13 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
           <RefreshCcw className="h-4 w-4" /> 🔄 Regenerate
         </button>
         <button
+          className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background"
+          onClick={() => setIsModifyOpen((open) => !open)}
+          type="button"
+        >
+          <Pencil className="h-4 w-4" /> ✏️ Modify
+        </button>
+        <button
           className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background disabled:opacity-60"
           disabled={isGeneratingImage}
           onClick={() => void generateImage()}
@@ -241,6 +298,26 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
           {isGeneratingImage ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <ImageIcon className="h-4 w-4" />} 🎨 Generate Image
         </button>
       </div>
+
+      {isModifyOpen ? (
+        <div className="mt-3 rounded-[var(--radius-control)] border border-border bg-background p-3">
+          <textarea
+            className="w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-[var(--accent)]"
+            onChange={(event) => setInstructions(event.target.value)}
+            placeholder="How should this post change? e.g. make it shorter and more playful"
+            rows={3}
+            value={instructions}
+          />
+          <button
+            className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            disabled={isModifying || !instructions.trim()}
+            onClick={() => void modifyVariation()}
+            type="button"
+          >
+            {isModifying ? <LoaderCircle className="h-4 w-4 animate-spin" /> : null} Apply changes
+          </button>
+        </div>
+      ) : null}
 
       {actionError ? <p className="mt-3 text-sm text-[var(--destructive)]">{actionError}</p> : null}
 
@@ -266,7 +343,7 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
             <p className="mt-4 text-sm text-[var(--destructive)]">Image generation failed. Try again.</p>
           ) : null}
 
-          {image.status === "completed" && image.url ? (
+          {(image.status === "cached" || image.status === "saved") && image.url ? (
             <img
               alt={`Generated media for ${client.name}`}
               className="mt-4 w-full rounded-[var(--radius)] border border-border object-cover"
@@ -277,7 +354,7 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
           <div className="mt-4 flex flex-wrap gap-2">
             <button
               className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-sidebar disabled:opacity-60"
-              disabled={image.status !== "completed" || isGeneratingVideo}
+              disabled={(image.status !== "cached" && image.status !== "saved") || isGeneratingVideo}
               onClick={() => void generateVideo()}
               type="button"
             >
@@ -285,7 +362,7 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
             </button>
             <button
               className="rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
-              disabled={image.status !== "completed"}
+              disabled={image.status !== "cached" || isKeepingImage}
               onClick={() => void keepImage()}
               type="button"
             >
@@ -324,7 +401,7 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
             <p className="mt-4 text-sm text-[var(--destructive)]">Video generation failed. Try again.</p>
           ) : null}
 
-          {video.status === "completed" && video.url ? (
+          {(video.status === "cached" || video.status === "saved") && video.url ? (
             <video
               className="mt-4 w-full rounded-[var(--radius)] border border-border"
               controls
@@ -337,7 +414,7 @@ export function VariationCard({ client, topic, variation, variationIndex, onRege
           <div className="mt-4 flex flex-wrap gap-2">
             <button
               className="rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
-              disabled={video.status !== "completed"}
+              disabled={video.status !== "cached" || isKeepingVideo}
               onClick={() => void keepVideo()}
               type="button"
             >

@@ -52,6 +52,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/clients/{id}", s.auth(s.handleDeleteClient))
 
 	mux.Handle("POST /api/v1/llm/post-ideas", s.auth(s.handlePostIdeas))
+	mux.Handle("POST /api/v1/llm/post-ideas/modify", s.auth(s.handleModifyPostIdea))
 
 	mux.Handle("GET /api/v1/posts", s.auth(s.handleListPosts))
 	mux.Handle("POST /api/v1/posts", s.auth(s.handleCreatePost))

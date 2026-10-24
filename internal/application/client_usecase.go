@@ -542,9 +542,13 @@ func (u *BotUseCase) finishWizard(ctx context.Context, chatID int64, state *clie
 // corresponding client menu/profile/edit/remove action, or a language
 // selection tap from the /language picker.
 func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) error {
-	ackErr := u.tg.AnswerCallbackQuery(cb.ID, "")
-
 	action, payload, hasPayload := strings.Cut(cb.Data, ":")
+
+	// Post removal answers the callback itself with a toast once done.
+	var ackErr error
+	if action != cbPostRemoveConfirm {
+		ackErr = u.tg.AnswerCallbackQuery(cb.ID, "")
+	}
 
 	if action == cbSetLanguage {
 		if !hasPayload {
@@ -630,7 +634,7 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			err = parseErr
 			break
 		}
-		err = u.removePostDraft(ctx, cb.ChatID, cb.TelegramUser, id)
+		err = u.removePostDraft(ctx, cb, id)
 	case cbPostSave:
 		err = u.savePostDraft(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostUploadMedia:
@@ -2296,7 +2300,8 @@ func (u *BotUseCase) deletePostDraftAssets(ctx context.Context, postDraftID int6
 // and video attached to it, removing both the generated_images/
 // generated_videos DB rows and their files on disk before deleting the
 // post_drafts row itself.
-func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {
+func (u *BotUseCase) removePostDraft(ctx context.Context, cb CallbackQuery, postID int64) error {
+	chatID, tgUser := cb.ChatID, cb.TelegramUser
 	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
 	if err != nil {
 		return u.replyPostNotFound(chatID, lang, err)
@@ -2313,11 +2318,14 @@ func (u *BotUseCase) removePostDraft(ctx context.Context, chatID int64, tgUser T
 		return fmt.Errorf("delete post draft: %w", err)
 	}
 
-	if err := u.tg.SendMessage(chatID, i18n.T(lang, "post.removed")); err != nil {
-		return err
+	// Remove the confirmation prompt instead of re-rendering the post list
+	// to avoid spamming the chat.
+	var delErr error
+	if cb.MessageID != 0 {
+		delErr = u.tg.DeleteMessage(chatID, cb.MessageID)
 	}
-
-	return u.sendClientPosts(ctx, chatID, tgUser, draft.ClientID)
+	ackErr := u.tg.AnswerCallbackQuery(cb.ID, "✅ "+i18n.T(lang, "post.removed"))
+	return errors.Join(delErr, ackErr)
 }
 
 // removeClientAssets deletes every post draft owned by clientID (including

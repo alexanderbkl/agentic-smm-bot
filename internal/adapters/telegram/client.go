@@ -100,6 +100,14 @@ func (c *Client) AnswerCallbackQuery(callbackID string, text string) error {
 	return nil
 }
 
+// DeleteMessage removes a message from the chat.
+func (c *Client) DeleteMessage(chatID int64, messageID int) error {
+	if _, err := c.bot.Request(tgbotapi.NewDeleteMessage(chatID, messageID)); err != nil {
+		return fmt.Errorf("delete telegram message: %w", err)
+	}
+	return nil
+}
+
 // DownloadFile resolves fileID to its temporary Telegram CDN URL and
 // downloads its raw bytes, used to fetch photos the user uploaded (e.g. for
 // the "generate from examples"/"edit image" flows).

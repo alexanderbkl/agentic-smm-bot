@@ -90,6 +90,14 @@ pointing at the authenticated `GET /api/v1/media/images/{id}` endpoint.
 - `GET /api/v1/usage` → `{ total_usd, by_kind, periods: { day, week, month, total } }` where each period is
   `{ total_usd, by_kind: [{ kind: "text"|"image"|"video", count, cost_usd }] }`. Periods are UTC calendar
   day / ISO week (Monday) / month; computed from the append-only `usage_events` ledger.
+- `GET /api/v1/pricing-matrix` → `{ text, image, video }` model lists with `provider`, `label`, `markup_percent`,
+  `estimated_cost_usd` (video entries add `price_per_second_usd`, `per_input_image_usd`, duration bounds).
+- `POST /api/v1/llm/post-ideas`, `/llm/post-ideas/modify`, `/images`, `/videos` accept an optional `model`
+  (or `provider`); `/videos` also accepts `duration_seconds` (5–30, step 5). Unknown values return 400 and
+  insufficient credit is checked against the markup-applied estimate before generation.
+- `GET /api/v1/posts?client_id=` returns each post with nested `images` and `videos`.
+- `GET /api/v1/referral` → link, stats, per-model earnings and available balance;
+  `POST /api/v1/referral/redeem` `{ amount_usd }` (≤0 = all) moves earnings into credit.
 - `GET /api/v1/me` → `{ id, telegram_id, username, first_name, is_admin, credit_balance_usd }`
 
 ## Credits & admin

@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Sparkles } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
+import { CostEstimate, TextModelPicker, useTextModel } from "@/components/model-picker";
 import { MessageComposer } from "@/components/message-composer";
 import { VariationCard } from "@/components/variation-card";
 import { useClient } from "@/contexts/client-context";
 import { useToast } from "@/contexts/toast-context";
+import { useMe, notifyMeChanged } from "@/hooks/use-me";
 import { apiFetch, ApiError } from "@/lib/api";
 import { createId } from "@/lib/utils";
 import type { PostIdeasResponse, PostVariation } from "@/types/api";
@@ -26,6 +28,9 @@ export function ContentEngine() {
   const [history, setHistory] = useState<ConversationTurn[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const textModel = useTextModel();
+  const { me } = useMe();
+  const insufficient = me != null && textModel.estimate != null && textModel.estimate > me.credit_balance_usd;
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -52,12 +57,14 @@ export function ContentEngine() {
           client_id: activeClient.id,
           topic,
           language: activeClient.language,
+          model: textModel.provider || undefined,
         }),
       });
       const variations = Array.isArray(response.variations) ? response.variations : [];
       setHistory((current) =>
         current.map((turn) => (turn.id === turnId ? { ...turn, status: "ready", variations } : turn)),
       );
+      notifyMeChanged();
       notify("Generated new content ideas.", "success");
     } catch (caughtError) {
       const message = caughtError instanceof ApiError ? caughtError.message : "Failed to generate content ideas.";
@@ -71,7 +78,7 @@ export function ContentEngine() {
 
   const handleSubmit = async () => {
     const topic = prompt.trim();
-    if (!topic || !activeClient) {
+    if (!topic || !activeClient || insufficient) {
       return;
     }
 
@@ -96,12 +103,14 @@ export function ContentEngine() {
           client_id: activeClient?.id,
           topic: turn.topic,
           language: activeClient?.language,
+          model: textModel.provider || undefined,
         }),
       });
       const variations = Array.isArray(response.variations) ? response.variations : [];
       setHistory((current) =>
         current.map((item) => (item.id === turnId ? { ...item, status: "ready", variations } : item)),
       );
+      notifyMeChanged();
       notify("Variations regenerated.", "success");
     } catch (caughtError) {
       const message = caughtError instanceof ApiError ? caughtError.message : "Failed to regenerate content ideas.";
@@ -116,10 +125,10 @@ export function ContentEngine() {
   }
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-9rem)] w-full max-w-3xl flex-col">
-      <div className="mb-4 flex items-center justify-between gap-3">
+    <div className="mx-auto flex h-[calc(100dvh-8.5rem)] min-h-[26rem] w-full max-w-3xl flex-col sm:h-[calc(100dvh-9rem)]">
+      <div className="mb-3 flex items-center justify-between gap-3 sm:mb-4">
         <div>
-          <h2 className="text-2xl font-semibold text-foreground">Content Engine</h2>
+          <h2 className="text-xl font-semibold text-foreground sm:text-2xl">Content Engine</h2>
           <p className="mt-1 text-sm text-foreground/65">
             Creating for <span className="font-medium text-foreground">{activeClient.name}</span> in {activeClient.language}
           </p>
@@ -141,7 +150,7 @@ export function ContentEngine() {
 
         {history.map((turn) => (
           <div key={turn.id} className="space-y-4">
-            <div className="ml-auto max-w-[85%] rounded-[var(--radius)] border border-border bg-background px-4 py-3 text-sm leading-6 text-foreground">
+            <div className="ml-auto max-w-[92%] break-words sm:max-w-[85%] rounded-[var(--radius)] border border-border bg-background px-4 py-3 text-sm leading-6 text-foreground">
               {turn.topic}
             </div>
 
@@ -174,6 +183,7 @@ export function ContentEngine() {
                     <VariationCard
                       key={`${turn.id}-${index}`}
                       client={activeClient}
+                      model={textModel.provider}
                       onRegenerate={() => void regenerateTurn(turn.id)}
                       topic={turn.topic}
                       variation={variation}
@@ -186,16 +196,26 @@ export function ContentEngine() {
         ))}
       </div>
 
-      <div className="mt-4">
+      <div className="mt-3 space-y-3 sm:mt-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <TextModelPicker
+            disabled={isSubmitting}
+            models={textModel.models}
+            onChange={textModel.setProvider}
+            provider={textModel.provider}
+          />
+          <CostEstimate cost={textModel.estimate} insufficient={insufficient} />
+        </div>
         <MessageComposer
           disabled={isSubmitting}
+          submitDisabled={insufficient}
           isSubmitting={isSubmitting}
           onChange={setPrompt}
           onSubmit={() => void handleSubmit()}
           value={prompt}
         />
         {isSubmitting ? (
-          <div className="mt-2 flex items-center gap-2 text-xs text-foreground/60">
+          <div className="flex flex items-center gap-2 text-xs text-foreground/60">
             <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> Generating ideas…
           </div>
         ) : null}

@@ -90,12 +90,14 @@ func main() {
 	// scheduling still works, it just won't notify the user on
 	// success/failure.
 	var tg ports.TelegramSender
+	botUsername := ""
 	if cfg.TelegramBotToken != "" {
 		client, err := telegram.NewClient(cfg.TelegramBotToken, cfg.TelegramBotDebug)
 		if err != nil {
 			log.Fatalf("telegram client failed: %v", err)
 		}
 		tg = client
+		botUsername = client.BotUsername()
 	}
 
 	sqlDB, err := db.DB()
@@ -137,6 +139,9 @@ func main() {
 		postgres.NewLoginTokenRepository(db),
 	)
 
+	webUseCase.SetLLMProviders(llm.NewLLMProviders())
+	webUseCase.SetPricingRepository(postgres.NewPricingRepository(db))
+	webUseCase.SetReferrals(postgres.NewReferralRepository(db), postgres.NewWithdrawalRepository(db), botUsername)
 	webUseCase.SetUsageRepository(postgres.NewUsageRepository(db))
 	webUseCase.SetAccounts(postgres.NewAccountRepository(db), cfg.AdminTelegramIDs)
 

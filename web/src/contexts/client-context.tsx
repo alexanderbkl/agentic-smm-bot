@@ -14,6 +14,7 @@ type ClientContextValue = {
   refreshClients: () => Promise<void>;
   selectClient: (clientId: number | null) => void;
   createClient: (payload: ClientPayload) => Promise<Client>;
+  deleteClient: (clientId: number) => Promise<void>;
 };
 
 const ClientContext = createContext<ClientContextValue | undefined>(undefined);
@@ -79,6 +80,27 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
     return created;
   }, [selectClient]);
 
+  const deleteClient = useCallback(async (clientId: number) => {
+    await apiFetch<void>(`/clients/${clientId}`, { method: "DELETE" });
+
+    setClients((current) => {
+      const remaining = current.filter((client) => client.id !== clientId);
+      setActiveClientId((active) => {
+        if (active !== clientId) {
+          return active;
+        }
+        const next = remaining[0]?.id ?? null;
+        if (next) {
+          window.localStorage.setItem(ACTIVE_CLIENT_STORAGE_KEY, String(next));
+        } else {
+          window.localStorage.removeItem(ACTIVE_CLIENT_STORAGE_KEY);
+        }
+        return next;
+      });
+      return remaining;
+    });
+  }, []);
+
   useEffect(() => {
     if (!isHydrated) {
       return;
@@ -94,8 +116,8 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
   const activeClient = clients.find((client) => client.id === activeClientId) ?? null;
 
   const value = useMemo(
-    () => ({ clients, activeClient, activeClientId, isLoading, refreshClients, selectClient, createClient }),
-    [activeClient, activeClientId, clients, createClient, isLoading, refreshClients, selectClient],
+    () => ({ clients, activeClient, activeClientId, isLoading, refreshClients, selectClient, createClient, deleteClient }),
+    [activeClient, activeClientId, clients, createClient, deleteClient, isLoading, refreshClients, selectClient],
   );
 
   return <ClientContext.Provider value={value}>{children}</ClientContext.Provider>;

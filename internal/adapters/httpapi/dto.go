@@ -91,6 +91,10 @@ type postIdeasRequest struct {
 	ClientID int64  `json:"client_id"`
 	Topic    string `json:"topic"`
 	Language string `json:"language"`
+	// Model selects the text LLM ("openai" or "gemini"); empty = default.
+	Model string `json:"model,omitempty"`
+	// Provider is an alias of Model.
+	Provider string `json:"provider,omitempty"`
 }
 
 type modifyPostIdeaRequest struct {
@@ -99,6 +103,8 @@ type modifyPostIdeaRequest struct {
 	OriginalText string `json:"original_text"`
 	Instructions string `json:"instructions"`
 	Language     string `json:"language"`
+	Model        string `json:"model,omitempty"`
+	Provider     string `json:"provider,omitempty"`
 }
 
 type modifyPostIdeaResponse struct {
@@ -133,6 +139,9 @@ type postDraftDTO struct {
 	Status      string     `json:"status"`
 	CreatedAt   time.Time  `json:"created_at"`
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+	// Images and Videos are the media attached to the post (list endpoint).
+	Images []mediaDTO `json:"images"`
+	Videos []mediaDTO `json:"videos"`
 }
 
 func toPostDraftDTO(d domain.PostDraft) postDraftDTO {
@@ -151,15 +160,9 @@ func toPostDraftDTO(d domain.PostDraft) postDraftDTO {
 		Status:      d.Status,
 		CreatedAt:   d.CreatedAt,
 		ScheduledAt: d.ScheduledAt,
+		Images:      []mediaDTO{},
+		Videos:      []mediaDTO{},
 	}
-}
-
-func toPostDraftDTOs(drafts []domain.PostDraft) []postDraftDTO {
-	out := make([]postDraftDTO, 0, len(drafts))
-	for _, d := range drafts {
-		out = append(out, toPostDraftDTO(d))
-	}
-	return out
 }
 
 type postListResponse struct {
@@ -194,14 +197,20 @@ type generateImageRequest struct {
 	Prompt         string `json:"prompt"`
 	VariationIndex int    `json:"variation_index"`
 	Language       string `json:"language"`
+	Model          string `json:"model,omitempty"`
+	Provider       string `json:"provider,omitempty"`
 }
 
 type mediaDTO struct {
-	ID        int64     `json:"id"`
-	ClientID  int64     `json:"client_id"`
-	Status    string    `json:"status"`
-	URL       *string   `json:"url"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          int64     `json:"id"`
+	ClientID    int64     `json:"client_id"`
+	PostDraftID *int64    `json:"post_draft_id,omitempty"`
+	ImageID     *int64    `json:"image_id,omitempty"`
+	Provider    string    `json:"provider,omitempty"`
+	Status      string    `json:"status"`
+	URL         *string   `json:"url"`
+	CostUSD     *float64  `json:"cost_usd,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type imageListResponse struct {
@@ -215,6 +224,10 @@ type videoListResponse struct {
 type generateVideoRequest struct {
 	ImageID  int64  `json:"image_id"`
 	Language string `json:"language"`
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	// DurationSeconds is the video length (5-30, steps of 5); 0 = 5s.
+	DurationSeconds int `json:"duration_seconds,omitempty"`
 }
 
 type keepRequest struct {
@@ -243,4 +256,85 @@ func splitHashtags(s string) []string {
 		out = append(out, s[start:])
 	}
 	return out
+}
+
+// --- Pricing -------------------------------------------------------------
+
+type modelPriceDTO struct {
+	Provider         string  `json:"provider"`
+	Label            string  `json:"label"`
+	MarkupPercent    float64 `json:"markup_percent"`
+	EstimatedCostUSD float64 `json:"estimated_cost_usd"`
+}
+
+type videoModelPriceDTO struct {
+	modelPriceDTO
+	PricePerSecondUSD   float64 `json:"price_per_second_usd"`
+	PerInputImageUSD    float64 `json:"per_input_image_usd"`
+	MinDurationSeconds  int     `json:"min_duration_seconds"`
+	MaxDurationSeconds  int     `json:"max_duration_seconds"`
+	DurationStepSeconds int     `json:"duration_step_seconds"`
+}
+
+type pricingMatrixResponse struct {
+	Text  []modelPriceDTO      `json:"text"`
+	Image []modelPriceDTO      `json:"image"`
+	Video []videoModelPriceDTO `json:"video"`
+}
+
+func toModelPriceDTO(m application.ModelPrice) modelPriceDTO {
+	return modelPriceDTO{Provider: m.Provider, Label: m.Label, MarkupPercent: m.MarkupPercent, EstimatedCostUSD: m.EstimatedCostUSD}
+}
+
+func toPricingMatrixResponse(m application.PricingMatrix) pricingMatrixResponse {
+	out := pricingMatrixResponse{Text: []modelPriceDTO{}, Image: []modelPriceDTO{}, Video: []videoModelPriceDTO{}}
+	for _, t := range m.Text {
+		out.Text = append(out.Text, toModelPriceDTO(t))
+	}
+	for _, i := range m.Image {
+		out.Image = append(out.Image, toModelPriceDTO(i))
+	}
+	for _, v := range m.Video {
+		out.Video = append(out.Video, videoModelPriceDTO{
+			modelPriceDTO: toModelPriceDTO(v.ModelPrice), PricePerSecondUSD: v.PricePerSecondUSD,
+			PerInputImageUSD: v.PerInputImageUSD, MinDurationSeconds: v.MinDurationSeconds,
+			MaxDurationSeconds: v.MaxDurationSeconds, DurationStepSeconds: v.DurationStepSeconds,
+		})
+	}
+	return out
+}
+
+// --- Referrals -----------------------------------------------------------
+
+type referralModelDTO struct {
+	Provider        string  `json:"provider"`
+	Kind            string  `json:"kind"`
+	Label           string  `json:"label"`
+	MarkupPercent   float64 `json:"markup_percent"`
+	ReferrerPercent float64 `json:"referrer_percent"`
+	EarnedUSD       float64 `json:"earned_usd"`
+}
+
+type referralResponse struct {
+	Code               string             `json:"code"`
+	Link               string             `json:"link"`
+	ReferredCount      int64              `json:"referred_count"`
+	TotalEarnedUSD     float64            `json:"total_earned_usd"`
+	SharePercent       float64            `json:"share_percent"`
+	SignupBonusUSD     float64            `json:"signup_bonus_usd"`
+	ReferredBonusUSD   float64            `json:"referred_bonus_usd"`
+	Models             []referralModelDTO `json:"models"`
+	WithdrawalsEnabled bool               `json:"withdrawals_enabled"`
+	AvailableUSD       float64            `json:"available_usd"`
+	ReservedUSD        float64            `json:"reserved_usd"`
+	MinRedeemUSD       float64            `json:"min_redeem_usd"`
+}
+
+type redeemReferralRequest struct {
+	// AmountUSD <= 0 redeems the whole available balance.
+	AmountUSD float64 `json:"amount_usd"`
+}
+
+type redeemReferralResponse struct {
+	RedeemedUSD float64 `json:"redeemed_usd"`
 }

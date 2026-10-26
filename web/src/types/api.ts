@@ -62,6 +62,8 @@ export type PostDraft = {
   hashtags: string[];
   status: string;
   created_at: string;
+  images?: GeneratedImage[];
+  videos?: GeneratedVideo[];
   [key: string]: unknown;
 };
 
@@ -76,6 +78,8 @@ export type GeneratedImage = {
   created_at: string;
   client_id?: number;
   post_draft_id?: number;
+  provider?: string;
+  cost_usd?: number;
   [key: string]: unknown;
 };
 
@@ -91,6 +95,8 @@ export type GeneratedVideo = {
   client_id?: number;
   post_draft_id?: number;
   image_id?: number;
+  provider?: string;
+  cost_usd?: number;
   [key: string]: unknown;
 };
 
@@ -139,4 +145,49 @@ export type AdminUsersResponse = {
   total: number;
   page: number;
   page_size: number;
+};
+
+export type ModelPrice = {
+  provider: string;
+  label: string;
+  markup_percent: number;
+  estimated_cost_usd: number;
+};
+
+export type VideoModelPrice = ModelPrice & {
+  price_per_second_usd: number;
+  per_input_image_usd: number;
+  min_duration_seconds: number;
+  max_duration_seconds: number;
+  duration_step_seconds: number;
+};
+
+export type PricingMatrix = {
+  text: ModelPrice[];
+  image: ModelPrice[];
+  video: VideoModelPrice[];
+};
+
+export type ReferralModel = {
+  provider: string;
+  kind: string;
+  label: string;
+  markup_percent: number;
+  referrer_percent: number;
+  earned_usd: number;
+};
+
+export type ReferralOverview = {
+  code: string;
+  link: string;
+  referred_count: number;
+  total_earned_usd: number;
+  share_percent: number;
+  signup_bonus_usd: number;
+  referred_bonus_usd: number;
+  models: ReferralModel[];
+  withdrawals_enabled: boolean;
+  available_usd: number;
+  reserved_usd: number;
+  min_redeem_usd: number;
 };

@@ -26,15 +26,17 @@ func NewPostDraftRepository(db *gorm.DB) *PostDraftRepository {
 func (r *PostDraftRepository) Create(ctx context.Context, draft *domain.PostDraft) error {
 	p := r.q.PostDraft
 	record := &model.PostDraft{
-		ClientID:    draft.ClientID,
-		UserID:      draft.UserID,
-		Variation:   int32(draft.Variation),
-		Caption:     draft.Caption,
-		Hashtags:    draft.Hashtags,
-		ImagePrompt: draft.ImagePrompt,
-		Status:      draft.Status,
-		LlmProvider: draft.LLMProvider,
-		CostUSD:     draft.CostUSD,
+		ClientID:         draft.ClientID,
+		UserID:           draft.UserID,
+		Variation:        int32(draft.Variation),
+		Caption:          draft.Caption,
+		Hashtags:         draft.Hashtags,
+		CaptionInstagram: draft.CaptionInstagram,
+		CaptionTiktok:    draft.CaptionTikTok,
+		ImagePrompt:      draft.ImagePrompt,
+		Status:           draft.Status,
+		LlmProvider:      draft.LLMProvider,
+		CostUSD:          draft.CostUSD,
 	}
 	if err := p.WithContext(ctx).Create(record); err != nil {
 		return fmt.Errorf("create post draft: %w", err)
@@ -98,21 +100,23 @@ func (r *PostDraftRepository) UpdateStatus(ctx context.Context, id int64, status
 
 func toDomainPostDraft(m *model.PostDraft) *domain.PostDraft {
 	return &domain.PostDraft{
-		ID:              m.ID,
-		ClientID:        m.ClientID,
-		UserID:          m.UserID,
-		Variation:       int(m.Variation),
-		Caption:         m.Caption,
-		Hashtags:        m.Hashtags,
-		ImagePrompt:     m.ImagePrompt,
-		Status:          m.Status,
-		CreatedAt:       m.CreatedAt,
-		UpdatedAt:       m.UpdatedAt,
-		ScheduledAt:     m.ScheduledAt,
-		ScheduledChatID: m.ScheduledChatID,
-		RiverJobID:      m.RiverJobID,
-		LLMProvider:     m.LlmProvider,
-		CostUSD:         m.CostUSD,
+		ID:               m.ID,
+		ClientID:         m.ClientID,
+		UserID:           m.UserID,
+		Variation:        int(m.Variation),
+		Caption:          m.Caption,
+		CaptionInstagram: m.CaptionInstagram,
+		CaptionTikTok:    m.CaptionTiktok,
+		Hashtags:         m.Hashtags,
+		ImagePrompt:      m.ImagePrompt,
+		Status:           m.Status,
+		CreatedAt:        m.CreatedAt,
+		UpdatedAt:        m.UpdatedAt,
+		ScheduledAt:      m.ScheduledAt,
+		ScheduledChatID:  m.ScheduledChatID,
+		RiverJobID:       m.RiverJobID,
+		LLMProvider:      m.LlmProvider,
+		CostUSD:          m.CostUSD,
 	}
 }
 

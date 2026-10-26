@@ -1,0 +1,1 @@
+-- No seed data required for platform-specific post draft captions.

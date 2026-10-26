@@ -7,11 +7,13 @@ import { EmptyState } from "@/components/empty-state";
 import { MediaModal, type MediaModalItem } from "@/components/media-modal";
 import { CostEstimate, VideoOptionsPicker, useVideoOptions } from "@/components/model-picker";
 import { useClient } from "@/contexts/client-context";
+import { useI18n } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
 import { usePolling } from "@/hooks/use-polling";
 import { notifyMeChanged } from "@/hooks/use-me";
 import { apiFetch, ApiError } from "@/lib/api";
-import { buildAuthenticatedMediaUrl } from "@/lib/media";
+import { buildAuthenticatedMediaUrl, getPlatformCaptions } from "@/lib/media";
+import { browserTimeZone, formatInTimeZone, localInputToIso, nowAsLocalInput } from "@/lib/timezone";
 import { formatDateTime } from "@/lib/utils";
 import type { GeneratedImage, GeneratedVideo, PostDraft, PostsResponse } from "@/types/api";
 
@@ -26,6 +28,8 @@ const actionButton =
 export function GalleryGrid() {
   const { activeClient } = useClient();
   const { notify } = useToast();
+  const { t, timeZone, language } = useI18n();
+  const zone = timeZone || browserTimeZone();
   const [posts, setPosts] = useState<PostDraft[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +65,7 @@ export function GalleryGrid() {
       try {
         await loadPosts();
       } catch (caughtError) {
-        setError(caughtError instanceof ApiError ? caughtError.message : "Failed to load posts.");
+        setError(caughtError instanceof ApiError ? caughtError.message : "");
       } finally {
         setIsLoading(false);
       }
@@ -85,9 +89,9 @@ export function GalleryGrid() {
               method: "POST",
               body: JSON.stringify({ post_draft_id: postId }),
             });
-            notify("Video added to the post.", "success");
+            notify(t("gallery.videoAdded"), "success");
           } else {
-            notify("Video generation failed.", "error");
+            notify(t("gallery.videoFailed"), "error");
           }
         } catch {
           pendingVideos.current.delete(videoId);
@@ -101,33 +105,35 @@ export function GalleryGrid() {
   const publishPost = async (postId: number, platform: "instagram" | "tiktok") => {
     setPublishingKey(`${postId}-${platform}`);
     try {
-      const response = await apiFetch<{ media_id: string }>(`/posts/${postId}/publish`, {
+      const response = await apiFetch<{ media_id?: string }>(`/posts/${postId}/publish`, {
         method: "POST",
         body: JSON.stringify({ platform }),
       });
-      notify(`Published to ${platform} (${response.media_id}).`, "success");
+      notify(t("post.published", { platform: platform === "instagram" ? "Instagram" : "TikTok", id: response?.media_id ?? "" }), "success");
     } catch (caughtError) {
-      notify(caughtError instanceof ApiError ? caughtError.message : "Failed to publish post.", "error");
+      notify(caughtError instanceof ApiError ? caughtError.message : t("post.publishFailed"), "error");
     } finally {
       setPublishingKey(null);
     }
   };
 
   const schedulePost = async (postId: number) => {
-    if (!scheduleValue) {
-      notify("Choose a schedule time first.", "error");
+    const scheduledAt = scheduleValue ? localInputToIso(scheduleValue, zone) : null;
+    if (!scheduledAt) {
+      notify(t("post.chooseTime"), "error");
       return;
     }
     try {
       await apiFetch<void>(`/posts/${postId}/schedule`, {
         method: "POST",
-        body: JSON.stringify({ scheduled_at: new Date(scheduleValue).toISOString() }),
+        body: JSON.stringify({ scheduled_at: scheduledAt }),
       });
-      notify("Post scheduled.", "success");
+      notify(t("post.scheduledFor", { date: formatInTimeZone(scheduledAt, zone, language) }), "success");
+      setPosts((current) => current.map((post) => (post.id === postId ? { ...post, scheduled_at: scheduledAt } : post)));
       setSchedulePostId(null);
       setScheduleValue("");
     } catch (caughtError) {
-      notify(caughtError instanceof ApiError ? caughtError.message : "Failed to schedule post.", "error");
+      notify(caughtError instanceof ApiError ? caughtError.message : t("post.scheduleFailed"), "error");
     }
   };
 
@@ -147,9 +153,9 @@ export function GalleryGrid() {
       setPendingCount(pendingVideos.current.size);
       setVideoImageId(null);
       notifyMeChanged();
-      notify("Video generation started. It will appear on this post when ready.", "success");
+      notify(t("gallery.videoStarted"), "success");
     } catch (caughtError) {
-      notify(caughtError instanceof ApiError ? caughtError.message : "Failed to generate video.", "error");
+      notify(caughtError instanceof ApiError ? caughtError.message : t("variation.videoFailed"), "error");
     } finally {
       setIsGeneratingVideo(false);
     }
@@ -164,7 +170,7 @@ export function GalleryGrid() {
       if (deleteTarget.kind === "post") {
         await apiFetch<void>(`/posts/${deleteTarget.post.id}`, { method: "DELETE" });
         setPosts((current) => current.filter((post) => post.id !== deleteTarget.post.id));
-        notify("Post deleted.", "success");
+        notify(t("gallery.postDeleted"), "success");
       } else if (deleteTarget.kind === "image") {
         await apiFetch<void>(`/images/${deleteTarget.image.id}/discard`, { method: "POST" });
         setPosts((current) =>
@@ -174,7 +180,7 @@ export function GalleryGrid() {
               : post,
           ),
         );
-        notify("Image deleted.", "success");
+        notify(t("gallery.imageDeleted"), "success");
       } else {
         await apiFetch<void>(`/videos/${deleteTarget.video.id}/discard`, { method: "POST" });
         setPosts((current) =>
@@ -184,11 +190,11 @@ export function GalleryGrid() {
               : post,
           ),
         );
-        notify("Video deleted.", "success");
+        notify(t("gallery.videoDeleted"), "success");
       }
       setDeleteTarget(null);
     } catch (caughtError) {
-      notify(caughtError instanceof ApiError ? caughtError.message : "Failed to delete.", "error");
+      notify(caughtError instanceof ApiError ? caughtError.message : t("gallery.deleteFailed"), "error");
     } finally {
       setIsDeleting(false);
     }
@@ -200,23 +206,23 @@ export function GalleryGrid() {
 
   const deleteCopy =
     deleteTarget?.kind === "post"
-      ? { title: "Delete this post?", description: "The post and its attached images and videos will be removed." }
+      ? { title: t("gallery.deletePostTitle"), description: t("gallery.deletePostDescription") }
       : deleteTarget?.kind === "image"
-        ? { title: "Delete this image?", description: "This image will be removed from the post." }
-        : { title: "Delete this video?", description: "This video will be removed from the post." };
+        ? { title: t("gallery.deleteImageTitle"), description: t("gallery.deleteImageDescription") }
+        : { title: t("gallery.deleteVideoTitle"), description: t("gallery.deleteVideoDescription") };
 
   return (
     <div className="mx-auto w-full max-w-6xl">
       <div className="mb-4 sm:mb-6">
-        <h2 className="text-xl font-semibold text-foreground sm:text-2xl">Posts</h2>
-        <p className="mt-1 text-sm text-foreground/65">Saved drafts and their media for {activeClient.name}</p>
+        <h2 className="text-xl font-semibold text-foreground sm:text-2xl">{t("gallery.title")}</h2>
+        <p className="mt-1 text-sm text-foreground/65">{t("gallery.subtitle", { name: activeClient.name })}</p>
       </div>
 
-      {error ? <div className="mb-4 rounded-[var(--radius)] border border-[var(--destructive)] px-4 py-3 text-sm text-[var(--destructive)]">{error}</div> : null}
+      {error !== null ? <div className="mb-4 rounded-[var(--radius)] border border-[var(--destructive)] px-4 py-3 text-sm text-[var(--destructive)]">{error || t("gallery.loadFailed")}</div> : null}
 
       {isLoading ? (
         <div className="flex min-h-64 items-center justify-center rounded-[var(--radius)] border border-border bg-sidebar text-foreground/70">
-          <LoaderCircle className="mr-2 h-5 w-5 animate-spin" /> Loading posts…
+          <LoaderCircle className="mr-2 h-5 w-5 animate-spin" /> {t("gallery.loading")}
         </div>
       ) : null}
 
@@ -226,13 +232,19 @@ export function GalleryGrid() {
             <div key={post.id} className="min-w-0 rounded-[var(--radius)] border border-border bg-sidebar p-3 sm:p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-sm font-semibold text-foreground">Draft #{post.id}</p>
-                  <p className="mt-1 text-xs uppercase tracking-[0.12em] text-foreground/50">{post.status}</p>
+                  <p className="text-sm font-semibold text-foreground">{t("gallery.draft", { id: post.id })}</p>
+                  <p className="mt-1 text-xs uppercase tracking-[0.12em] text-foreground/50">
+                    {post.status === "draft" || post.status === "scheduled" || post.status === "published" ? t(`postStatus.${post.status}`) : post.status}
+                  </p>
+                  {post.scheduled_at ? (
+                    <p className="mt-1 text-xs text-[var(--accent)]">{t("post.scheduledFor", { date: formatInTimeZone(post.scheduled_at, zone, language) })}</p>
+                  ) : null}
                 </div>
                 <span className="text-right text-xs text-foreground/50">{formatDateTime(post.created_at)}</span>
               </div>
 
               <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-6 text-foreground">{post.caption}</p>
+              <PlatformCaptionSnippets post={post} />
               {post.hashtags?.length ? (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {post.hashtags.map((tag) => (
@@ -248,35 +260,41 @@ export function GalleryGrid() {
                   {post.images?.map((image) => (
                     <div key={`image-${image.id}`} className="rounded-[var(--radius-control)] border border-border bg-background p-2">
                       {image.url ? (
-                         
-                        <img
-                          alt={`Image ${image.id} for draft ${post.id}`}
-                          className="max-h-80 w-full rounded-[var(--radius-control)] object-cover"
-                          loading="lazy"
-                          src={buildAuthenticatedMediaUrl(image, "images") ?? ""}
-                        />
+                        <button
+                          aria-label={t("media.enlarge")}
+                          className="block w-full cursor-zoom-in rounded-[var(--radius-control)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                          onClick={() => setModalItem({ kind: "images", media: image, alt: t("gallery.imageAlt", { image: image.id, post: post.id }) })}
+                          type="button"
+                        >
+                          <img
+                            alt={t("gallery.imageAlt", { image: image.id, post: post.id })}
+                            className="max-h-80 w-full rounded-[var(--radius-control)] object-cover"
+                            loading="lazy"
+                            src={buildAuthenticatedMediaUrl(image, "images") ?? ""}
+                          />
+                        </button>
                       ) : null}
-                      <div className="mt-2 grid grid-cols-1 gap-2 min-[400px]:grid-cols-3">
+                      <div className="mt-2 flex flex-wrap gap-2 [&>button]:min-w-[6.5rem] [&>button]:flex-1 [&>button]:whitespace-nowrap">
                         <button
                           className={actionButton}
                           onClick={() => setModalItem({ kind: "images", media: image })}
                           type="button"
                         >
-                          <Expand className="h-4 w-4" /> View
+                          <Expand className="h-4 w-4" /> {t("gallery.view")}
                         </button>
                         <button
                           className={actionButton}
                           onClick={() => setVideoImageId((current) => (current === image.id ? null : image.id))}
                           type="button"
                         >
-                          <Video className="h-4 w-4" /> Video
+                          <Video className="h-4 w-4" /> {t("gallery.video")}
                         </button>
                         <button
                           className={`${actionButton} !border-[var(--destructive)] text-[var(--destructive)]`}
                           onClick={() => setDeleteTarget({ kind: "image", post, image })}
                           type="button"
                         >
-                          <Trash2 className="h-4 w-4" /> Delete
+                          <Trash2 className="h-4 w-4" /> {t("common.delete")}
                         </button>
                       </div>
                       {videoImageId === image.id ? (
@@ -290,7 +308,7 @@ export function GalleryGrid() {
                             type="button"
                           >
                             {isGeneratingVideo ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}
-                            Generate video
+                            {t("gallery.generateVideo")}
                           </button>
                         </div>
                       ) : null}
@@ -305,7 +323,7 @@ export function GalleryGrid() {
                           preload="metadata"
                           src={buildAuthenticatedMediaUrl(video, "videos") ?? ""}
                         >
-                          <track default kind="captions" label="Generated video" srcLang="en" />
+                          <track default kind="captions" label={t("media.generatedVideo")} srcLang="en" />
                         </video>
                       ) : null}
                       <button
@@ -313,7 +331,7 @@ export function GalleryGrid() {
                         onClick={() => setDeleteTarget({ kind: "video", post, video })}
                         type="button"
                       >
-                        <Trash2 className="h-4 w-4" /> Delete video
+                        <Trash2 className="h-4 w-4" /> {t("gallery.deleteVideo")}
                       </button>
                     </div>
                   ))}
@@ -327,7 +345,7 @@ export function GalleryGrid() {
                   onClick={() => void publishPost(post.id, "instagram")}
                   type="button"
                 >
-                  <Rocket className="h-4 w-4" /> Publish to Instagram
+                  <Rocket className="h-4 w-4" /> {t("post.publishTo", { platform: "Instagram" })}
                 </button>
                 <button
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
@@ -335,27 +353,32 @@ export function GalleryGrid() {
                   onClick={() => void publishPost(post.id, "tiktok")}
                   type="button"
                 >
-                  <Rocket className="h-4 w-4" /> Publish to TikTok
+                  <Rocket className="h-4 w-4" /> {t("post.publishTo", { platform: "TikTok" })}
                 </button>
                 <button
                   className={actionButton}
                   onClick={() => setSchedulePostId((current) => (current === post.id ? null : post.id))}
                   type="button"
                 >
-                  <CalendarClock className="h-4 w-4" /> Schedule Post
+                  <CalendarClock className="h-4 w-4" /> {t("post.schedule")}
                 </button>
                 <button
                   className={`${actionButton} !border-[var(--destructive)] text-[var(--destructive)]`}
                   onClick={() => setDeleteTarget({ kind: "post", post })}
                   type="button"
                 >
-                  <Trash2 className="h-4 w-4" /> Delete
+                  <Trash2 className="h-4 w-4" /> {t("common.delete")}
                 </button>
               </div>
 
               {schedulePostId === post.id ? (
                 <div className="mt-3 rounded-[var(--radius-control)] border border-border bg-background p-3">
+                  <label className="mb-2 block text-xs text-foreground/60" htmlFor={`gallery-schedule-${post.id}`}>
+                    {t("post.scheduleLabel", { zone })}
+                  </label>
                   <input
+                    id={`gallery-schedule-${post.id}`}
+                    min={nowAsLocalInput(zone)}
                     className="min-h-11 w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-2 text-base text-foreground outline-none transition-colors focus:border-[var(--accent)] sm:text-sm"
                     onChange={(event) => setScheduleValue(event.target.value)}
                     type="datetime-local"
@@ -366,7 +389,7 @@ export function GalleryGrid() {
                     onClick={() => void schedulePost(post.id)}
                     type="button"
                   >
-                    Save schedule
+                    {t("post.saveSchedule")}
                   </button>
                 </div>
               ) : null}
@@ -377,12 +400,13 @@ export function GalleryGrid() {
 
       {!isLoading && posts.length === 0 ? (
         <div className="rounded-[var(--radius)] border border-dashed border-border bg-sidebar px-6 py-10 text-center text-sm text-foreground/65">
-          No saved drafts yet.
+          {t("gallery.empty")}
         </div>
       ) : null}
       {modalItem ? <MediaModal item={modalItem} onClose={() => setModalItem(null)} /> : null}
       <ConfirmModal
-        confirmLabel="Delete"
+        cancelLabel={t("common.cancel")}
+        confirmLabel={t("common.delete")}
         description={deleteCopy.description}
         isBusy={isDeleting}
         onCancel={() => setDeleteTarget(null)}
@@ -390,6 +414,30 @@ export function GalleryGrid() {
         open={deleteTarget !== null}
         title={deleteCopy.title}
       />
+    </div>
+  );
+}
+
+function PlatformCaptionSnippets({ post }: { post: PostDraft }) {
+  const captions = getPlatformCaptions(post);
+  const entries = [
+    { key: "instagram", label: "Instagram", text: captions.instagram },
+    { key: "tiktok", label: "TikTok", text: captions.tiktok },
+  ].filter((entry): entry is { key: string; label: string; text: string } => Boolean(entry.text));
+  if (entries.length === 0) {
+    return null;
+  }
+  return (
+    <div className="mt-3 space-y-2">
+      {entries.map((entry) => (
+        <details key={entry.key} className="group rounded-[var(--radius-control)] border border-border bg-background px-3 py-2">
+          <summary className="cursor-pointer list-none text-xs font-medium uppercase tracking-wide text-foreground/60">
+            {entry.label}
+            <span className="mt-1 block font-normal normal-case tracking-normal text-foreground/80 line-clamp-2 group-open:hidden">{entry.text}</span>
+          </summary>
+          <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-foreground/90">{entry.text}</p>
+        </details>
+      ))}
     </div>
   );
 }

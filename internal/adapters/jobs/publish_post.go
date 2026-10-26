@@ -105,7 +105,12 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 
 	platform := job.Args.Platform
 	if platform == "" {
+		// Jobs enqueued without an explicit platform publish to Instagram,
+		// unless the client is only connected to TikTok.
 		platform = ports.PublisherInstagram
+		if !client.HasInstagramCredentials() && client.HasTikTokCredentials() {
+			platform = ports.PublisherTikTok
+		}
 	}
 
 	switch platform {
@@ -165,11 +170,9 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 		opts.ImageURL = imageURL
 	}
 
-	caption := strings.TrimSpace(draft.Caption)
-	if hashtags := strings.TrimSpace(draft.Hashtags); hashtags != "" {
-		caption = caption + "\n\n" + hashtags
-	}
-	opts.Caption = caption
+	// Omni-Channel Splitter: use the platform-specific caption variant,
+	// falling back to the generic caption for older drafts.
+	opts.Caption = draft.CaptionFor(platform)
 
 	mediaID, err := publisher.PublishPost(ctx, client, opts)
 	if err != nil {

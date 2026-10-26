@@ -232,6 +232,10 @@ type BotUseCase struct {
 	// (see SetContact).
 	contactEmail    string
 	contactTelegram string
+
+	// creativeState backs the Newsjack / Roast / One-Click Month flows
+	// (see creative_wizards.go).
+	creativeState
 }
 
 // TikTokAuthLinker builds TikTok OAuth authorization links; implemented by

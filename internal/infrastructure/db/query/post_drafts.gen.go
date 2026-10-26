@@ -41,6 +41,8 @@ func newPostDraft(db *gorm.DB, opts ...gen.DOOption) postDraft {
 	_postDraft.DeletedAt = field.NewField(tableName, "deleted_at")
 	_postDraft.LlmProvider = field.NewString(tableName, "llm_provider")
 	_postDraft.CostUSD = field.NewFloat64(tableName, "cost_usd")
+	_postDraft.CaptionInstagram = field.NewString(tableName, "caption_instagram")
+	_postDraft.CaptionTiktok = field.NewString(tableName, "caption_tiktok")
 
 	_postDraft.fillFieldMap()
 
@@ -50,23 +52,25 @@ func newPostDraft(db *gorm.DB, opts ...gen.DOOption) postDraft {
 type postDraft struct {
 	postDraftDo postDraftDo
 
-	ALL             field.Asterisk
-	ID              field.Int64
-	ClientID        field.Int64
-	UserID          field.Int64
-	Variation       field.Int32
-	Caption         field.String
-	Hashtags        field.String
-	ImagePrompt     field.String
-	Status          field.String
-	CreatedAt       field.Time
-	UpdatedAt       field.Time
-	ScheduledAt     field.Time
-	ScheduledChatID field.Int64
-	RiverJobID      field.Int64
-	DeletedAt       field.Field
-	LlmProvider     field.String
-	CostUSD         field.Float64
+	ALL              field.Asterisk
+	ID               field.Int64
+	ClientID         field.Int64
+	UserID           field.Int64
+	Variation        field.Int32
+	Caption          field.String
+	Hashtags         field.String
+	ImagePrompt      field.String
+	Status           field.String
+	CreatedAt        field.Time
+	UpdatedAt        field.Time
+	ScheduledAt      field.Time
+	ScheduledChatID  field.Int64
+	RiverJobID       field.Int64
+	DeletedAt        field.Field
+	LlmProvider      field.String
+	CostUSD          field.Float64
+	CaptionInstagram field.String
+	CaptionTiktok    field.String
 
 	fieldMap map[string]field.Expr
 }
@@ -99,6 +103,8 @@ func (p *postDraft) updateTableName(table string) *postDraft {
 	p.DeletedAt = field.NewField(table, "deleted_at")
 	p.LlmProvider = field.NewString(table, "llm_provider")
 	p.CostUSD = field.NewFloat64(table, "cost_usd")
+	p.CaptionInstagram = field.NewString(table, "caption_instagram")
+	p.CaptionTiktok = field.NewString(table, "caption_tiktok")
 
 	p.fillFieldMap()
 
@@ -125,7 +131,7 @@ func (p *postDraft) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (p *postDraft) fillFieldMap() {
-	p.fieldMap = make(map[string]field.Expr, 16)
+	p.fieldMap = make(map[string]field.Expr, 18)
 	p.fieldMap["id"] = p.ID
 	p.fieldMap["client_id"] = p.ClientID
 	p.fieldMap["user_id"] = p.UserID
@@ -142,6 +148,8 @@ func (p *postDraft) fillFieldMap() {
 	p.fieldMap["deleted_at"] = p.DeletedAt
 	p.fieldMap["llm_provider"] = p.LlmProvider
 	p.fieldMap["cost_usd"] = p.CostUSD
+	p.fieldMap["caption_instagram"] = p.CaptionInstagram
+	p.fieldMap["caption_tiktok"] = p.CaptionTiktok
 }
 
 func (p postDraft) clone(db *gorm.DB) postDraft {

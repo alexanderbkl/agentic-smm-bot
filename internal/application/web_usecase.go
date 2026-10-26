@@ -16,6 +16,7 @@ import (
 	"database/sql"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
@@ -60,6 +61,8 @@ type WebUseCase struct {
 	referrals   ports.ReferralRepository
 	withdrawals ports.WithdrawalRepository
 	botUsername string
+
+	webCreativeState
 }
 
 func NewWebUseCase(
@@ -311,6 +314,9 @@ func (w *WebUseCase) SaveDraft(ctx context.Context, userID, clientID int64, vari
 		ImagePrompt: variation.ImagePrompt,
 		Status:      domain.PostDraftStatusDraft,
 		CostUSD:     variation.CostUSD,
+
+		CaptionInstagram: strings.TrimSpace(variation.CaptionInstagram),
+		CaptionTikTok:    strings.TrimSpace(variation.CaptionTikTok),
 	}
 	if err := w.postDrafts.Create(ctx, draft); err != nil {
 		return nil, fmt.Errorf("create draft: %w", err)
@@ -451,11 +457,9 @@ func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, pl
 		opts.ImageURL = imageURL
 	}
 
-	caption := strings.TrimSpace(draft.Caption)
-	if hashtags := strings.TrimSpace(draft.Hashtags); hashtags != "" {
-		caption = caption + "\n\n" + hashtags
-	}
-	opts.Caption = caption
+	// Omni-Channel Splitter: use the platform-specific caption variant,
+	// falling back to the generic caption for older drafts.
+	opts.Caption = draft.CaptionFor(platform)
 
 	mediaID, err := publisher.PublishPost(ctx, client, opts)
 	if err != nil {
@@ -854,6 +858,10 @@ type Profile struct {
 	User             *domain.User
 	IsAdmin          bool
 	CreditBalanceUSD float64
+	// Timezone is the user's IANA timezone ("UTC" when unset).
+	Timezone string
+	// PreferredLanguage is the normalized UI language (en/es/ru/de).
+	PreferredLanguage string
 }
 
 // GetProfile returns the authenticated user's role and credit balance.
@@ -862,7 +870,12 @@ func (w *WebUseCase) GetProfile(ctx context.Context, userID int64) (*Profile, er
 	if err != nil {
 		return nil, err
 	}
-	p := &Profile{User: user, IsAdmin: w.adminIDs[user.TelegramID]}
+	p := &Profile{
+		User:              user,
+		IsAdmin:           w.adminIDs[user.TelegramID],
+		Timezone:          "UTC",
+		PreferredLanguage: string(i18n.Normalize(user.PreferredLanguage)),
+	}
 	if w.accounts != nil {
 		acct, err := w.accounts.Get(ctx, userID)
 		if err != nil {
@@ -870,6 +883,9 @@ func (w *WebUseCase) GetProfile(ctx context.Context, userID int64) (*Profile, er
 		}
 		p.CreditBalanceUSD = acct.CreditBalanceUSD
 		p.IsAdmin = isAdmin(w.adminIDs, user.TelegramID, acct.Role)
+		if acct.Timezone != "" {
+			p.Timezone = acct.Timezone
+		}
 	}
 	return p, nil
 }

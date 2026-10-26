@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
@@ -121,11 +122,50 @@ func (u *BotUseCase) finishModifyPostVariationWizard(ctx context.Context, chatID
 // serializePostVariation renders a PostVariation as plain text for the
 // "Original post variation" section of ModifyPostIdea's prompt.
 func serializePostVariation(variation ports.PostVariation) string {
-	return fmt.Sprintf("Caption: %s\nHashtags: %s\nImage prompt: %s",
+	return fmt.Sprintf("Caption: %s\nInstagram caption: %s\nTikTok caption: %s\nHashtags: %s\nImage prompt: %s",
 		variation.Caption,
+		variation.CaptionInstagram,
+		variation.CaptionTikTok,
 		strings.TrimSpace(strings.Join(variation.Hashtags, " ")),
 		variation.ImagePrompt,
 	)
+}
+
+// formatVariationCaptions renders a variation's copy for Telegram: the
+// Instagram and TikTok variants when the LLM produced them (Omni-Channel
+// Splitter), otherwise the generic caption.
+func formatVariationCaptions(variation ports.PostVariation) string {
+	ig := strings.TrimSpace(variation.CaptionInstagram)
+	tt := strings.TrimSpace(variation.CaptionTikTok)
+	if ig == "" && tt == "" {
+		return variation.Caption
+	}
+	var parts []string
+	if ig != "" {
+		parts = append(parts, "📸 Instagram:\n"+ig)
+	}
+	if tt != "" {
+		parts = append(parts, "🎵 TikTok:\n"+tt)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// formatDraftCaptions is formatVariationCaptions for a saved draft, with
+// each platform variant shortened to a snippet for list views.
+func formatDraftCaptions(draft domain.PostDraft, snippetLen int) string {
+	ig := strings.TrimSpace(draft.CaptionInstagram)
+	tt := strings.TrimSpace(draft.CaptionTikTok)
+	if ig == "" && tt == "" {
+		return draft.Caption
+	}
+	var parts []string
+	if ig != "" {
+		parts = append(parts, "📸 Instagram: "+shortText(ig, snippetLen))
+	}
+	if tt != "" {
+		parts = append(parts, "🎵 TikTok: "+shortText(tt, snippetLen))
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (u *BotUseCase) setModifyPostVariationWizard(chatID int64, state *modifyPostVariationWizardState) {

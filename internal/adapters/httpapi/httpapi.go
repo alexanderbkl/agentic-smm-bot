@@ -77,6 +77,9 @@ func (s *Server) Handler() http.Handler {
 	// here since <img>/<video> tags cannot send an Authorization header.
 	mux.Handle("GET /api/v1/me", s.auth(s.handleGetMe))
 	mux.Handle("GET /api/v1/usage", s.auth(s.handleGetUsage))
+	mux.Handle("GET /api/v1/pricing-matrix", s.auth(s.handlePricingMatrix))
+	mux.Handle("GET /api/v1/referral", s.auth(s.handleGetReferral))
+	mux.Handle("POST /api/v1/referral/redeem", s.auth(s.handleRedeemReferral))
 	mux.Handle("GET /api/v1/admin/users", s.auth(s.handleAdminListUsers))
 	mux.Handle("PUT /api/v1/admin/users/{id}/credit", s.auth(s.handleAdminSetCredit))
 

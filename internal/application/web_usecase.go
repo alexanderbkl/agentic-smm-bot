@@ -54,6 +54,12 @@ type WebUseCase struct {
 	usage       ports.UsageRepository
 	accounts    ports.AccountRepository
 	adminIDs    map[int64]bool
+
+	llms        map[string]ports.LLMProvider
+	pricing     ports.PricingRepository
+	referrals   ports.ReferralRepository
+	withdrawals ports.WithdrawalRepository
+	botUsername string
 }
 
 func NewWebUseCase(
@@ -226,7 +232,7 @@ func (w *WebUseCase) loadOwnedClient(ctx context.Context, userID, clientID int64
 // configured ports.LLMProvider with clientID's system prompt plus topic,
 // returning the 3 caption/hashtags/image-prompt variations rendered as
 // distinct AI message blocks by the web UI.
-func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int64, topic string, lang string) ([3]ports.PostVariation, error) {
+func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int64, topic string, lang string, model string) ([3]ports.PostVariation, error) {
 	var zero [3]ports.PostVariation
 	client, err := w.loadOwnedClient(ctx, userID, clientID)
 	if err != nil {
@@ -237,13 +243,14 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 	if v := strings.TrimSpace(client.Language); v != "" {
 		lang = v
 	}
-	// The web API doesn't expose a model choice, so reserve the more
-	// expensive of the two text models.
-	textEstimate := math.Max(estimateTextCostUSD(ports.LLMProviderOpenAI), estimateTextCostUSD(ports.LLMProviderGemini))
-	if err := requireCredit(ctx, w.accounts, userID, textEstimate); err != nil {
+	llm, llmName, err := w.resolveLLM(model)
+	if err != nil {
 		return zero, err
 	}
-	ideas, err := w.llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
+	if err := requireCredit(ctx, w.accounts, userID, w.textCostEstimate(ctx, llmName)); err != nil {
+		return zero, err
+	}
+	ideas, err := llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
 		ClientSystemPrompt: buildClientSystemPrompt(*client),
 		UserTopic:          strings.TrimSpace(topic),
 		Lang:               lang,
@@ -252,7 +259,7 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 	if err != nil {
 		return zero, fmt.Errorf("generate post ideas: %w", err)
 	}
-	recordTextUsage(ctx, w.usage, userID, "", ideas.CostUSD)
+	recordTextUsage(ctx, w.usage, userID, llmName, ideas.CostUSD)
 	// The generation cost covers all three variations; split it evenly so
 	// each saved draft carries its share in post_drafts.cost_usd.
 	if ideas.CostUSD != nil {
@@ -268,20 +275,23 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 // ModifyPostIdea mirrors the bot's post_modify callback: it applies the
 // free-text instructions to a single previously generated variation. The
 // system prompt is always rebuilt server-side from the owned client.
-func (w *WebUseCase) ModifyPostIdea(ctx context.Context, userID, clientID int64, originalText, instructions string) (*ports.PostVariation, error) {
+func (w *WebUseCase) ModifyPostIdea(ctx context.Context, userID, clientID int64, originalText, instructions, model string) (*ports.PostVariation, error) {
 	client, err := w.loadOwnedClient(ctx, userID, clientID)
 	if err != nil {
 		return nil, err
 	}
-	textEstimate := math.Max(estimateTextCostUSD(ports.LLMProviderOpenAI), estimateTextCostUSD(ports.LLMProviderGemini))
-	if err := requireCredit(ctx, w.accounts, userID, textEstimate); err != nil {
+	llm, llmName, err := w.resolveLLM(model)
+	if err != nil {
 		return nil, err
 	}
-	updated, err := w.llm.ModifyPostIdea(ctx, buildClientSystemPrompt(*client), originalText, strings.TrimSpace(instructions))
+	if err := requireCredit(ctx, w.accounts, userID, w.textCostEstimate(ctx, llmName)); err != nil {
+		return nil, err
+	}
+	updated, err := llm.ModifyPostIdea(ctx, buildClientSystemPrompt(*client), originalText, strings.TrimSpace(instructions))
 	if err != nil {
 		return nil, fmt.Errorf("modify post idea: %w", err)
 	}
-	recordTextUsage(ctx, w.usage, userID, "", updated.CostUSD)
+	recordTextUsage(ctx, w.usage, userID, llmName, updated.CostUSD)
 	return updated, nil
 }
 
@@ -313,6 +323,36 @@ func (w *WebUseCase) ListDrafts(ctx context.Context, userID, clientID int64) ([]
 		return nil, err
 	}
 	return w.postDrafts.ListByClientID(ctx, clientID)
+}
+
+// PostWithMedia is a post draft together with the images and videos
+// attached to it, mirroring the Telegram bot's per-post media listing.
+type PostWithMedia struct {
+	Draft  domain.PostDraft
+	Images []domain.GeneratedImage
+	Videos []domain.GeneratedVideo
+}
+
+// ListPostsWithMedia returns the client's post drafts, each with its
+// attached images and videos.
+func (w *WebUseCase) ListPostsWithMedia(ctx context.Context, userID, clientID int64) ([]PostWithMedia, error) {
+	drafts, err := w.ListDrafts(ctx, userID, clientID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PostWithMedia, 0, len(drafts))
+	for _, d := range drafts {
+		images, err := w.generatedImages.ListByPostDraftID(ctx, d.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list images for post draft: %w", err)
+		}
+		videos, err := w.generatedVideos.ListByPostDraftID(ctx, d.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list videos for post draft: %w", err)
+		}
+		out = append(out, PostWithMedia{Draft: d, Images: images, Videos: videos})
+	}
+	return out, nil
 }
 
 func (w *WebUseCase) loadOwnedDraft(ctx context.Context, userID, draftID int64) (*domain.PostDraft, error) {
@@ -475,16 +515,24 @@ func defaultImageProvider(providers map[string]ports.ImageProvider) ports.ImageP
 // GetImage, mirroring how fal.ai's Wan 2.5 video generation is polled
 // below (image generation is normally fast, but the same async contract
 // keeps the web API's media endpoints consistent).
-func (w *WebUseCase) GenerateImage(ctx context.Context, userID, clientID int64, prompt string, variationIndex int, lang string) (*domain.GeneratedImage, error) {
+func (w *WebUseCase) GenerateImage(ctx context.Context, userID, clientID int64, prompt string, variationIndex int, lang string, model string) (*domain.GeneratedImage, error) {
 	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
 		return nil, err
 	}
 	provider := defaultImageProvider(w.imageProviders)
+	if name := strings.ToLower(strings.TrimSpace(model)); name != "" {
+		p, ok := w.imageProviders[name]
+		if !ok || p == nil {
+			return nil, fmt.Errorf("%w: unknown image model %q", ErrInvalidInput, name)
+		}
+		provider = p
+	}
 	if provider == nil {
 		return nil, fmt.Errorf("no image provider configured")
 	}
 
-	if err := requireCredit(ctx, w.accounts, userID, estimatedImageCostUSD); err != nil {
+	imageEstimate := domain.ApplyMarkup(estimatedImageCostUSD, w.markups(ctx)[markupKey(domain.UsageKindImage, provider.Name())])
+	if err := requireCredit(ctx, w.accounts, userID, imageEstimate); err != nil {
 		return nil, err
 	}
 
@@ -581,18 +629,30 @@ func (w *WebUseCase) DiscardImage(ctx context.Context, userID, imageID int64) er
 // VideoProvider call (which itself polls fal.ai synchronously for up to
 // ~3 minutes) runs on a background goroutine; the web UI polls GetVideo
 // until the status changes.
-func (w *WebUseCase) GenerateVideo(ctx context.Context, userID, imageID int64, lang string) (*domain.GeneratedVideo, error) {
+func (w *WebUseCase) GenerateVideo(ctx context.Context, userID, imageID int64, lang string, model string, durationSeconds int) (*domain.GeneratedVideo, error) {
 	img, err := w.loadOwnedImage(ctx, userID, imageID)
 	if err != nil {
 		return nil, err
 	}
 
-	provider, ok := w.videoProviders[ports.VideoProviderWan25]
+	providerName := strings.ToLower(strings.TrimSpace(model))
+	if providerName == "" {
+		providerName = ports.VideoProviderWan25
+	}
+	provider, ok := w.videoProviders[providerName]
 	if !ok || provider == nil {
+		if strings.TrimSpace(model) != "" {
+			return nil, fmt.Errorf("%w: unknown or unconfigured video model %q", ErrInvalidInput, providerName)
+		}
 		return nil, fmt.Errorf("no video provider configured")
 	}
+	duration, err := normalizeVideoDuration(durationSeconds)
+	if err != nil {
+		return nil, err
+	}
 
-	if err := requireCredit(ctx, w.accounts, userID, estimateVideoCostUSD(ports.VideoProviderWan25, 0)); err != nil {
+	videoEstimate := domain.ApplyMarkup(estimateVideoCostUSD(providerName, duration), w.markups(ctx)[markupKey(domain.UsageKindVideo, providerName)])
+	if err := requireCredit(ctx, w.accounts, userID, videoEstimate); err != nil {
 		return nil, err
 	}
 
@@ -614,16 +674,18 @@ func (w *WebUseCase) GenerateVideo(ctx context.Context, userID, imageID int64, l
 		return nil, fmt.Errorf("create generated video: %w", err)
 	}
 
-	go w.generateVideoAsync(context.WithoutCancel(ctx), record.ID, provider, imageURL, lang)
+	go w.generateVideoAsync(context.WithoutCancel(ctx), record.ID, provider, imageURL, lang, duration)
 
 	return record, nil
 }
 
-func (w *WebUseCase) generateVideoAsync(ctx context.Context, videoID int64, provider ports.VideoProvider, imageURL, lang string) {
+func (w *WebUseCase) generateVideoAsync(ctx context.Context, videoID int64, provider ports.VideoProvider, imageURL, lang string, duration int) {
 	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
 		Prompt:   ports.DefaultMotionPrompt,
 		ImageURL: imageURL,
 		Lang:     lang,
+
+		DurationSeconds: duration,
 	})
 	if err != nil {
 		_ = w.generatedVideos.UpdateResult(ctx, videoID, "", nil, domain.VideoStatusFailed)

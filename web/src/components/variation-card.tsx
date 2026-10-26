@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { Image as ImageIcon, LoaderCircle, Pencil, RefreshCcw, Save, Trash2, Video } from "lucide-react";
+import { CostEstimate, VideoOptionsPicker, useVideoOptions } from "@/components/model-picker";
+import { notifyMeChanged } from "@/hooks/use-me";
 import { usePolling } from "@/hooks/use-polling";
 import { apiFetch, ApiError } from "@/lib/api";
 import { buildAuthenticatedMediaUrl, getVariationHashtags, getVariationText } from "@/lib/media";
@@ -18,11 +20,13 @@ type VariationCardProps = {
   topic: string;
   variation: PostVariation;
   variationIndex: number;
+  model?: string;
   onRegenerate: () => void;
 };
 
-export function VariationCard({ client, topic, variation: baseVariation, variationIndex, onRegenerate }: VariationCardProps) {
+export function VariationCard({ client, topic, variation: baseVariation, variationIndex, model, onRegenerate }: VariationCardProps) {
   const { notify } = useToast();
+  const videoOptions = useVideoOptions();
   const [draft, setDraft] = useState<PostDraft | null>(null);
   const [image, setImage] = useState<GeneratedImage | null>(null);
   const [video, setVideo] = useState<GeneratedVideo | null>(null);
@@ -112,6 +116,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
         }),
       });
       setImage(created);
+      notifyMeChanged();
       notify("Image generation started.", "success");
     } catch (caughtError) {
       setActionError(caughtError instanceof ApiError ? caughtError.message : "Failed to generate image.");
@@ -172,8 +177,10 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
           original_text: serializeVariation(caption, hashtags, variation.image_prompt),
           instructions: trimmed,
           language: client.language,
+          model: model || undefined,
         }),
       });
+      notifyMeChanged();
       setModified({ base: baseVariation, value: response.variation });
       setDraft(null);
       setIsModifyOpen(false);
@@ -196,9 +203,15 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
     try {
       const created = await apiFetch<GeneratedVideo>("/videos", {
         method: "POST",
-        body: JSON.stringify({ image_id: image.id, language: client.language }),
+        body: JSON.stringify({
+          image_id: image.id,
+          language: client.language,
+          model: videoOptions.provider || undefined,
+          duration_seconds: videoOptions.duration,
+        }),
       });
       setVideo(created);
+      notifyMeChanged();
       notify("Video generation started.", "success");
     } catch (caughtError) {
       setActionError(caughtError instanceof ApiError ? caughtError.message : "Failed to generate video.");
@@ -243,11 +256,11 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
   };
 
   return (
-    <div className="rounded-[var(--radius)] border border-border bg-sidebar p-4">
+    <div className="rounded-[var(--radius)] border border-border bg-sidebar p-3 sm:p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-xs uppercase tracking-[0.16em] text-foreground/45">Variation {variationIndex + 1}</p>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-foreground">{caption || topic}</p>
+          <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-foreground">{caption || topic}</p>
         </div>
         {draft ? (
           <span className="rounded-full border border-[var(--accent)] px-2 py-1 text-[10px] uppercase tracking-wide text-[var(--accent)]">
@@ -268,7 +281,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
 
       <div className="mt-4 flex flex-wrap gap-2">
         <button
-          className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background"
+          className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background"
           disabled={isSaving}
           onClick={() => void saveDraft()}
           type="button"
@@ -276,21 +289,21 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
           {isSaving ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} 💾 Save
         </button>
         <button
-          className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background"
+          className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background"
           onClick={onRegenerate}
           type="button"
         >
           <RefreshCcw className="h-4 w-4" /> 🔄 Regenerate
         </button>
         <button
-          className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background"
+          className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background"
           onClick={() => setIsModifyOpen((open) => !open)}
           type="button"
         >
           <Pencil className="h-4 w-4" /> ✏️ Modify
         </button>
         <button
-          className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background disabled:opacity-60"
+          className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background disabled:opacity-60"
           disabled={isGeneratingImage}
           onClick={() => void generateImage()}
           type="button"
@@ -302,14 +315,14 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
       {isModifyOpen ? (
         <div className="mt-3 rounded-[var(--radius-control)] border border-border bg-background p-3">
           <textarea
-            className="w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-[var(--accent)]"
+            className="w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-2 text-base text-foreground outline-none sm:text-sm transition-colors focus:border-[var(--accent)]"
             onChange={(event) => setInstructions(event.target.value)}
             placeholder="How should this post change? e.g. make it shorter and more playful"
             rows={3}
             value={instructions}
           />
           <button
-            className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
             disabled={isModifying || !instructions.trim()}
             onClick={() => void modifyVariation()}
             type="button"
@@ -322,7 +335,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
       {actionError ? <p className="mt-3 text-sm text-[var(--destructive)]">{actionError}</p> : null}
 
       {image ? (
-        <div className="mt-5 rounded-[var(--radius)] border border-border bg-background p-4">
+        <div className="mt-5 rounded-[var(--radius)] border border-border bg-background p-3 sm:p-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-foreground">Media canvas</p>
@@ -351,17 +364,24 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
             />
           ) : null}
 
+          {image.status === "cached" || image.status === "saved" ? (
+            <div className="mt-4 space-y-3 rounded-[var(--radius-control)] border border-border bg-sidebar p-3">
+              <VideoOptionsPicker disabled={isGeneratingVideo} options={videoOptions} />
+              <CostEstimate cost={videoOptions.estimate} insufficient={videoOptions.insufficient} />
+            </div>
+          ) : null}
+
           <div className="mt-4 flex flex-wrap gap-2">
             <button
-              className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-sidebar disabled:opacity-60"
-              disabled={(image.status !== "cached" && image.status !== "saved") || isGeneratingVideo}
+              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-sidebar disabled:opacity-60"
+              disabled={(image.status !== "cached" && image.status !== "saved") || isGeneratingVideo || videoOptions.insufficient}
               onClick={() => void generateVideo()}
               type="button"
             >
               {isGeneratingVideo ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />} 🎬 Generate Video
             </button>
             <button
-              className="rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              className="min-h-11 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
               disabled={image.status !== "cached" || isKeepingImage}
               onClick={() => void keepImage()}
               type="button"
@@ -369,7 +389,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
               💾 Keep
             </button>
             <button
-              className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--destructive)] px-3 py-2 text-sm text-[var(--destructive)] transition-colors hover:bg-[color-mix(in_srgb,var(--destructive)_10%,var(--bg))]"
+              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--destructive)] px-3 py-2 text-sm text-[var(--destructive)] transition-colors hover:bg-[color-mix(in_srgb,var(--destructive)_10%,var(--bg))]"
               onClick={() => void discardImage()}
               type="button"
             >
@@ -380,7 +400,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
       ) : null}
 
       {video ? (
-        <div className="mt-5 rounded-[var(--radius)] border border-border bg-background p-4">
+        <div className="mt-5 rounded-[var(--radius)] border border-border bg-background p-3 sm:p-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-foreground">Video cut</p>
@@ -413,7 +433,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
 
           <div className="mt-4 flex flex-wrap gap-2">
             <button
-              className="rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              className="min-h-11 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
               disabled={video.status !== "cached" || isKeepingVideo}
               onClick={() => void keepVideo()}
               type="button"
@@ -421,7 +441,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
               💾 Keep
             </button>
             <button
-              className="inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-[var(--destructive)] px-3 py-2 text-sm text-[var(--destructive)] transition-colors hover:bg-[color-mix(in_srgb,var(--destructive)_10%,var(--bg))]"
+              className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border border-[var(--destructive)] px-3 py-2 text-sm text-[var(--destructive)] transition-colors hover:bg-[color-mix(in_srgb,var(--destructive)_10%,var(--bg))]"
               onClick={() => void discardVideo()}
               type="button"
             >

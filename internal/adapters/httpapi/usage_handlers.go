@@ -133,3 +133,39 @@ func (s *Server) handleAdminSetCredit(w http.ResponseWriter, r *http.Request, us
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+func (s *Server) handlePricingMatrix(w http.ResponseWriter, r *http.Request, _ int64) {
+	writeJSON(w, http.StatusOK, toPricingMatrixResponse(s.webUseCase.PricingMatrix(r.Context())))
+}
+
+func (s *Server) handleGetReferral(w http.ResponseWriter, r *http.Request, userID int64) {
+	o, err := s.webUseCase.GetReferral(r.Context(), userID)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	resp := referralResponse{
+		Code: o.Code, Link: o.Link, ReferredCount: o.ReferredCount, TotalEarnedUSD: o.TotalEarnedUSD,
+		SharePercent: o.SharePercent, SignupBonusUSD: o.SignupBonusUSD, ReferredBonusUSD: o.ReferredBonusUSD,
+		Models: make([]referralModelDTO, 0, len(o.Models)), WithdrawalsEnabled: o.WithdrawalsEnabled,
+		AvailableUSD: o.AvailableUSD, ReservedUSD: o.ReservedUSD, MinRedeemUSD: o.MinRedeemUSD,
+	}
+	for _, m := range o.Models {
+		resp.Models = append(resp.Models, referralModelDTO(m))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleRedeemReferral(w http.ResponseWriter, r *http.Request, userID int64) {
+	var req redeemReferralRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	redeemed, err := s.webUseCase.RedeemReferral(r.Context(), userID, req.AmountUSD)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, redeemReferralResponse{RedeemedUSD: redeemed})
+}

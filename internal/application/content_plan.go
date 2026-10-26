@@ -487,6 +487,7 @@ func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanS
 		}
 		draft := &domain.PostDraft{
 			ClientID: p.clientID, UserID: p.userID, Caption: s.variation.Caption,
+			CaptionInstagram: s.variation.CaptionInstagram, CaptionTikTok: s.variation.CaptionTikTok,
 			Hashtags: strings.Join(s.variation.Hashtags, " "), ImagePrompt: s.variation.ImagePrompt, Status: "draft",
 		}
 		if p.llm != "" {
@@ -635,6 +636,10 @@ func (u *BotUseCase) handlePlanText(ctx context.Context, chatID int64, text stri
 		}
 		s := &p.slots[p.awaitSlot]
 		s.variation.Caption = text
+		// A hand-written caption replaces the LLM's platform variants, so
+		// publishing falls back to it on every platform.
+		s.variation.CaptionInstagram = ""
+		s.variation.CaptionTikTok = ""
 		s.generated = true
 		s.keep = true
 		return true, u.sendPlanSlot(chatID, p, p.awaitSlot)

@@ -62,23 +62,69 @@ Client objects also include `instagram_connected`, `tiktok_connected`, and (when
 
 `POST /api/v1/llm/post-ideas` — `{ client_id, topic, language }` →
 `{ "variations": [PostVariation, PostVariation, PostVariation] }`, where
-`PostVariation = { caption, hashtags: string[], image_prompt }`.
+`PostVariation = { caption, caption_instagram, caption_tiktok, hashtags: string[], image_prompt, cost_usd? }`.
+`caption_instagram` is the long, hashtag-heavy Instagram copy with an engagement prompt; `caption_tiktok`
+is a fast hook for on-screen text/voiceover with minimal hashtags; `caption` stays as the generic fallback.
 
 `POST /api/v1/llm/post-ideas/modify` — `{ client_id, system_prompt, original_text, instructions, language }` →
 `{ "variation": PostVariation }`. REST equivalent of the bot's `post_modify` callback
 (`LLMProvider.ModifyPostIdea`): applies free-text `instructions` to a single previously generated
 variation's serialized `original_text` instead of regenerating all 3 from scratch.
 
+### ⚡ Newsjack (instant trend adapter)
+
+`POST /api/v1/llm/newsjack-ideas` — `{ client_id, trend_input, language, model? }` → same
+`{ "variations": [PostVariation ×3] }` shape as `post-ideas`. `trend_input` is a trending URL, tweet or
+headline (max 4000 chars used). URLs found in it are fetched server-side (public http/https hosts only,
+6s timeout, 512 KB HTML cap) and their title/description are appended as context. `400` if `trend_input`
+is blank.
+
+### 🔥 Roast My Draft (target audience simulator)
+
+`POST /api/v1/llm/roast` → `{ critique: string, cost_usd? }`. The LLM role-plays the client's target
+audience and gives harsh, constructive feedback. Accepts either:
+
+- JSON: `{ client_id, draft_text?, image_base64?, language?, model? }` (`image_base64` may be a `data:` URI), or
+- `multipart/form-data`: fields `client_id`, `draft_text`, `language`, `model` plus an `image` file.
+
+At least one of text/image is required. Images must be PNG/JPEG/WebP/GIF (detected from bytes) and
+≤ 10 MB (`413` otherwise); text is capped at 6000 chars. `language` defaults to the client's language.
+
+### 🗓 One-Click Month (bulk background planning)
+
+`POST /api/v1/posts/bulk-plan` — `{ client_id, theme?, language?, count?, model?, with_images? }` →
+`202 Accepted` with a `Location: /api/v1/posts/bulk-plan/{job_id}` header and a `BulkPlanJob` body.
+`count` is 10–15 (default 12); `with_images` defaults to `true`. The full estimated cost (text batches +
+one image per post, markups applied) is checked upfront (`402` if the balance does not cover it), and
+credit is re-checked before each image. The job generates concepts in parallel batches, creates a post
+draft per concept (with Instagram/TikTok captions), generates and attaches its image, then — when the user
+has a Telegram chat and the job queue is enabled — schedules the drafts 48–72 h apart at 10:00 in the
+user's timezone (UTC by default), starting the next day.
+
+`GET /api/v1/posts/bulk-plan/{job_id}` — poll (every ~3s) until `status` is `"completed"` or `"failed"`:
+
+```json
+{ "job_id": "…", "client_id": 1, "status": "running|completed|failed", "total": 12, "completed": 5,
+  "failed": 0, "error": "", "created_at": "…", "updated_at": "…",
+  "items": [{ "post_draft_id": 42, "caption": "…", "image_id": 7, "scheduled_at": "…", "error": "" }] }
+```
+
+Jobs are kept in memory by the `cmd/webapi` process for 24 h and are only visible to their owner (`404`
+otherwise or after a restart; the drafts themselves persist).
+
 ## Post drafts (📄 View Posts)
 
 | Method | Path                         | Body                                                                 |
 | ------ | ---------------------------- | --------------------------------------------------------------------- |
 | GET    | `/api/v1/posts?client_id=`   | `{ "posts": PostDraft[] }`                                            |
-| POST   | `/api/v1/posts`               | `{ client_id, variation_index, caption, hashtags, image_prompt }`      |
+| POST   | `/api/v1/posts`               | `{ client_id, variation_index, caption, caption_instagram?, caption_tiktok?, hashtags, image_prompt }` |
 | GET    | `/api/v1/posts/{id}`          | —                                                                      |
 | DELETE | `/api/v1/posts/{id}`          | `204`                                                                  |
 | POST   | `/api/v1/posts/{id}/publish`  | `{ "platform": "instagram" \| "tiktok" }` → `{ "media_id": string }`   |
 | POST   | `/api/v1/posts/{id}/schedule` | `{ "scheduled_at": ISO8601 }` → `204`                                  |
+
+Post drafts include `caption_instagram` and `caption_tiktok`. Publishing (immediate or scheduled) picks
+the caption for the target platform and falls back to the generic `caption` when it is empty.
 
 ## Images (🎨 Generate Image)
 
@@ -98,7 +144,12 @@ pointing at the authenticated `GET /api/v1/media/images/{id}` endpoint.
 - `GET /api/v1/posts?client_id=` returns each post with nested `images` and `videos`.
 - `GET /api/v1/referral` → link, stats, per-model earnings and available balance;
   `POST /api/v1/referral/redeem` `{ amount_usd }` (≤0 = all) moves earnings into credit.
-- `GET /api/v1/me` → `{ id, telegram_id, username, first_name, is_admin, credit_balance_usd }`
+- `GET /api/v1/me` → `{ id, telegram_id, username, first_name, is_admin, credit_balance_usd, timezone, preferred_language }`
+  (`timezone` defaults to `"UTC"`; `preferred_language` is one of `en`, `es`, `ru`, `de`).
+- `GET /api/v1/settings/options` → `{ timezones: [{ id, label }], languages: [{ code, name }] }`
+- `PUT /api/v1/me/settings` — `{ timezone?, preferred_language? }` (at least one; IANA timezone, supported
+  language code) → updated `/me` body. Shared with the bot: the timezone drives scheduling and the
+  language is the one used by Telegram replies and the web UI.
 
 ## Credits & admin
 

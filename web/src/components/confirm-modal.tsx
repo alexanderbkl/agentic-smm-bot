@@ -8,12 +8,13 @@ type ConfirmModalProps = {
   title: string;
   description: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   isBusy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 };
 
-export function ConfirmModal({ open, title, description, confirmLabel = "Delete", isBusy, onConfirm, onCancel }: ConfirmModalProps) {
+export function ConfirmModal({ open, title, description, confirmLabel = "Delete", cancelLabel = "Cancel", isBusy, onConfirm, onCancel }: ConfirmModalProps) {
   useEffect(() => {
     if (!open) {
       return undefined;
@@ -33,6 +34,7 @@ export function ConfirmModal({ open, title, description, confirmLabel = "Delete"
 
   return (
     <div
+      aria-labelledby="confirm-modal-title"
       aria-modal="true"
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
       onClick={() => (isBusy ? undefined : onCancel())}
@@ -42,7 +44,7 @@ export function ConfirmModal({ open, title, description, confirmLabel = "Delete"
         className="w-full max-w-md rounded-[var(--radius)] border border-border bg-background p-5 sm:p-6"
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 className="text-lg font-semibold text-foreground">{title}</h2>
+        <h2 className="text-lg font-semibold text-foreground" id="confirm-modal-title">{title}</h2>
         <p className="mt-2 text-sm text-foreground/70">{description}</p>
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <button
@@ -51,7 +53,7 @@ export function ConfirmModal({ open, title, description, confirmLabel = "Delete"
             onClick={onCancel}
             type="button"
           >
-            Cancel
+            {cancelLabel}
           </button>
           <button
             autoFocus

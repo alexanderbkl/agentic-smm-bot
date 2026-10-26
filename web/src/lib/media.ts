@@ -51,3 +51,9 @@ export function buildAuthenticatedMediaUrl(
   absoluteUrl.searchParams.set("access_token", token);
   return absoluteUrl.toString();
 }
+
+/** Platform-specific captions (omni-channel); empty strings are treated as missing. */
+export function getPlatformCaptions(source: { caption_instagram?: unknown; caption_tiktok?: unknown }) {
+  const clean = (value: unknown) => (typeof value === "string" && value.trim().length > 0 ? value : undefined);
+  return { instagram: clean(source.caption_instagram), tiktok: clean(source.caption_tiktok) };
+}

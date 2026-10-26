@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -22,16 +23,21 @@ const (
 )
 
 type PostDraft struct {
-	ID          int64
-	ClientID    int64
-	UserID      int64
-	Variation   int
-	Caption     string
-	Hashtags    string
-	ImagePrompt string
-	Status      string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID        int64
+	ClientID  int64
+	UserID    int64
+	Variation int
+	Caption   string
+	// CaptionInstagram and CaptionTikTok are the platform-specific copy
+	// variants (Omni-Channel Splitter). Either may be empty for drafts
+	// saved before they existed, in which case Caption is used.
+	CaptionInstagram string
+	CaptionTikTok    string
+	Hashtags         string
+	ImagePrompt      string
+	Status           string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 	// ScheduledAt is the time at which a scheduled draft should be
 	// published, set only when Status is PostDraftStatusScheduled.
 	ScheduledAt *time.Time
@@ -48,4 +54,28 @@ type PostDraft struct {
 	// CostUSD is the estimated cost of the text generation that produced
 	// this draft, if known.
 	CostUSD *float64
+}
+
+// CaptionFor returns the caption to publish on platform ("instagram" or
+// "tiktok"), falling back to the generic Caption when the platform-specific
+// variant is empty. Hashtags are appended for Instagram and for the generic
+// fallback; the TikTok variant already carries its own (minimal) hashtags.
+func (d PostDraft) CaptionFor(platform string) string {
+	var caption string
+	switch platform {
+	case "tiktok":
+		caption = strings.TrimSpace(d.CaptionTikTok)
+		if caption != "" {
+			return caption
+		}
+	case "instagram":
+		caption = strings.TrimSpace(d.CaptionInstagram)
+	}
+	if caption == "" {
+		caption = strings.TrimSpace(d.Caption)
+	}
+	if hashtags := strings.TrimSpace(d.Hashtags); hashtags != "" && !strings.Contains(caption, hashtags) {
+		caption = caption + "\n\n" + hashtags
+	}
+	return caption
 }

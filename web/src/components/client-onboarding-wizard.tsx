@@ -3,17 +3,18 @@
 import { useMemo, useState } from "react";
 import { LoaderCircle, X } from "lucide-react";
 import { useClient } from "@/contexts/client-context";
+import { useT } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { ClientPayload } from "@/types/api";
 
 const steps = [
-  { key: "name", label: "Name", placeholder: "Acme Fitness" },
-  { key: "material", label: "Material", placeholder: "Brand story, offers, differentiators" },
-  { key: "goals", label: "Goals", placeholder: "Grow reach, drive inquiries, promote offers" },
-  { key: "platform", label: "Platform", placeholder: "Instagram" },
-  { key: "language", label: "Language", placeholder: "English" },
+  { key: "name", label: "wizard.name", placeholder: "wizard.namePlaceholder" },
+  { key: "material", label: "wizard.material", placeholder: "wizard.materialPlaceholder" },
+  { key: "goals", label: "wizard.goals", placeholder: "wizard.goalsPlaceholder" },
+  { key: "platform", label: "wizard.platform", placeholder: "wizard.platformPlaceholder" },
+  { key: "language", label: "wizard.language", placeholder: "wizard.languagePlaceholder" },
 ] as const;
 
 type StepKey = (typeof steps)[number]["key"];
@@ -29,6 +30,7 @@ const initialValues: ClientPayload = {
 export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { createClient, refreshClients } = useClient();
   const { notify } = useToast();
+  const t = useT();
   const [stepIndex, setStepIndex] = useState(0);
   const [values, setValues] = useState<ClientPayload>(initialValues);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +57,7 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
 
   const handleNext = async () => {
     if (!isValid) {
-      setError(`${currentStep.label} is required.`);
+      setError(t("wizard.required", { field: t(currentStep.label) }));
       return;
     }
 
@@ -69,10 +71,10 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
       setError(null);
       await createClient(values);
       await refreshClients();
-      notify("Client created.", "success");
+      notify(t("wizard.created"), "success");
       closeAndReset();
     } catch (caughtError) {
-      const message = caughtError instanceof ApiError ? caughtError.message : "Failed to create client.";
+      const message = caughtError instanceof ApiError ? caughtError.message : t("wizard.createFailed");
       setError(message);
     } finally {
       setIsSubmitting(false);
@@ -88,11 +90,11 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
       <div className="max-h-[100dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-[var(--radius)] border border-border bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-[var(--radius)] sm:p-6">
         <div className="mb-6 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-xl font-semibold text-foreground">New client onboarding</h2>
-            <p className="mt-1 text-sm text-foreground/70">Step {stepIndex + 1} of {steps.length}</p>
+            <h2 className="text-xl font-semibold text-foreground">{t("wizard.title")}</h2>
+            <p className="mt-1 text-sm text-foreground/70">{t("wizard.step", { n: stepIndex + 1, total: steps.length })}</p>
           </div>
           <button
-            aria-label="Close onboarding wizard"
+            aria-label={t("common.close")}
             className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border text-foreground/70 transition-colors hover:bg-sidebar hover:text-foreground"
             onClick={closeAndReset}
             type="button"
@@ -114,13 +116,13 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
         </div>
 
         <label className="block text-sm font-medium text-foreground" htmlFor={currentStep.key}>
-          {currentStep.label}
+          {t(currentStep.label)}
         </label>
         <textarea
           className="mt-2 min-h-32 w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-2 text-base sm:text-sm text-foreground outline-none transition-colors focus:border-[var(--accent)]"
           id={currentStep.key}
           onChange={(event) => updateValue(currentStep.key, event.target.value)}
-          placeholder={currentStep.placeholder}
+          placeholder={t(currentStep.placeholder)}
           value={currentValue}
         />
 
@@ -133,7 +135,7 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
             onClick={() => setStepIndex((current) => current - 1)}
             type="button"
           >
-            Back
+            {t("common.back")}
           </button>
           <button
             className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
@@ -142,7 +144,7 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
             type="button"
           >
             {isSubmitting ? <LoaderCircle className="h-4 w-4 animate-spin" /> : null}
-            {isLastStep ? "Create" : "Next"}
+            {isLastStep ? t("wizard.create") : t("common.next")}
           </button>
         </div>
       </div>

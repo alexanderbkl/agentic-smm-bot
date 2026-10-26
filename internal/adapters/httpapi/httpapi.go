@@ -53,6 +53,11 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("POST /api/v1/llm/post-ideas", s.auth(s.handlePostIdeas))
 	mux.Handle("POST /api/v1/llm/post-ideas/modify", s.auth(s.handleModifyPostIdea))
+	mux.Handle("POST /api/v1/llm/newsjack-ideas", s.auth(s.handleNewsjackIdeas))
+	mux.Handle("POST /api/v1/llm/roast", s.auth(s.handleRoast))
+
+	mux.Handle("POST /api/v1/posts/bulk-plan", s.auth(s.handleStartBulkPlan))
+	mux.Handle("GET /api/v1/posts/bulk-plan/{job_id}", s.auth(s.handleGetBulkPlan))
 
 	mux.Handle("GET /api/v1/posts", s.auth(s.handleListPosts))
 	mux.Handle("POST /api/v1/posts", s.auth(s.handleCreatePost))
@@ -76,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 	// Authenticated media streaming. auth() also accepts ?access_token=
 	// here since <img>/<video> tags cannot send an Authorization header.
 	mux.Handle("GET /api/v1/me", s.auth(s.handleGetMe))
+	mux.Handle("PUT /api/v1/me/settings", s.auth(s.handleUpdateSettings))
+	mux.Handle("GET /api/v1/settings/options", s.auth(s.handleSettingsOptions))
 	mux.Handle("GET /api/v1/usage", s.auth(s.handleGetUsage))
 	mux.Handle("GET /api/v1/pricing-matrix", s.auth(s.handlePricingMatrix))
 	mux.Handle("GET /api/v1/referral", s.auth(s.handleGetReferral))

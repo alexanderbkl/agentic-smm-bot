@@ -1,34 +1,170 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { AppWindow } from "lucide-react";
+import { AppWindow, Menu, Trash2 } from "lucide-react";
 import { ClientOnboardingWizard } from "@/components/client-onboarding-wizard";
+import { ConfirmModal } from "@/components/confirm-modal";
 import { Sidebar } from "@/components/sidebar";
+import { useClient } from "@/contexts/client-context";
+import { useToast } from "@/contexts/toast-context";
+import { useMediaQuery } from "@/hooks/use-media-query";
+import { ApiError } from "@/lib/api";
 import { isPublicRoute } from "@/lib/public-routes";
+import { cn } from "@/lib/utils";
+
+const COLLAPSED_KEY = "smm.sidebar.collapsed";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { activeClient, deleteClient } = useClient();
+  const { notify } = useToast();
   const [wizardOpen, setWizardOpen] = useState(false);
+  // Drawer state for narrow screens (closed by default); `collapsed` is the persisted docked state for md+.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const isDocked = useMediaQuery("(min-width: 768px)");
+
+  useEffect(() => {
+     
+    setCollapsed(window.localStorage.getItem(COLLAPSED_KEY) === "1");
+  }, []);
+
+  useEffect(() => {
+     
+    setDrawerOpen(false);
+  }, [pathname]);
+
+  const sidebarVisible = isDocked ? !collapsed : drawerOpen;
+
+  useEffect(() => {
+    if (isDocked || !drawerOpen) {
+      return undefined;
+    }
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setDrawerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [drawerOpen, isDocked]);
+
+  const toggleSidebar = useCallback(() => {
+    if (isDocked) {
+      setCollapsed((current) => {
+        window.localStorage.setItem(COLLAPSED_KEY, current ? "0" : "1");
+        return !current;
+      });
+    } else {
+      setDrawerOpen((current) => !current);
+    }
+  }, [isDocked]);
+
+  const closeSidebar = useCallback(() => {
+    if (isDocked) {
+      setCollapsed(true);
+      window.localStorage.setItem(COLLAPSED_KEY, "1");
+    } else {
+      setDrawerOpen(false);
+    }
+  }, [isDocked]);
+
+  const handleDelete = async () => {
+    if (!activeClient) {
+      return;
+    }
+    setIsDeleting(true);
+    try {
+      await deleteClient(activeClient.id);
+      notify("Client deleted.", "success");
+      setConfirmOpen(false);
+    } catch (error) {
+      notify(error instanceof ApiError ? error.message : "Failed to delete client.", "error");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   if (isPublicRoute(pathname)) {
     return <>{children}</>;
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <Sidebar onOpenWizard={() => setWizardOpen(true)} />
+    <div className="min-h-dvh bg-background text-foreground">
+      <Sidebar
+        onClose={closeSidebar}
+        onPick={() => setDrawerOpen(false)}
+        onOpenWizard={() => {
+          setWizardOpen(true);
+          setDrawerOpen(false);
+        }}
+        visible={sidebarVisible}
+      />
+      {drawerOpen ? (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/50 md:hidden"
+          onClick={() => setDrawerOpen(false)}
+        />
+      ) : null}
       <ClientOnboardingWizard onClose={() => setWizardOpen(false)} open={wizardOpen} />
-      <div className="pl-[260px]">
-        <div className="mx-auto flex min-h-screen w-full max-w-[1280px] flex-col px-6 py-6">
-          <div className="mb-6 flex items-center gap-3 rounded-[var(--radius)] border border-border bg-sidebar px-4 py-3">
-            <AppWindow className="h-5 w-5 text-[var(--accent)]" />
-            <div>
-              <p className="text-sm font-medium">Enterprise SMM workspace</p>
-              <p className="text-xs text-foreground/60">Prompt, curate, save, and publish campaign-ready content.</p>
+      <ConfirmModal
+        confirmLabel="Delete client"
+        description={`Are you sure you want to delete ${activeClient ? `"${activeClient.name}"` : "this client"}? Its posts, images and videos will be removed as well.`}
+        isBusy={isDeleting}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void handleDelete()}
+        open={confirmOpen}
+        title="Delete this client?"
+      />
+      <div className={cn("transition-[padding] duration-200", collapsed ? "md:pl-0" : "md:pl-[260px]")}>
+        <div className="mx-auto flex min-h-dvh w-full max-w-[1280px] flex-col px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pt-6">
+          <div className="sticky top-0 z-30 -mx-3 mb-4 flex items-center gap-2 border-b border-border bg-background/95 px-3 pb-3 pt-[max(0.25rem,env(safe-area-inset-top))] backdrop-blur sm:static sm:mx-0 sm:mb-6 sm:gap-3 sm:rounded-[var(--radius)] sm:border sm:bg-sidebar sm:px-4 sm:py-3">
+            <button
+              aria-controls="app-sidebar"
+              aria-expanded={sidebarVisible}
+              aria-label={sidebarVisible ? "Hide sidebar" : "Show sidebar"}
+              className={cn(
+                "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border text-foreground transition-colors hover:bg-sidebar",
+                isDocked && !collapsed && "md:hidden",
+              )}
+              onClick={toggleSidebar}
+              type="button"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <AppWindow className="hidden h-5 w-5 shrink-0 text-[var(--accent)] sm:block" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium">
+                {activeClient ? activeClient.name : "Enterprise SMM workspace"}
+              </p>
+              <p className="hidden truncate text-xs text-foreground/60 sm:block">
+                {activeClient
+                  ? `${activeClient.platform} · ${activeClient.language}`
+                  : "Prompt, curate, save, and publish campaign-ready content."}
+              </p>
             </div>
+            {activeClient ? (
+              <button
+                className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 text-sm text-[var(--destructive)] transition-colors hover:bg-background"
+                onClick={() => setConfirmOpen(true)}
+                type="button"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span className="hidden sm:inline">Delete Client</span>
+                <span className="sr-only sm:hidden">Delete Client</span>
+              </button>
+            ) : null}
           </div>
-          <div className="flex-1">{children}</div>
+          <div className="min-w-0 flex-1">{children}</div>
         </div>
       </div>
     </div>

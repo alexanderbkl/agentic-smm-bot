@@ -31,14 +31,14 @@ export default function UsagePage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-end justify-between">
-        <h2 className="text-xl font-semibold">Usage</h2>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h2 className="text-xl font-semibold sm:text-2xl">Usage</h2>
         <div className="rounded-[var(--radius)] border border-border bg-sidebar px-4 py-2 text-sm">
           Remaining credit: <span className="font-semibold">{me ? usd(me.credit_balance_usd) : "…"}</span>
         </div>
       </div>
       {error ? <p className="text-sm text-red-500">{error}</p> : null}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
         {PERIODS.map(({ key, label }) => {
           const period = usage?.periods[key];
           return (

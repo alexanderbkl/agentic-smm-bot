@@ -84,8 +84,8 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-xl rounded-[var(--radius)] border border-border bg-background p-6">
+    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4">
+      <div className="max-h-[100dvh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-[var(--radius)] border border-border bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:rounded-[var(--radius)] sm:p-6">
         <div className="mb-6 flex items-start justify-between gap-4">
           <div>
             <h2 className="text-xl font-semibold text-foreground">New client onboarding</h2>
@@ -93,7 +93,7 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
           </div>
           <button
             aria-label="Close onboarding wizard"
-            className="rounded-[var(--radius-control)] border border-border p-2 text-foreground/70 transition-colors hover:bg-sidebar hover:text-foreground"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border text-foreground/70 transition-colors hover:bg-sidebar hover:text-foreground"
             onClick={closeAndReset}
             type="button"
           >
@@ -117,7 +117,7 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
           {currentStep.label}
         </label>
         <textarea
-          className="mt-2 min-h-32 w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-2 text-sm text-foreground outline-none transition-colors focus:border-[var(--accent)]"
+          className="mt-2 min-h-32 w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-2 text-base sm:text-sm text-foreground outline-none transition-colors focus:border-[var(--accent)]"
           id={currentStep.key}
           onChange={(event) => updateValue(currentStep.key, event.target.value)}
           placeholder={currentStep.placeholder}
@@ -128,7 +128,7 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
 
         <div className="mt-6 flex items-center justify-between gap-3">
           <button
-            className="rounded-[var(--radius-control)] border border-border px-4 py-2 text-sm text-foreground transition-colors hover:bg-sidebar disabled:opacity-50"
+            className="min-h-11 rounded-[var(--radius-control)] border border-border px-4 py-2 text-sm text-foreground transition-colors hover:bg-sidebar disabled:opacity-50"
             disabled={stepIndex === 0 || isSubmitting}
             onClick={() => setStepIndex((current) => current - 1)}
             type="button"
@@ -136,7 +136,7 @@ export function ClientOnboardingWizard({ open, onClose }: { open: boolean; onClo
             Back
           </button>
           <button
-            className="inline-flex items-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+            className="inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
             disabled={!isValid || isSubmitting}
             onClick={() => void handleNext()}
             type="button"

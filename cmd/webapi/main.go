@@ -18,6 +18,7 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/httpapi"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/jobs"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/linkpreview"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/llm"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/publisher"
@@ -140,6 +141,7 @@ func main() {
 	)
 
 	webUseCase.SetLLMProviders(llm.NewLLMProviders())
+	webUseCase.SetLinkPreviewer(linkpreview.New())
 	webUseCase.SetPricingRepository(postgres.NewPricingRepository(db))
 	webUseCase.SetReferrals(postgres.NewReferralRepository(db), postgres.NewWithdrawalRepository(db), botUsername)
 	webUseCase.SetUsageRepository(postgres.NewUsageRepository(db))

@@ -13,6 +13,7 @@ import (
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/jobs"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/linkpreview"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/llm"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/publisher"
@@ -139,6 +140,7 @@ func main() {
 		log.Printf("web login links will use base URL %q", cfg.WebUIBaseURL)
 	}
 	useCase.SetLLMProviders(llm.NewLLMProviders())
+	useCase.SetLinkPreviewer(linkpreview.New())
 	useCase.SetTikTokOAuth(tiktokOAuth)
 	if tiktokOAuth.Enabled() {
 		notifier := &tiktokoauth.ExpiryNotifier{
@@ -367,6 +369,14 @@ func handleCallbackQuery(useCase *application.BotUseCase, cb *tgbotapi.CallbackQ
 // in one message.
 func handlePhotoMessage(useCase *application.BotUseCase, msg *tgbotapi.Message) {
 	photo := msg.Photo[len(msg.Photo)-1]
+
+	// "Roast My Draft" consumes the photo and its caption together.
+	if handled, err := useCase.HandleRoastPhoto(context.Background(), msg.Chat.ID, photo.FileID, msg.Caption); handled || err != nil {
+		if err != nil {
+			log.Printf("handle roast photo failed: %v", err)
+		}
+		return
+	}
 
 	handled, err := useCase.HandleWizardPhoto(context.Background(), msg.Chat.ID, photo.FileID)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 )
 
@@ -59,6 +60,17 @@ type meResponse struct {
 	FirstName        string  `json:"first_name,omitempty"`
 	IsAdmin          bool    `json:"is_admin"`
 	CreditBalanceUSD float64 `json:"credit_balance_usd"`
+	// Timezone is the user's IANA timezone ("UTC" when unset).
+	Timezone          string `json:"timezone"`
+	PreferredLanguage string `json:"preferred_language"`
+}
+
+func toMeResponse(p *application.Profile) meResponse {
+	return meResponse{
+		ID: p.User.ID, TelegramID: p.User.TelegramID, Username: p.User.Username,
+		FirstName: p.User.FirstName, IsAdmin: p.IsAdmin, CreditBalanceUSD: p.CreditBalanceUSD,
+		Timezone: p.Timezone, PreferredLanguage: p.PreferredLanguage,
+	}
 }
 
 func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -67,10 +79,7 @@ func (s *Server) handleGetMe(w http.ResponseWriter, r *http.Request, userID int6
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, meResponse{
-		ID: p.User.ID, TelegramID: p.User.TelegramID, Username: p.User.Username,
-		FirstName: p.User.FirstName, IsAdmin: p.IsAdmin, CreditBalanceUSD: p.CreditBalanceUSD,
-	})
+	writeJSON(w, http.StatusOK, toMeResponse(p))
 }
 
 type adminUserDTO struct {

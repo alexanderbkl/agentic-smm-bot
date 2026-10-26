@@ -41,6 +41,9 @@ export type ClientPayload = Pick<
 
 export type PostVariation = {
   caption?: string;
+  caption_instagram?: string;
+  caption_tiktok?: string;
+  image_prompt?: string;
   hashtags?: string[];
   text?: string;
   content?: string;
@@ -59,8 +62,11 @@ export type PostDraft = {
   id: number;
   client_id: number;
   caption: string;
+  caption_instagram?: string;
+  caption_tiktok?: string;
   hashtags: string[];
   status: string;
+  scheduled_at?: string | null;
   created_at: string;
   images?: GeneratedImage[];
   videos?: GeneratedVideo[];
@@ -111,6 +117,45 @@ export type MeResponse = {
   first_name?: string;
   is_admin: boolean;
   credit_balance_usd: number;
+  timezone?: string;
+  preferred_language?: string;
+};
+
+export type SettingsOptions = {
+  timezones: { id: string; label: string }[];
+  languages: { code: string; name: string }[];
+};
+
+export type RoastResponse = {
+  critique: string;
+  cost_usd?: number;
+};
+
+export type BulkPlanStartResponse = {
+  job_id: string;
+  status: "running";
+  total: number;
+};
+
+export type BulkPlanItem = {
+  post_draft_id: number;
+  caption: string;
+  scheduled_at?: string;
+  image_id?: number;
+  error?: string;
+};
+
+export type BulkPlanJob = {
+  job_id: string;
+  client_id: number;
+  status: "running" | "completed" | "failed";
+  total: number;
+  completed: number;
+  failed: number;
+  error?: string;
+  items?: BulkPlanItem[];
+  created_at?: string;
+  updated_at?: string;
 };
 
 export type UsageKind = {

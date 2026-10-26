@@ -13,7 +13,19 @@ export default function WebDocsPage() {
       <ul>
         <li>Client switcher and onboarding wizard to create and edit clients.</li>
         <li>Content engine: write a prompt, generate several post variations, then save or publish the ones you like.</li>
-        <li>Publishing and scheduling to connected Instagram and TikTok accounts.</li>
+        <li>Publishing and scheduling to connected Instagram and TikTok accounts. After saving a draft, inline <strong>🚀 Publish now</strong> and <strong>🗓 Schedule</strong> buttons appear (publishing needs a kept image or video).</li>
+        <li>Variations can include platform-specific captions for Instagram and TikTok, shown as tabs and saved with the draft.</li>
+        <li>The estimated image cost is shown next to <strong>Generate image</strong>; click any generated image to enlarge it.</li>
+      </ul>
+      <h2>Content modes</h2>
+      <ul>
+        <li><strong>⚡ Newsjack</strong>: paste a trending URL, tweet or headline to get on-brand posts that ride the trend.</li>
+        <li><strong>🔥 Roast my draft</strong>: paste a draft and/or upload an image for an honest critique with concrete improvements.</li>
+        <li><strong>🗓 One-click month</strong>: plan 10–15 posts (optionally around a theme); they are written, illustrated and scheduled over the next month with live progress.</li>
+      </ul>
+      <h2>Settings</h2>
+      <ul>
+        <li>Choose the interface language (English, Español, Русский, Deutsch) and your timezone, used for scheduling and dates.</li>
       </ul>
       <h2>Gallery</h2>
       <ul>

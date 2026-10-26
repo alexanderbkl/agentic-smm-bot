@@ -14,22 +14,24 @@ const TableNamePostDraft = "post_drafts"
 
 // PostDraft mapped from table <post_drafts>
 type PostDraft struct {
-	ID              int64          `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
-	ClientID        int64          `gorm:"column:client_id;not null" json:"client_id"`
-	UserID          int64          `gorm:"column:user_id;not null" json:"user_id"`
-	Variation       int32          `gorm:"column:variation;not null" json:"variation"`
-	Caption         string         `gorm:"column:caption;not null" json:"caption"`
-	Hashtags        string         `gorm:"column:hashtags;not null" json:"hashtags"`
-	ImagePrompt     string         `gorm:"column:image_prompt;not null" json:"image_prompt"`
-	Status          string         `gorm:"column:status;not null;default:draft" json:"status"`
-	CreatedAt       time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
-	UpdatedAt       time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
-	ScheduledAt     *time.Time     `gorm:"column:scheduled_at" json:"scheduled_at"`
-	ScheduledChatID *int64         `gorm:"column:scheduled_chat_id" json:"scheduled_chat_id"`
-	RiverJobID      *int64         `gorm:"column:river_job_id" json:"river_job_id"`
-	DeletedAt       gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
-	LlmProvider     *string        `gorm:"column:llm_provider" json:"llm_provider"`
-	CostUSD         *float64       `gorm:"column:cost_usd" json:"cost_usd"`
+	ID               int64          `gorm:"column:id;primaryKey;autoIncrement:true" json:"id"`
+	ClientID         int64          `gorm:"column:client_id;not null" json:"client_id"`
+	UserID           int64          `gorm:"column:user_id;not null" json:"user_id"`
+	Variation        int32          `gorm:"column:variation;not null" json:"variation"`
+	Caption          string         `gorm:"column:caption;not null" json:"caption"`
+	Hashtags         string         `gorm:"column:hashtags;not null" json:"hashtags"`
+	ImagePrompt      string         `gorm:"column:image_prompt;not null" json:"image_prompt"`
+	Status           string         `gorm:"column:status;not null;default:draft" json:"status"`
+	CreatedAt        time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	UpdatedAt        time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	ScheduledAt      *time.Time     `gorm:"column:scheduled_at" json:"scheduled_at"`
+	ScheduledChatID  *int64         `gorm:"column:scheduled_chat_id" json:"scheduled_chat_id"`
+	RiverJobID       *int64         `gorm:"column:river_job_id" json:"river_job_id"`
+	DeletedAt        gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
+	LlmProvider      *string        `gorm:"column:llm_provider" json:"llm_provider"`
+	CostUSD          *float64       `gorm:"column:cost_usd" json:"cost_usd"`
+	CaptionInstagram string         `gorm:"column:caption_instagram;not null" json:"caption_instagram"`
+	CaptionTiktok    string         `gorm:"column:caption_tiktok;not null" json:"caption_tiktok"`
 }
 
 // TableName PostDraft's table name

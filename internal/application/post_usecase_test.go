@@ -455,6 +455,14 @@ func (fakeLLMProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origina
 	return nil, errors.New("not implemented")
 }
 
+func (fakeLLMProvider) GenerateNewsjackIdeas(ctx context.Context, systemPrompt, trendInput, language string) (*ports.PostIdeasResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (fakeLLMProvider) CritiqueDraft(ctx context.Context, clientProfile, draftText string, draftImage []byte, language string) (*ports.DraftCritique, error) {
+	return nil, errors.New("not implemented")
+}
+
 type fakePublisher struct {
 	mediaID string
 	err     error

@@ -74,7 +74,7 @@ export default function AdminPage() {
     <div className="space-y-4">
       <h2 className="text-xl font-semibold">Users &amp; credit</h2>
       <form
-        className="flex gap-2"
+        className="flex flex-col gap-2 sm:flex-row"
         onSubmit={(event) => {
           event.preventDefault();
           setPage(1);
@@ -82,18 +82,18 @@ export default function AdminPage() {
         }}
       >
         <input
-          className="w-72 rounded-[var(--radius-control)] border border-border bg-background px-3 py-2 text-sm"
+          className="min-h-11 w-full rounded-[var(--radius-control)] border border-border bg-background px-3 py-2 text-sm"
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search username, name, or ID"
           value={query}
         />
-        <button className="rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-2 text-sm text-white" type="submit">
+        <button className="rounded-[var(--radius-control)] bg-[var(--accent)] min-h-11 px-4 py-2 text-sm text-white" type="submit">
           Search
         </button>
       </form>
       {error ? <p className="text-sm text-red-500">{error}</p> : null}
       <div className="overflow-x-auto rounded-[var(--radius)] border border-border">
-        <table className="w-full text-left text-sm">
+        <table className="w-full min-w-[40rem] text-left text-sm">
           <thead className="bg-sidebar text-xs uppercase text-foreground/60">
             <tr>
               <th className="px-3 py-2">ID</th>
@@ -138,11 +138,11 @@ export default function AdminPage() {
           </tbody>
         </table>
       </div>
-      <div className="flex items-center justify-between text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <span className="text-foreground/60">{data?.total ?? 0} users</span>
         <div className="flex items-center gap-2">
           <button
-            className="rounded-[var(--radius-control)] border border-border px-3 py-1 disabled:opacity-40"
+            className="rounded-[var(--radius-control)] border border-border min-h-11 px-3 py-1 disabled:opacity-40"
             disabled={page <= 1}
             onClick={() => setPage((p) => p - 1)}
             type="button"
@@ -153,7 +153,7 @@ export default function AdminPage() {
             Page {page} / {totalPages}
           </span>
           <button
-            className="rounded-[var(--radius-control)] border border-border px-3 py-1 disabled:opacity-40"
+            className="rounded-[var(--radius-control)] border border-border min-h-11 px-3 py-1 disabled:opacity-40"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => p + 1)}
             type="button"

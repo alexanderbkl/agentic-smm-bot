@@ -63,10 +63,10 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-8 text-foreground">
-      <div className="w-full max-w-lg rounded-[var(--radius)] border border-border bg-sidebar p-8">
+    <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-8 text-foreground">
+      <div className="w-full max-w-lg rounded-[var(--radius)] border border-border bg-sidebar p-5 sm:p-8">
         <p className="text-xs uppercase tracking-[0.2em] text-foreground/50">Agentic SMM</p>
-        <h1 className="mt-3 text-3xl font-semibold">Web UI login</h1>
+        <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">Web UI login</h1>
         <p className="mt-3 text-sm leading-6 text-foreground/70">
           Use the Telegram bot&apos;s <span className="font-medium text-foreground">🌐 Web UI Login</span> button to receive a secure one-time login link. If the link opens with a token, we will exchange it automatically.
         </p>
@@ -91,7 +91,7 @@ export default function LoginPage() {
             One-time token
           </label>
           <textarea
-            className="min-h-28 w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-3 text-sm text-foreground outline-none transition-colors focus:border-[var(--accent)]"
+            className="min-h-28 w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-3 text-base text-foreground outline-none transition-colors focus:border-[var(--accent)]"
             id="token"
             onChange={(event) => setToken(event.target.value)}
             placeholder="Paste the token from Telegram"

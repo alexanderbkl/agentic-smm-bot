@@ -132,7 +132,7 @@ func (s *Server) handlePostIdeas(w http.ResponseWriter, r *http.Request, userID 
 		return
 	}
 
-	variations, err := s.webUseCase.GeneratePostIdeas(r.Context(), userID, req.ClientID, req.Topic, req.Language)
+	variations, err := s.webUseCase.GeneratePostIdeas(r.Context(), userID, req.ClientID, req.Topic, req.Language, firstNonEmpty(req.Model, req.Provider))
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
@@ -156,7 +156,7 @@ func (s *Server) handleModifyPostIdea(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 
-	updated, err := s.webUseCase.ModifyPostIdea(r.Context(), userID, req.ClientID, req.OriginalText, req.Instructions)
+	updated, err := s.webUseCase.ModifyPostIdea(r.Context(), userID, req.ClientID, req.OriginalText, req.Instructions, firstNonEmpty(req.Model, req.Provider))
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
@@ -172,12 +172,23 @@ func (s *Server) handleListPosts(w http.ResponseWriter, r *http.Request, userID 
 		writeError(w, http.StatusBadRequest, "client_id query parameter is required")
 		return
 	}
-	drafts, err := s.webUseCase.ListDrafts(r.Context(), userID, clientID)
+	posts, err := s.webUseCase.ListPostsWithMedia(r.Context(), userID, clientID)
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, postListResponse{Posts: toPostDraftDTOs(drafts)})
+	out := make([]postDraftDTO, 0, len(posts))
+	for _, p := range posts {
+		dto := toPostDraftDTO(p.Draft)
+		for _, img := range p.Images {
+			dto.Images = append(dto.Images, s.imageDTO(r, img))
+		}
+		for _, vid := range p.Videos {
+			dto.Videos = append(dto.Videos, s.videoDTO(r, vid))
+		}
+		out = append(out, dto)
+	}
+	writeJSON(w, http.StatusOK, postListResponse{Posts: out})
 }
 
 func (s *Server) handleCreatePost(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -279,12 +290,12 @@ func (s *Server) handleGenerateImage(w http.ResponseWriter, r *http.Request, use
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	img, err := s.webUseCase.GenerateImage(r.Context(), userID, req.ClientID, req.Prompt, req.VariationIndex, req.Language)
+	img, err := s.webUseCase.GenerateImage(r.Context(), userID, req.ClientID, req.Prompt, req.VariationIndex, req.Language, firstNonEmpty(req.Model, req.Provider))
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, s.toMediaDTO(r, "images", img.ID, img.ClientID, img.Status))
+	writeJSON(w, http.StatusAccepted, s.imageDTO(r, *img))
 }
 
 func (s *Server) handleListImages(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -300,7 +311,7 @@ func (s *Server) handleListImages(w http.ResponseWriter, r *http.Request, userID
 	}
 	out := make([]mediaDTO, 0, len(images))
 	for _, img := range images {
-		out = append(out, s.toMediaDTO(r, "images", img.ID, img.ClientID, img.Status))
+		out = append(out, s.imageDTO(r, img))
 	}
 	writeJSON(w, http.StatusOK, imageListResponse{Images: out})
 }
@@ -316,7 +327,7 @@ func (s *Server) handleGetImage(w http.ResponseWriter, r *http.Request, userID i
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toMediaDTO(r, "images", img.ID, img.ClientID, img.Status))
+	writeJSON(w, http.StatusOK, s.imageDTO(r, *img))
 }
 
 func (s *Server) handleKeepImage(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -358,12 +369,12 @@ func (s *Server) handleGenerateVideo(w http.ResponseWriter, r *http.Request, use
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	vid, err := s.webUseCase.GenerateVideo(r.Context(), userID, req.ImageID, req.Language)
+	vid, err := s.webUseCase.GenerateVideo(r.Context(), userID, req.ImageID, req.Language, firstNonEmpty(req.Model, req.Provider), req.DurationSeconds)
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, s.toMediaDTO(r, "videos", vid.ID, vid.ClientID, vid.Status))
+	writeJSON(w, http.StatusAccepted, s.videoDTO(r, *vid))
 }
 
 func (s *Server) handleListVideos(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -379,7 +390,7 @@ func (s *Server) handleListVideos(w http.ResponseWriter, r *http.Request, userID
 	}
 	out := make([]mediaDTO, 0, len(videos))
 	for _, vid := range videos {
-		out = append(out, s.toMediaDTO(r, "videos", vid.ID, vid.ClientID, vid.Status))
+		out = append(out, s.videoDTO(r, vid))
 	}
 	writeJSON(w, http.StatusOK, videoListResponse{Videos: out})
 }
@@ -395,7 +406,7 @@ func (s *Server) handleGetVideo(w http.ResponseWriter, r *http.Request, userID i
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toMediaDTO(r, "videos", vid.ID, vid.ClientID, vid.Status))
+	writeJSON(w, http.StatusOK, s.videoDTO(r, *vid))
 }
 
 func (s *Server) handleKeepVideo(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -466,6 +477,27 @@ func (s *Server) handleMediaVideo(w http.ResponseWriter, r *http.Request, userID
 // request's bearer token echoed as an ?access_token= query param, since
 // <img>/<video> tags can't send an Authorization header) once status is no
 // longer "generating"/"failed".
+func (s *Server) imageDTO(r *http.Request, img domain.GeneratedImage) mediaDTO {
+	dto := s.toMediaDTO(r, "images", img.ID, img.ClientID, img.Status)
+	dto.PostDraftID, dto.Provider, dto.CostUSD, dto.CreatedAt = img.PostDraftID, img.Provider, img.CostUSD, img.CreatedAt
+	return dto
+}
+
+func (s *Server) videoDTO(r *http.Request, vid domain.GeneratedVideo) mediaDTO {
+	dto := s.toMediaDTO(r, "videos", vid.ID, vid.ClientID, vid.Status)
+	dto.PostDraftID, dto.ImageID, dto.Provider, dto.CostUSD, dto.CreatedAt = vid.PostDraftID, vid.GeneratedImageID, vid.Provider, vid.CostUSD, vid.CreatedAt
+	return dto
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func (s *Server) toMediaDTO(r *http.Request, kind string, id, clientID int64, status string) mediaDTO {
 	dto := mediaDTO{ID: id, ClientID: clientID, Status: status}
 	if status != domain.ImageStatusGenerating && status != domain.ImageStatusFailed && status != domain.VideoStatusFailed {
@@ -501,8 +533,11 @@ func statusForOwnedResourceErr(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, domain.ErrInsufficientCredit):
 		return http.StatusPaymentRequired
-	case errors.Is(err, application.ErrInvalidCredit):
+	case errors.Is(err, application.ErrInvalidCredit), errors.Is(err, application.ErrInvalidInput),
+		errors.Is(err, domain.ErrWithdrawalBelowMinimum), errors.Is(err, domain.ErrInsufficientReferralBal):
 		return http.StatusBadRequest
+	case errors.Is(err, application.ErrReferralsUnavailable):
+		return http.StatusNotImplemented
 	case errors.Is(err, domain.ErrUserNotFound),
 		errors.Is(err, domain.ErrClientNotFound),
 		errors.Is(err, domain.ErrPostDraftNotFound),

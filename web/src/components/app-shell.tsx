@@ -7,6 +7,7 @@ import { ClientOnboardingWizard } from "@/components/client-onboarding-wizard";
 import { ConfirmModal } from "@/components/confirm-modal";
 import { Sidebar } from "@/components/sidebar";
 import { useClient } from "@/contexts/client-context";
+import { useT } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { ApiError } from "@/lib/api";
@@ -19,6 +20,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { activeClient, deleteClient } = useClient();
   const { notify } = useToast();
+  const t = useT();
   const [wizardOpen, setWizardOpen] = useState(false);
   // Drawer state for narrow screens (closed by default); `collapsed` is the persisted docked state for md+.
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -84,10 +86,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setIsDeleting(true);
     try {
       await deleteClient(activeClient.id);
-      notify("Client deleted.", "success");
+      notify(t("shell.clientDeleted"), "success");
       setConfirmOpen(false);
     } catch (error) {
-      notify(error instanceof ApiError ? error.message : "Failed to delete client.", "error");
+      notify(error instanceof ApiError ? error.message : t("shell.clientDeleteFailed"), "error");
     } finally {
       setIsDeleting(false);
     }
@@ -117,13 +119,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ) : null}
       <ClientOnboardingWizard onClose={() => setWizardOpen(false)} open={wizardOpen} />
       <ConfirmModal
-        confirmLabel="Delete client"
-        description={`Are you sure you want to delete ${activeClient ? `"${activeClient.name}"` : "this client"}? Its posts, images and videos will be removed as well.`}
+        confirmLabel={t("shell.deleteClientConfirm")}
+        description={t("shell.deleteClientDescription", { name: activeClient ? `"${activeClient.name}"` : t("shell.thisClient") })}
         isBusy={isDeleting}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
         open={confirmOpen}
-        title="Delete this client?"
+        cancelLabel={t("common.cancel")}
+        title={t("shell.deleteClientTitle")}
       />
       <div className={cn("transition-[padding] duration-200", collapsed ? "md:pl-0" : "md:pl-[260px]")}>
         <div className="mx-auto flex min-h-dvh w-full max-w-[1280px] flex-col px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pt-6">
@@ -131,7 +134,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               aria-controls="app-sidebar"
               aria-expanded={sidebarVisible}
-              aria-label={sidebarVisible ? "Hide sidebar" : "Show sidebar"}
+              aria-label={sidebarVisible ? t("shell.hideSidebar") : t("shell.showSidebar")}
               className={cn(
                 "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-border text-foreground transition-colors hover:bg-sidebar",
                 isDocked && !collapsed && "md:hidden",
@@ -144,12 +147,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <AppWindow className="hidden h-5 w-5 shrink-0 text-[var(--accent)] sm:block" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">
-                {activeClient ? activeClient.name : "Enterprise SMM workspace"}
+                {activeClient ? activeClient.name : t("shell.workspace")}
               </p>
               <p className="hidden truncate text-xs text-foreground/60 sm:block">
                 {activeClient
                   ? `${activeClient.platform} · ${activeClient.language}`
-                  : "Prompt, curate, save, and publish campaign-ready content."}
+                  : t("shell.tagline")}
               </p>
             </div>
             {activeClient ? (
@@ -159,8 +162,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
               >
                 <Trash2 className="h-4 w-4" />
-                <span className="hidden sm:inline">Delete Client</span>
-                <span className="sr-only sm:hidden">Delete Client</span>
+                <span className="hidden sm:inline">{t("shell.deleteClient")}</span>
+                <span className="sr-only sm:hidden">{t("shell.deleteClient")}</span>
               </button>
             ) : null}
           </div>

@@ -198,10 +198,12 @@ func (s *Server) handleCreatePost(w http.ResponseWriter, r *http.Request, userID
 		return
 	}
 	variation := ports.PostVariation{
-		Caption:     req.Caption,
-		Hashtags:    req.Hashtags,
-		ImagePrompt: req.ImagePrompt,
-		CostUSD:     req.CostUSD,
+		Caption:          req.Caption,
+		CaptionInstagram: req.CaptionInstagram,
+		CaptionTikTok:    req.CaptionTikTok,
+		Hashtags:         req.Hashtags,
+		ImagePrompt:      req.ImagePrompt,
+		CostUSD:          req.CostUSD,
 	}
 	draft, err := s.webUseCase.SaveDraft(r.Context(), userID, req.ClientID, req.VariationIndex, variation)
 	if err != nil {

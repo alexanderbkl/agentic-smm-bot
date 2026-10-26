@@ -22,6 +22,22 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
 
 ## Latest flow updates
 
+- Added **⚡ Newsjack Trend** (`client_newsjack`): paste a trending URL, tweet or headline; linked
+  pages are previewed server-side (`internal/adapters/linkpreview`, public hosts only) and
+  `LLMProvider.GenerateNewsjackIdeas` returns 3 variations bridging the trend to the client, shown
+  with the usual Save/Regenerate/Modify/Generate Image buttons (Regenerate re-runs the newsjack).
+- Added **🔥 Roast My Draft** (`client_roast`): send draft text or a photo (with optional caption);
+  `LLMProvider.CritiqueDraft` answers as the client's target audience (vision for photos), in the
+  user's language, with **🔥 Roast another draft** / **⬅️ Back** buttons.
+- Added **🗓 One-Click Month** (`client_bulk_month`, `bulk_skip`): send a theme or tap **Skip**; the
+  bot replies "⏳ Planning your month in the background…" and a background job
+  (`internal/application/bulk_usecase.go`) creates 12 drafts with images and schedules them
+  48–72 h apart at 10:00 in the user's timezone, then sends a summary.
+- **Omni-channel captions:** every generated variation and saved draft now carries
+  `caption_instagram` (long, hashtag-heavy, engagement prompt) and `caption_tiktok` (fast hook,
+  minimal hashtags). `client_posts` shows snippets of both, and publishing (immediate or via the
+  `publish_post` job) uses the caption for the target platform, falling back to `caption`.
+
 - Added **TikTok publishing**: **🔗 Connect TikTok** (`client_connect_tiktok`) credentials wizard and
   **🚀 Publish to TikTok** (`post_publish_tiktok`) button, implemented by
   `internal/adapters/publisher/tiktok.go` (TikTok Content Posting API v2, submit-then-poll, mirroring
@@ -307,7 +323,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 |---|---|---|---|
 | `set_language` | language code | `setLanguage` | Persists the chosen language to `users.preferred_language`, confirms the change, and re-sends the main menu keyboard translated into the new language. |
 | `client_list` | — | `sendClientList` | Re-renders the inline list of the user's clients (e.g. via the "⬅️ Back to clients" button). |
-| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **📄 View Posts**, **🖼 Images**, **🎬 Videos**, **🖼 Generate from photos**, **✏️ Edit a photo**, **🎨 Generate Image**, **🎬 Generate standalone video**, **🔗 Connect Instagram**, **🔗 Connect TikTok**, **⬅️ Back to clients**. |
+| `client_menu` | client ID | `sendClientMenu` | Shows a client's action menu: **🚀 Generate Content**, **👤 Profile**, **📄 View Posts**, **🖼 Images**, **🎬 Videos**, **🖼 Generate from photos**, **✏️ Edit a photo**, **🎨 Generate Image**, **🎬 Generate standalone video**, **⚡ Newsjack Trend**, **🔥 Roast My Draft**, **🗓 One-Click Month**, **🔗 Connect Instagram**, **🔗 Connect TikTok**, **⬅️ Back to clients**. |
 | `client_generate` | client ID | `sendClientGenerate` | Starts the Create Post wizard for that client (see above). |
 | `client_profile` | client ID | `sendClientProfileFor` | Shows the client's profile (name, material, goals, platform, language, status) with **✏️ Edit**, **🗑 Remove**, **⬅️ Back** buttons. |
 | `client_edit` | client ID | `startEditWizard` | Starts the Edit Client wizard, pre-filled with the client's current values. |
@@ -336,6 +352,10 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `post_schedule` | post draft ID | `startScheduleWizard` | Starts the "Schedule Post" wizard, prompting for a future `YYYY-MM-DD HH:MM` (UTC) date/time; on confirmation the draft is marked `scheduled` and a `publish_post` job is enqueued to publish it (video-as-Reel or image) at that time. |
 | `client_img_from_examples` | client ID | `startImageWizard` (mode `imageWizardModeFromExamples`) | Starts the "Generate from photos" wizard, asking for up to `ports.MaxEditImages` (5) example photos plus a prompt (see "Image generation from examples / image editing" above). |
 | `client_img_edit` | client ID | `startImageWizard` (mode `imageWizardModeEdit`) | Starts the "Edit a photo" wizard, asking for 1 photo plus a prompt describing the edit. |
+| `client_newsjack` | client ID | `startNewsjack` → `runNewsjack` | Asks "Paste a trending URL, tweet, or news headline:"; the next text message (`/cancel` aborts) is enriched with fetched link metadata and sent to `LLMProvider.GenerateNewsjackIdeas`. The 3 variations are cached like `client_generate` ideas, so `post_save`, `post_regen` (re-runs the newsjack), `post_modify` and `img_gen` all work. Requires credit for one text generation. |
+| `client_roast` | client ID | `startRoast` → `runRoast` | Asks for a draft as text or a photo (photo caption is included). Runs `LLMProvider.CritiqueDraft` in the background with the client profile as the audience persona and replies with the critique plus **🔥 Roast another draft** (`client_roast:<id>`) / **⬅️ Back**. Photos are limited to 10 MB. |
+| `client_bulk_month` | client ID | `startBulkMonthWizard` | Shows the estimated cost and asks for a general theme, with a **⏭ Skip (varied topics)** button (`bulk_skip:<id>`). Credit for the whole plan is checked before starting. |
+| `bulk_skip` | client ID | `bulkSkip` → `startBulkMonth` | Starts the One-Click Month job without a theme. Sending a text theme instead starts it with that theme. Replies immediately with "⏳ Planning your month in the background…"; when done, sends a summary of created/scheduled posts with **📄 View Posts** / **⬅️ Back** buttons. |
 | `client_img_gen_standalone` | client ID | `startStandaloneImageWizard` | Starts the "Generate Image" (detached, from-scratch) wizard: prompts for a text prompt, calls the default `ImageProvider.GenerateImage` in the background (see "Non-blocking media generation" above), and saves the result to `generated_images` with `post_draft_id = NULL` and status `saved`; replies with **📎 Attach to New Draft** (reusing `img_keep`), **🚫 Discard**, and **🎬 Generate Video** buttons. |
 
 ### Client profile sub-actions (nested under `client_profile`)
@@ -355,6 +375,9 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 - **✏️ Edit a photo** → `client_img_edit:<id>` → 1-photo + prompt wizard
 - **🎨 Generate Image** (standalone, detached from any post) → `client_img_gen_standalone:<id>` → text-prompt-only wizard
 - **🎬 Generate standalone video** → `client_video_standalone:<id>` → image/video-upload + prompt + negative prompt + duration (5-30s) wizard
+- **⚡ Newsjack Trend** → `client_newsjack:<id>` → trend text/URL → 3 trend-bridging variations
+- **🔥 Roast My Draft** → `client_roast:<id>` → draft text or photo → audience critique
+- **🗓 One-Click Month** → `client_bulk_month:<id>` → theme or **Skip** (`bulk_skip:<id>`) → background bulk plan + auto-scheduling
 - **🔗 Connect Instagram** → `client_connect_instagram:<id>` → Instagram credentials wizard
 - **🔗 Connect TikTok** → `client_connect_tiktok:<id>` → TikTok credentials wizard
 - **⬅️ Back to clients** → `client_list`

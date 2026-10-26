@@ -112,14 +112,23 @@ type modifyPostIdeaResponse struct {
 }
 
 type postVariationDTO struct {
-	Caption     string   `json:"caption"`
-	Hashtags    []string `json:"hashtags"`
-	ImagePrompt string   `json:"image_prompt,omitempty"`
-	CostUSD     *float64 `json:"cost_usd,omitempty"`
+	Caption          string   `json:"caption"`
+	CaptionInstagram string   `json:"caption_instagram,omitempty"`
+	CaptionTikTok    string   `json:"caption_tiktok,omitempty"`
+	Hashtags         []string `json:"hashtags"`
+	ImagePrompt      string   `json:"image_prompt,omitempty"`
+	CostUSD          *float64 `json:"cost_usd,omitempty"`
 }
 
 func toPostVariationDTO(v ports.PostVariation) postVariationDTO {
-	return postVariationDTO{Caption: v.Caption, Hashtags: v.Hashtags, ImagePrompt: v.ImagePrompt, CostUSD: v.CostUSD}
+	return postVariationDTO{
+		Caption:          v.Caption,
+		CaptionInstagram: v.CaptionInstagram,
+		CaptionTikTok:    v.CaptionTikTok,
+		Hashtags:         v.Hashtags,
+		ImagePrompt:      v.ImagePrompt,
+		CostUSD:          v.CostUSD,
+	}
 }
 
 type postIdeasResponse struct {
@@ -129,16 +138,20 @@ type postIdeasResponse struct {
 // --- Post drafts ---------------------------------------------------------
 
 type postDraftDTO struct {
-	ID          int64      `json:"id"`
-	ClientID    int64      `json:"client_id"`
-	Variation   int        `json:"variation_index"`
-	Caption     string     `json:"caption"`
-	Hashtags    []string   `json:"hashtags"`
-	ImagePrompt string     `json:"image_prompt,omitempty"`
-	CostUSD     *float64   `json:"cost_usd,omitempty"`
-	Status      string     `json:"status"`
-	CreatedAt   time.Time  `json:"created_at"`
-	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+	ID        int64  `json:"id"`
+	ClientID  int64  `json:"client_id"`
+	Variation int    `json:"variation_index"`
+	Caption   string `json:"caption"`
+	// CaptionInstagram/CaptionTikTok are the platform-specific variants
+	// (empty for drafts saved before the Omni-Channel Splitter).
+	CaptionInstagram string     `json:"caption_instagram"`
+	CaptionTikTok    string     `json:"caption_tiktok"`
+	Hashtags         []string   `json:"hashtags"`
+	ImagePrompt      string     `json:"image_prompt,omitempty"`
+	CostUSD          *float64   `json:"cost_usd,omitempty"`
+	Status           string     `json:"status"`
+	CreatedAt        time.Time  `json:"created_at"`
+	ScheduledAt      *time.Time `json:"scheduled_at,omitempty"`
 	// Images and Videos are the media attached to the post (list endpoint).
 	Images []mediaDTO `json:"images"`
 	Videos []mediaDTO `json:"videos"`
@@ -150,18 +163,20 @@ func toPostDraftDTO(d domain.PostDraft) postDraftDTO {
 		hashtags = splitHashtags(d.Hashtags)
 	}
 	return postDraftDTO{
-		ID:          d.ID,
-		ClientID:    d.ClientID,
-		Variation:   d.Variation,
-		Caption:     d.Caption,
-		Hashtags:    hashtags,
-		ImagePrompt: d.ImagePrompt,
-		CostUSD:     d.CostUSD,
-		Status:      d.Status,
-		CreatedAt:   d.CreatedAt,
-		ScheduledAt: d.ScheduledAt,
-		Images:      []mediaDTO{},
-		Videos:      []mediaDTO{},
+		ID:               d.ID,
+		ClientID:         d.ClientID,
+		Variation:        d.Variation,
+		Caption:          d.Caption,
+		CaptionInstagram: d.CaptionInstagram,
+		CaptionTikTok:    d.CaptionTikTok,
+		Hashtags:         hashtags,
+		ImagePrompt:      d.ImagePrompt,
+		CostUSD:          d.CostUSD,
+		Status:           d.Status,
+		CreatedAt:        d.CreatedAt,
+		ScheduledAt:      d.ScheduledAt,
+		Images:           []mediaDTO{},
+		Videos:           []mediaDTO{},
 	}
 }
 
@@ -170,12 +185,14 @@ type postListResponse struct {
 }
 
 type createPostRequest struct {
-	ClientID       int64    `json:"client_id"`
-	VariationIndex int      `json:"variation_index"`
-	Caption        string   `json:"caption"`
-	Hashtags       []string `json:"hashtags"`
-	ImagePrompt    string   `json:"image_prompt,omitempty"`
-	CostUSD        *float64 `json:"cost_usd,omitempty"`
+	ClientID         int64    `json:"client_id"`
+	VariationIndex   int      `json:"variation_index"`
+	Caption          string   `json:"caption"`
+	CaptionInstagram string   `json:"caption_instagram,omitempty"`
+	CaptionTikTok    string   `json:"caption_tiktok,omitempty"`
+	Hashtags         []string `json:"hashtags"`
+	ImagePrompt      string   `json:"image_prompt,omitempty"`
+	CostUSD          *float64 `json:"cost_usd,omitempty"`
 }
 
 type publishRequest struct {

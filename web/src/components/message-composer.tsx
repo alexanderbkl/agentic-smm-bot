@@ -2,17 +2,27 @@
 
 import { useEffect, useRef } from "react";
 import { ArrowUp } from "lucide-react";
+import { useT } from "@/contexts/i18n-context";
 
 type MessageComposerProps = {
   disabled?: boolean;
   submitDisabled?: boolean;
+  /** Allows submitting with an empty text (e.g. when an image is attached). */
+  allowEmpty?: boolean;
   isSubmitting?: boolean;
   onChange: (value: string) => void;
   onSubmit: () => void;
   value: string;
+  placeholder?: string;
+  submitLabel?: string;
+  /** Extra controls rendered before the textarea (e.g. an attachment button). */
+  leading?: React.ReactNode;
+  /** Content rendered above the input row (e.g. an attachment preview). */
+  header?: React.ReactNode;
 };
 
-export function MessageComposer({ disabled, submitDisabled, isSubmitting, onChange, onSubmit, value }: MessageComposerProps) {
+export function MessageComposer({ disabled, submitDisabled, allowEmpty, isSubmitting, onChange, onSubmit, value, placeholder, submitLabel, leading, header }: MessageComposerProps) {
+  const t = useT();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -25,12 +35,17 @@ export function MessageComposer({ disabled, submitDisabled, isSubmitting, onChan
     element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
   }, [value]);
 
+  const label = submitLabel ?? t("composer.submit");
+
   return (
     <div className="sticky bottom-0 rounded-[var(--radius)] border border-border bg-background p-2 sm:p-3">
+      {header}
       <div className="flex items-end gap-2 sm:gap-3">
+        {leading}
         <textarea
           ref={textareaRef}
-          className="max-h-40 min-h-[52px] flex-1 resize-none overflow-y-auto rounded-[var(--radius-control)] border border-border bg-input px-3 py-3 text-base text-foreground outline-none transition-colors focus:border-[var(--accent)] disabled:opacity-60 sm:text-sm"
+          aria-label={placeholder ?? t("composer.placeholder")}
+          className="max-h-40 min-h-[48px] min-w-0 flex-1 resize-none overflow-y-auto rounded-[var(--radius-control)] border border-border bg-input px-3 py-2.5 text-base text-foreground outline-none transition-colors focus:border-[var(--accent)] disabled:opacity-60 sm:min-h-[52px] sm:py-3 sm:text-sm"
           disabled={disabled}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
@@ -39,15 +54,16 @@ export function MessageComposer({ disabled, submitDisabled, isSubmitting, onChan
               onSubmit();
             }
           }}
-          placeholder="Describe what to post about…"
+          placeholder={placeholder ?? t("composer.placeholder")}
           rows={1}
           value={value}
         />
         <button
-          aria-label="Generate ideas"
-          className="inline-flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
-          disabled={disabled || submitDisabled || value.trim().length === 0}
+          aria-label={label}
+          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--accent)] text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60 sm:h-[52px] sm:w-[52px]"
+          disabled={disabled || submitDisabled || (!allowEmpty && value.trim().length === 0)}
           onClick={onSubmit}
+          title={label}
           type="button"
         >
           <ArrowUp className={isSubmitting ? "h-4 w-4 animate-pulse" : "h-4 w-4"} />

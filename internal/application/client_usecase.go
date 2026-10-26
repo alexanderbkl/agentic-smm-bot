@@ -77,6 +77,10 @@ type generatedPostIdeasState struct {
 	variations  [3]ports.PostVariation
 	llm         string
 	costUSD     *float64
+	// trendInput and newsjackPrompt are set when the ideas came from the
+	// Newsjack flow, so "Regenerate" re-runs GenerateNewsjackIdeas.
+	trendInput     string
+	newsjackPrompt string
 }
 
 // instagramWizardField enumerates the questions asked while connecting a
@@ -342,6 +346,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 			return handled, err
 		}
 		if handled, err := u.handleScheduleWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handleCreativeWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
 		if handled, err := u.handlePlanText(ctx, chatID, text); handled || err != nil {
@@ -749,6 +756,22 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.startStandaloneImageWizard(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbClientNewsjack, cbClientRoast, cbClientBulkMonth, cbBulkSkip:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		switch action {
+		case cbClientNewsjack:
+			err = u.startNewsjack(ctx, cb.ChatID, cb.TelegramUser, id)
+		case cbClientRoast:
+			err = u.startRoast(ctx, cb.ChatID, cb.TelegramUser, id)
+		case cbClientBulkMonth:
+			err = u.startBulkMonthWizard(ctx, cb.ChatID, cb.TelegramUser, id)
+		default:
+			err = u.bulkSkip(ctx, cb.ChatID, id)
+		}
 	default:
 		err = fmt.Errorf("unknown callback action: %q", action)
 	}
@@ -808,6 +831,9 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 	rows := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.generate_content"), CallbackData: fmt.Sprintf("%s:%d", cbClientGenerate, client.ID)}},
 		{{Text: i18n.T(lang, "button.content_plan"), CallbackData: fmt.Sprintf("%s:start:%d", cbPlan, client.ID)}},
+		{{Text: i18n.T(lang, "button.newsjack") + priceSuffix(estimateTextCostUSD("")), CallbackData: fmt.Sprintf("%s:%d", cbClientNewsjack, client.ID)}},
+		{{Text: i18n.T(lang, "button.roast") + priceSuffix(estimateTextCostUSD("")), CallbackData: fmt.Sprintf("%s:%d", cbClientRoast, client.ID)}},
+		{{Text: i18n.T(lang, "button.bulk_month") + priceSuffix(u.bulkEstimate()), CallbackData: fmt.Sprintf("%s:%d", cbClientBulkMonth, client.ID)}},
 		{{Text: i18n.T(lang, "button.profile"), CallbackData: fmt.Sprintf("%s:%d", cbClientProfile, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
@@ -1169,7 +1195,7 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 		header := i18n.T(lang, "create_post.variation_header", i+1)
 		text := fmt.Sprintf("%s\n\n%s\n\n🏷 %s\n\n🎨 Image prompt: %s",
 			header,
-			variation.Caption,
+			formatVariationCaptions(variation),
 			strings.TrimSpace(strings.Join(variation.Hashtags, " ")),
 			variation.ImagePrompt,
 		)
@@ -1248,6 +1274,10 @@ func (u *BotUseCase) createPostDraftFromCache(ctx context.Context, chatID int64,
 		ImagePrompt: variation.ImagePrompt,
 		Status:      "draft",
 		CostUSD:     cache.costUSD,
+		// Omni-Channel Splitter: both platform variants are saved
+		// automatically alongside the generic caption.
+		CaptionInstagram: variation.CaptionInstagram,
+		CaptionTikTok:    variation.CaptionTikTok,
 	}
 	if cache.llm != "" {
 		llmName := cache.llm
@@ -1308,12 +1338,17 @@ func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payl
 	if err := u.tg.SendMessage(chatID, i18n.T(cache.lang, "create_post.regenerating")+"\n"+estCostLine(cache.lang, estimateTextCostUSD(cache.llm))); err != nil {
 		return err
 	}
-	ideas, err := u.llmByName(cache.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
-		ClientSystemPrompt: cache.sysprompt,
-		UserTopic:          cache.topic,
-		Lang:               cache.contentLang,
-		ImagePromptLang:    string(cache.lang),
-	})
+	var ideas *ports.PostIdeasResponse
+	if cache.trendInput != "" {
+		ideas, err = u.llmByName(cache.llm).GenerateNewsjackIdeas(ctx, cache.newsjackPrompt, cache.trendInput, cache.contentLang)
+	} else {
+		ideas, err = u.llmByName(cache.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
+			ClientSystemPrompt: cache.sysprompt,
+			UserTopic:          cache.topic,
+			Lang:               cache.contentLang,
+			ImagePromptLang:    string(cache.lang),
+		})
+	}
 	if err != nil {
 		return u.replyPostIdeasFailure(chatID, cache.lang, "regenerate post ideas", err)
 	}
@@ -2173,7 +2208,7 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 		return fmt.Errorf("list videos for post draft: %w", err)
 	}
 
-	text := i18n.T(lang, "post.list_caption", draft.Status, draft.Caption, strings.TrimSpace(draft.Hashtags))
+	text := i18n.T(lang, "post.list_caption", draft.Status, formatDraftCaptions(draft, 280), strings.TrimSpace(draft.Hashtags))
 	deleteRow := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.delete_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostRemove, draft.ID)}},
 	}
@@ -2459,11 +2494,9 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 		opts.ImageURL = imageURL
 	}
 
-	caption := strings.TrimSpace(draft.Caption)
-	if hashtags := strings.TrimSpace(draft.Hashtags); hashtags != "" {
-		caption = caption + "\n\n" + hashtags
-	}
-	opts.Caption = caption
+	// Omni-Channel Splitter: use the platform-specific caption variant,
+	// falling back to the generic caption for older drafts.
+	opts.Caption = draft.CaptionFor(platform)
 
 	mediaID, err := publisher.PublishPost(ctx, client, opts)
 	if err != nil {

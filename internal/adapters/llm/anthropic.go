@@ -40,7 +40,7 @@ func (p *AnthropicProvider) GeneratePostIdeas(ctx context.Context, req ports.Pos
 
 	body := map[string]any{
 		"model":      p.model,
-		"max_tokens": 1200,
+		"max_tokens": 3000,
 		"system":     req.ClientSystemPrompt,
 		"messages": []map[string]string{
 			{"role": "user", "content": buildUserPrompt(req)},

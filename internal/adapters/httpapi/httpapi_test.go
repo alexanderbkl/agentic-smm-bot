@@ -106,6 +106,13 @@ func (f *fakeClients) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 func (f *fakeClients) UpdateInstagramCredentials(ctx context.Context, id int64, accountID, accessToken string, expiresAt *time.Time) error {
+	c, ok := f.byID[id]
+	if !ok {
+		return domain.ErrClientNotFound
+	}
+	c.InstagramAccountID = &accountID
+	c.InstagramAccessToken = &accessToken
+	c.InstagramTokenExpiresAt = expiresAt
 	return nil
 }
 func (f *fakeClients) UpdateTikTokCredentials(ctx context.Context, id int64, openID, accessToken string, expiresAt *time.Time) error {

@@ -62,6 +62,10 @@ type WebUseCase struct {
 	withdrawals ports.WithdrawalRepository
 	botUsername string
 
+	tiktokLinker    TikTokWebAuthLinker
+	contactEmail    string
+	contactTelegram string
+
 	webCreativeState
 }
 

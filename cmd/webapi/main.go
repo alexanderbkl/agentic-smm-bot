@@ -76,6 +76,7 @@ func main() {
 		ClientSecret: cfg.TikTokClientSecret,
 		RedirectURI:  cfg.TikTokRedirectURI,
 		StateSecret:  cfg.TikTokStateSecret,
+		WebReturnURL: cfg.WebUIBaseURL,
 	}, postgres.NewClientRepository(db))
 	tiktokPublisher := publisher.NewTikTokAdapter()
 	tiktokPublisher.SetTokenRefresher(tiktokOAuth)
@@ -146,6 +147,7 @@ func main() {
 	webUseCase.SetReferrals(postgres.NewReferralRepository(db), postgres.NewWithdrawalRepository(db), botUsername)
 	webUseCase.SetUsageRepository(postgres.NewUsageRepository(db))
 	webUseCase.SetAccounts(postgres.NewAccountRepository(db), cfg.AdminTelegramIDs)
+	webUseCase.SetIntegrations(tiktokOAuth, cfg.ContactEmail, cfg.ContactTelegram)
 
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret)
 	server := httpapi.NewServer(webUseCase, tokens, cfg.WebAPICORSOrigin)

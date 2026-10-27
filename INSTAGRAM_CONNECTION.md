@@ -13,7 +13,7 @@ Instagram access is granted through the developer's Meta app. While that app is 
 - 📧 asederado@gmail.com
 - 💬 Telegram: [@codingtheworldonelineatatime](https://t.me/codingtheworldonelineatatime)
 
-The bot shows this same guide (with a contact button) when you tap **🔗 Connect Instagram**. The contact details are configurable via `CONTACT_EMAIL` / `CONTACT_TELEGRAM`.
+The bot shows this same guide (with a contact button) when you tap **🔗 Connect Instagram**, and so does the web UI (**Edit client → Connect Instagram**), which reads the contacts from `GET /api/v1/integrations`. The contact details are configurable via `CONTACT_EMAIL` / `CONTACT_TELEGRAM`.
 
 ## Prerequisites
 
@@ -36,6 +36,8 @@ The bot shows this same guide (with a contact button) when you tap **🔗 Connec
 3. Exchange for a long-lived token (~60 days):
    `GET /oauth/access_token?grant_type=fb_exchange_token&client_id={app-id}&client_secret={app-secret}&fb_exchange_token={short-lived-token}`
 4. In the bot: open the client → **🔗 Connect Instagram** → send the account ID, then the token.
+   Or in the web UI: **Edit client → Connect Instagram** → paste both values and save
+   (`PUT /api/v1/clients/{id}/instagram` with `{ account_id, access_token }`).
 
 ## Notes
 

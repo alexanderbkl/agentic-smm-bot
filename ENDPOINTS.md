@@ -68,7 +68,7 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
 
 | Command | Handler | Description |
 |---|---|---|
-| `/start` | `BotUseCase.HandleStart` | Auth & onboarding entry point. Looks up (or creates) the user by `telegram_id`, updates `last_seen`, and replies with a greeting plus the persistent main menu keyboard, all rendered in the user's preferred language. |
+| `/start` | `BotUseCase.HandleStart` | Auth & onboarding entry point. Looks up (or creates) the user by `telegram_id`, updates `last_seen`, and replies with a greeting plus the persistent main menu keyboard, all rendered in the user's preferred language. With the deep-link payload `buy_credits` (`t.me/<bot>?start=buy_credits`, used by the web UI's `/credits` page) it also sends the Telegram Stars top-up options. |
 | `/language` | `BotUseCase.HandleLanguageButton` | Shows an inline keyboard listing every supported language (see below). Equivalent to tapping the **🌐 Language** menu button. |
 | `/weblogin` | `BotUseCase.HandleWebLoginButton` | Mints a one-time, 10-minute-lived login token and replies with a link to the Next.js web frontend (`{WEB_UI_BASE_URL}/login?token=...`). Equivalent to tapping the **🌐 Web UI Login** menu button. See [`API.md`](./API.md) for the web REST API this authenticates against. |
 | `/create_post` | `BotUseCase.HandleCreatePostCommand` | Shortcut that delegates to the same client list shown by **My Clients** (`HandleMyClientsButton`), since post creation requires an active client. |

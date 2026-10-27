@@ -39,6 +39,22 @@ export type ClientPayload = Pick<
   "name" | "material" | "goals" | "platform" | "language"
 >;
 
+export type InstagramConnectPayload = {
+  account_id: string;
+  access_token: string;
+};
+
+export type TikTokAuthorizeResponse = {
+  url: string;
+};
+
+export type IntegrationsResponse = {
+  contact_email: string;
+  contact_telegram: string;
+  tiktok_oauth_enabled: boolean;
+  bot_username: string;
+};
+
 export type PostVariation = {
   caption?: string;
   caption_instagram?: string;

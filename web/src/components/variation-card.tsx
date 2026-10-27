@@ -303,7 +303,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
   return (
     <div className="rounded-[var(--radius)] border border-border bg-sidebar p-3 sm:p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="text-xs uppercase tracking-[0.16em] text-foreground/45">{t("variation.title", { n: variationIndex + 1 })}</p>
+        <p className="text-xs uppercase tracking-[0.16em] text-foreground/60">{t("variation.title", { n: variationIndex + 1 })}</p>
         {draft ? (
           <span className="rounded-full border border-[var(--accent)] px-2 py-1 text-[10px] uppercase tracking-wide text-[var(--accent)]">
             {t("variation.savedBadge")}

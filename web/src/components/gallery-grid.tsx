@@ -233,14 +233,14 @@ export function GalleryGrid() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold text-foreground">{t("gallery.draft", { id: post.id })}</p>
-                  <p className="mt-1 text-xs uppercase tracking-[0.12em] text-foreground/50">
+                  <p className="mt-1 text-xs uppercase tracking-[0.12em] text-foreground/60">
                     {post.status === "draft" || post.status === "scheduled" || post.status === "published" ? t(`postStatus.${post.status}`) : post.status}
                   </p>
                   {post.scheduled_at ? (
                     <p className="mt-1 text-xs text-[var(--accent)]">{t("post.scheduledFor", { date: formatInTimeZone(post.scheduled_at, zone, language) })}</p>
                   ) : null}
                 </div>
-                <span className="text-right text-xs text-foreground/50">{formatDateTime(post.created_at)}</span>
+                <span className="text-right text-xs text-foreground/60">{formatDateTime(post.created_at)}</span>
               </div>
 
               <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-6 text-foreground">{post.caption}</p>

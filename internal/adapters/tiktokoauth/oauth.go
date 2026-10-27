@@ -56,6 +56,10 @@ type Config struct {
 	RedirectURI  string
 	// StateSecret signs the OAuth "state" parameter (HMAC-SHA256).
 	StateSecret string
+	// WebReturnURL is the web UI origin (WEB_UI_BASE_URL). When set,
+	// authorizations started from the web UI redirect back to it after the
+	// callback instead of rendering the "return to Telegram" page.
+	WebReturnURL string
 }
 
 // Service performs TikTok OAuth operations.
@@ -86,11 +90,16 @@ func (s *Service) Enabled() bool {
 		s.cfg.RedirectURI != "" && s.cfg.StateSecret != ""
 }
 
+// SourceWeb marks an authorization started from the web UI.
+const SourceWeb = "web"
+
 // State is the decoded payload of the OAuth state parameter.
 type State struct {
 	ClientID int64
 	ChatID   int64
 	Lang     string
+	// Source is "" for Telegram-initiated links, SourceWeb for the web UI.
+	Source string
 }
 
 func (s *Service) sign(payload string) string {
@@ -103,6 +112,9 @@ func (s *Service) sign(payload string) string {
 // authorization to a client and the Telegram chat to notify.
 func (s *Service) EncodeState(st State) string {
 	payload := fmt.Sprintf("%d|%d|%s|%d", st.ClientID, st.ChatID, st.Lang, s.now().Add(stateTTL).Unix())
+	if st.Source != "" {
+		payload += "|" + st.Source
+	}
 	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + s.sign(payload)
 }
 
@@ -121,7 +133,7 @@ func (s *Service) DecodeState(raw string) (State, error) {
 		return State{}, ErrInvalidState
 	}
 	parts := strings.Split(payload, "|")
-	if len(parts) != 4 {
+	if len(parts) != 4 && len(parts) != 5 {
 		return State{}, ErrInvalidState
 	}
 	clientID, err1 := strconv.ParseInt(parts[0], 10, 64)
@@ -130,13 +142,24 @@ func (s *Service) DecodeState(raw string) (State, error) {
 	if err1 != nil || err2 != nil || err3 != nil || s.now().Unix() > exp {
 		return State{}, ErrInvalidState
 	}
-	return State{ClientID: clientID, ChatID: chatID, Lang: parts[2]}, nil
+	st := State{ClientID: clientID, ChatID: chatID, Lang: parts[2]}
+	if len(parts) == 5 {
+		st.Source = parts[4]
+	}
+	return st, nil
 }
 
 // LinkFor builds the authorization URL for connecting clientID, notifying
 // chatID (in lang) when done.
 func (s *Service) LinkFor(clientID, chatID int64, lang string) string {
 	return s.AuthorizationURL(State{ClientID: clientID, ChatID: chatID, Lang: lang})
+}
+
+// WebLinkFor is LinkFor for authorizations started from the web UI: the
+// callback redirects back to WebReturnURL (when configured) and the chat is
+// still notified.
+func (s *Service) WebLinkFor(clientID, chatID int64, lang string) string {
+	return s.AuthorizationURL(State{ClientID: clientID, ChatID: chatID, Lang: lang, Source: SourceWeb})
 }
 
 // AuthorizationURL returns the TikTok consent URL the account owner must
@@ -273,22 +296,28 @@ func (s *Service) CallbackHandler(notify Notifier) http.Handler {
 		q := r.URL.Query()
 		st, err := s.DecodeState(q.Get("state"))
 		if err != nil {
-			renderPage(w, http.StatusBadRequest, "Link expired or invalid", "Please go back to Telegram and tap “Connect TikTok” again.")
+			renderPage(w, http.StatusBadRequest, "Link expired or invalid", "Please go back and tap “Connect TikTok” again.")
 			return
 		}
-		if errCode := q.Get("error"); errCode != "" || q.Get("code") == "" {
+
+		finish := func(status int, title, msg string, success bool) {
 			if notify != nil {
-				notify(st, false)
+				notify(st, success)
 			}
-			renderPage(w, http.StatusBadRequest, "TikTok authorization was not completed", "You can close this page and try again from Telegram.")
+			if target := s.webReturnTarget(st, success); target != "" {
+				http.Redirect(w, r, target, http.StatusSeeOther)
+				return
+			}
+			renderPage(w, status, title, msg)
+		}
+
+		if errCode := q.Get("error"); errCode != "" || q.Get("code") == "" {
+			finish(http.StatusBadRequest, "TikTok authorization was not completed", "You can close this page and try again from Telegram.", false)
 			return
 		}
 
 		fail := func(status int) {
-			if notify != nil {
-				notify(st, false)
-			}
-			renderPage(w, status, "Could not connect TikTok", "Something went wrong. Please go back to Telegram and try again.")
+			finish(status, "Could not connect TikTok", "Something went wrong. Please go back to Telegram and try again.", false)
 		}
 
 		if _, err := s.store.FindByID(r.Context(), st.ClientID); err != nil {
@@ -304,11 +333,25 @@ func (s *Service) CallbackHandler(notify Notifier) http.Handler {
 			fail(http.StatusInternalServerError)
 			return
 		}
-		if notify != nil {
-			notify(st, true)
-		}
-		renderPage(w, http.StatusOK, "TikTok connected ✅", "You can close this page and return to Telegram.")
+		finish(http.StatusOK, "TikTok connected ✅", "You can close this page and return to Telegram.", true)
 	})
+}
+
+// webReturnTarget is the web UI URL to send the browser back to after a
+// web-initiated authorization, or "" to render the static page instead.
+func (s *Service) webReturnTarget(st State, success bool) string {
+	base := strings.TrimRight(strings.TrimSpace(s.cfg.WebReturnURL), "/")
+	if st.Source != SourceWeb || base == "" {
+		return ""
+	}
+	result := "failed"
+	if success {
+		result = "connected"
+	}
+	q := url.Values{}
+	q.Set("tiktok", result)
+	q.Set("client_id", strconv.FormatInt(st.ClientID, 10))
+	return base + "/?" + q.Encode()
 }
 
 func renderPage(w http.ResponseWriter, status int, title, msg string) {

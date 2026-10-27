@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
-import { AppWindow, Menu, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { AppWindow, Menu, Settings2, Trash2 } from "lucide-react";
 import { ClientOnboardingWizard } from "@/components/client-onboarding-wizard";
+import { ClientProfileModal } from "@/components/client-profile-modal";
 import { ConfirmModal } from "@/components/confirm-modal";
 import { Sidebar } from "@/components/sidebar";
+import { useAuth } from "@/contexts/auth-context";
 import { useClient } from "@/contexts/client-context";
 import { useT } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
@@ -18,7 +20,9 @@ const COLLAPSED_KEY = "smm.sidebar.collapsed";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { activeClient, deleteClient } = useClient();
+  const router = useRouter();
+  const { isAuthenticated, isHydrated } = useAuth();
+  const { activeClient, deleteClient, refreshClient, selectClient } = useClient();
   const { notify } = useToast();
   const t = useT();
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -27,6 +31,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const handledOAuthReturn = useRef(false);
   const isDocked = useMediaQuery("(min-width: 768px)");
 
   useEffect(() => {
@@ -40,6 +46,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   const sidebarVisible = isDocked ? !collapsed : drawerOpen;
+
+  // The TikTok OAuth callback redirects web-initiated flows back here with ?tiktok=connected|failed&client_id=N.
+  useEffect(() => {
+    if (handledOAuthReturn.current || !isHydrated || !isAuthenticated) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("tiktok");
+    if (status !== "connected" && status !== "failed") {
+      return;
+    }
+    handledOAuthReturn.current = true;
+    const clientId = Number(params.get("client_id")) || null;
+    params.delete("tiktok");
+    params.delete("client_id");
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+
+    if (status === "failed" || clientId === null) {
+      notify(t("tiktok.returnFailed"), "error");
+      return;
+    }
+    selectClient(clientId);
+    void refreshClient(clientId)
+      .then((client) => {
+        notify(t("tiktok.returnConnected", { name: client.name }), "success");
+        setProfileOpen(true);
+      })
+      .catch(() => notify(t("tiktok.returnFailed"), "error"));
+  }, [isAuthenticated, isHydrated, notify, pathname, refreshClient, router, selectClient, t]);
 
   useEffect(() => {
     if (isDocked || !drawerOpen) {
@@ -128,6 +164,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         cancelLabel={t("common.cancel")}
         title={t("shell.deleteClientTitle")}
       />
+      {profileOpen && activeClient ? (
+        <ClientProfileModal client={activeClient} key={activeClient.id} onClose={() => setProfileOpen(false)} />
+      ) : null}
       <div className={cn("transition-[padding] duration-200", collapsed ? "md:pl-0" : "md:pl-[260px]")}>
         <div className="mx-auto flex min-h-dvh w-full max-w-[1280px] flex-col px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pt-6">
           <div className="sticky top-0 z-30 -mx-3 mb-4 flex items-center gap-2 border-b border-border bg-background/95 px-3 pb-3 pt-[max(0.25rem,env(safe-area-inset-top))] backdrop-blur sm:static sm:mx-0 sm:mb-6 sm:gap-3 sm:rounded-[var(--radius)] sm:border sm:bg-sidebar sm:px-4 sm:py-3">
@@ -155,6 +194,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   : t("shell.tagline")}
               </p>
             </div>
+            {activeClient ? (
+              <button
+                className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 text-sm text-foreground transition-colors hover:bg-background"
+                onClick={() => setProfileOpen(true)}
+                type="button"
+              >
+                <Settings2 className="h-4 w-4" />
+                <span className="hidden sm:inline">{t("shell.editClient")}</span>
+                <span className="sr-only sm:hidden">{t("shell.editClient")}</span>
+              </button>
+            ) : null}
             {activeClient ? (
               <button
                 className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 text-sm text-[var(--destructive)] transition-colors hover:bg-background"

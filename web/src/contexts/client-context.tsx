@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { ACTIVE_CLIENT_STORAGE_KEY } from "@/lib/auth";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/contexts/auth-context";
-import type { Client, ClientListResponse, ClientPayload } from "@/types/api";
+import type { Client, ClientListResponse, ClientPayload, InstagramConnectPayload, TikTokAuthorizeResponse } from "@/types/api";
 
 type ClientContextValue = {
   clients: Client[];
@@ -15,7 +15,17 @@ type ClientContextValue = {
   selectClient: (clientId: number | null) => void;
   createClient: (payload: ClientPayload) => Promise<Client>;
   deleteClient: (clientId: number) => Promise<void>;
+  updateClient: (clientId: number, payload: ClientPayload) => Promise<Client>;
+  /** Re-fetches one client (GET /clients/{id}) so connection status/expiries are current. */
+  refreshClient: (clientId: number) => Promise<Client>;
+  connectInstagram: (clientId: number, payload: InstagramConnectPayload) => Promise<Client>;
+  /** Returns the TikTok OAuth consent URL for the client. */
+  getTikTokAuthorizeUrl: (clientId: number) => Promise<string>;
 };
+
+function replaceClient(clients: Client[], updated: Client) {
+  return clients.map((client) => (client.id === updated.id ? updated : client));
+}
 
 const ClientContext = createContext<ClientContextValue | undefined>(undefined);
 
@@ -101,6 +111,35 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const updateClient = useCallback(async (clientId: number, payload: ClientPayload) => {
+    const updated = await apiFetch<Client>(`/clients/${clientId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    setClients((current) => replaceClient(current, updated));
+    return updated;
+  }, []);
+
+  const refreshClient = useCallback(async (clientId: number) => {
+    const fresh = await apiFetch<Client>(`/clients/${clientId}`);
+    setClients((current) => replaceClient(current, fresh));
+    return fresh;
+  }, []);
+
+  const connectInstagram = useCallback(async (clientId: number, payload: InstagramConnectPayload) => {
+    const updated = await apiFetch<Client>(`/clients/${clientId}/instagram`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    setClients((current) => replaceClient(current, updated));
+    return updated;
+  }, []);
+
+  const getTikTokAuthorizeUrl = useCallback(async (clientId: number) => {
+    const response = await apiFetch<TikTokAuthorizeResponse>(`/clients/${clientId}/tiktok/authorize`, { method: "POST" });
+    return response.url;
+  }, []);
+
   useEffect(() => {
     if (!isHydrated) {
       return;
@@ -116,8 +155,34 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
   const activeClient = clients.find((client) => client.id === activeClientId) ?? null;
 
   const value = useMemo(
-    () => ({ clients, activeClient, activeClientId, isLoading, refreshClients, selectClient, createClient, deleteClient }),
-    [activeClient, activeClientId, clients, createClient, deleteClient, isLoading, refreshClients, selectClient],
+    () => ({
+      clients,
+      activeClient,
+      activeClientId,
+      isLoading,
+      refreshClients,
+      selectClient,
+      createClient,
+      deleteClient,
+      updateClient,
+      refreshClient,
+      connectInstagram,
+      getTikTokAuthorizeUrl,
+    }),
+    [
+      activeClient,
+      activeClientId,
+      clients,
+      connectInstagram,
+      createClient,
+      deleteClient,
+      getTikTokAuthorizeUrl,
+      isLoading,
+      refreshClient,
+      refreshClients,
+      selectClient,
+      updateClient,
+    ],
   );
 
   return <ClientContext.Provider value={value}>{children}</ClientContext.Provider>;

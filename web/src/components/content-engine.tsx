@@ -374,7 +374,7 @@ export function ContentEngine() {
                     <span className="flex items-center gap-2">
                       <Flame className="h-4 w-4 text-[var(--accent)]" /> {t("roast.critique")}
                     </span>
-                    {turn.cost != null ? <span className="text-xs font-normal text-foreground/55">{formatUsd(turn.cost)}</span> : null}
+                    {turn.cost != null ? <span className="text-xs font-normal text-foreground/60">{formatUsd(turn.cost)}</span> : null}
                   </div>
                   {turn.status === "loading" ? (
                     <div className="flex items-center gap-2 text-sm text-foreground/70">

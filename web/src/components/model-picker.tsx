@@ -18,7 +18,7 @@ function RadioGroup({ legend, options, value, onChange, disabled }: {
   const name = useId();
   return (
     <fieldset className="min-w-0" disabled={disabled}>
-      <legend className="mb-1.5 text-xs uppercase tracking-wide text-foreground/55">{legend}</legend>
+      <legend className="mb-1.5 text-xs uppercase tracking-wide text-foreground/60">{legend}</legend>
       <div className="flex flex-wrap gap-2">
         {options.map((option) => (
           <label
@@ -37,7 +37,7 @@ function RadioGroup({ legend, options, value, onChange, disabled }: {
               value={option.value}
             />
             <span>{option.label}</span>
-            {option.hint ? <span className="text-xs text-foreground/55">{option.hint}</span> : null}
+            {option.hint ? <span className="text-xs text-foreground/60">{option.hint}</span> : null}
           </label>
         ))}
       </div>
@@ -116,7 +116,7 @@ export function TextModelPicker({ models, provider, onChange, disabled }: {
       >
         <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
         <span className="truncate">{current.label}</span>
-        <span className="shrink-0 text-foreground/55">~{formatUsd(current.estimated_cost_usd)}</span>
+        <span className="shrink-0 text-foreground/60">~{formatUsd(current.estimated_cost_usd)}</span>
         <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-180")} />
       </button>
       {open ? (
@@ -131,7 +131,7 @@ export function TextModelPicker({ models, provider, onChange, disabled }: {
           >
             <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-border sm:hidden" />
             <fieldset>
-              <legend className="mb-2 px-1 text-xs uppercase tracking-wide text-foreground/55">{t("model.textModel")}</legend>
+              <legend className="mb-2 px-1 text-xs uppercase tracking-wide text-foreground/60">{t("model.textModel")}</legend>
               <div className="space-y-1">
                 {models.map((m) => {
                   const checked = m.provider === current.provider;
@@ -163,7 +163,7 @@ export function TextModelPicker({ models, provider, onChange, disabled }: {
                         value={m.provider}
                       />
                       <span className="min-w-0 flex-1 truncate">{m.label}</span>
-                      <span className="shrink-0 text-xs text-foreground/55">~{formatUsd(m.estimated_cost_usd)}</span>
+                      <span className="shrink-0 text-xs text-foreground/60">~{formatUsd(m.estimated_cost_usd)}</span>
                       <Check className={cn("h-4 w-4 shrink-0 text-[var(--accent)]", !checked && "invisible")} />
                     </label>
                   );
@@ -216,7 +216,7 @@ export function VideoOptionsPicker({ options, disabled }: { options: VideoOption
         value={provider}
       />
       {durations.length > 1 ? (
-        <label className="block text-xs uppercase tracking-wide text-foreground/55">
+        <label className="block text-xs uppercase tracking-wide text-foreground/60">
           {t("model.duration")}
           <select
             className="mt-1.5 block min-h-11 w-full rounded-[var(--radius-control)] border border-border bg-input px-3 text-sm normal-case tracking-normal text-foreground sm:w-40"

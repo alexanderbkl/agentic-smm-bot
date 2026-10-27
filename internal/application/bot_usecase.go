@@ -343,8 +343,19 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 		greeting = i18n.T(lang, "start.hello", user.FirstName)
 	}
 
-	return u.tg.SendMessageWithKeyboard(chatID, greeting, u.menuButtonsFor(ctx, user, tgUser, lang))
+	if err := u.tg.SendMessageWithKeyboard(chatID, greeting, u.menuButtonsFor(ctx, user, tgUser, lang)); err != nil {
+		return err
+	}
+	// The web UI's "Buy credits" button deep-links here (t.me/<bot>?start=buy_credits).
+	if strings.TrimSpace(payload) == StartPayloadBuyCredits {
+		return u.sendBuyOptions(chatID, lang)
+	}
+	return nil
 }
+
+// StartPayloadBuyCredits is the /start deep-link payload that opens the
+// Telegram Stars top-up menu.
+const StartPayloadBuyCredits = "buy_credits"
 
 // HandleLanguageButton shows the language picker inline keyboard, letting
 // the user switch their stored preferred language at any time.

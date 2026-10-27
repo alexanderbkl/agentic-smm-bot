@@ -110,7 +110,7 @@ export default function AdminPage() {
                 <td className="px-3 py-2">{user.id}</td>
                 <td className="px-3 py-2">
                   {user.first_name || "—"} {user.username ? `(@${user.username})` : ""}
-                  <div className="text-xs text-foreground/50">tg {user.telegram_id}</div>
+                  <div className="text-xs text-foreground/60">tg {user.telegram_id}</div>
                 </td>
                 <td className="px-3 py-2">{user.role}</td>
                 <td className="px-3 py-2">${user.spent_usd.toFixed(4)}</td>

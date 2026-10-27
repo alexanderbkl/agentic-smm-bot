@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { Providers } from "@/app/providers";
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
 const inter = Inter({
@@ -22,7 +23,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html suppressHydrationWarning className={`${inter.variable} dark h-full`} lang="en">
+    // suppressHydrationWarning: THEME_INIT_SCRIPT may add the "dark" class before hydration.
+    <html suppressHydrationWarning className={`${inter.variable} h-full`} lang="en">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-full bg-background font-sans text-foreground antialiased">
         <Providers>{children}</Providers>
       </body>

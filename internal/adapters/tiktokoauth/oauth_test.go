@@ -111,3 +111,58 @@ func TestRefreshClient(t *testing.T) {
 		t.Fatal("should not need refresh")
 	}
 }
+
+func TestWebStateRoundTripAndLegacyState(t *testing.T) {
+	s, _ := newTestService(t, nil)
+	st, err := s.DecodeState(s.EncodeState(State{ClientID: 7, ChatID: 42, Lang: "de", Source: SourceWeb}))
+	if err != nil || st.Source != SourceWeb || st.ClientID != 7 || st.Lang != "de" {
+		t.Fatalf("decode = %+v, %v", st, err)
+	}
+	u, _ := url.Parse(s.WebLinkFor(1, 2, "en"))
+	st, err = s.DecodeState(u.Query().Get("state"))
+	if err != nil || st.Source != SourceWeb {
+		t.Fatalf("web link state = %+v, %v", st, err)
+	}
+	st, err = s.DecodeState(s.EncodeState(State{ClientID: 1, ChatID: 2, Lang: "en"}))
+	if err != nil || st.Source != "" {
+		t.Fatalf("legacy state = %+v, %v", st, err)
+	}
+}
+
+func TestCallbackRedirectsWebAuthorizationsBackToWebUI(t *testing.T) {
+	s, store := newTestService(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"open_id":"oid","access_token":"at","expires_in":86400,"refresh_token":"rt","refresh_expires_in":31536000}`))
+	})
+	s.cfg.WebReturnURL = "https://app.test/"
+	var notified bool
+	h := s.CallbackHandler(func(st State, success bool) { notified = success })
+
+	state := url.QueryEscape(s.WebLinkState(5))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/cb?code=abc&state="+state, nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "https://app.test/?client_id=5&tiktok=connected" || !notified {
+		t.Fatalf("code=%d location=%q notified=%v", rec.Code, rec.Header().Get("Location"), notified)
+	}
+	if store.saved[5].OpenID != "oid" {
+		t.Fatalf("tokens not saved: %+v", store.saved[5])
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/cb?error=access_denied&state="+state, nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "https://app.test/?client_id=5&tiktok=failed" {
+		t.Fatalf("denied: code=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Telegram-initiated links keep rendering the static page.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/cb?code=abc&state="+url.QueryEscape(s.EncodeState(State{ClientID: 5, ChatID: 9})), nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
+		t.Fatalf("telegram: code=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// WebLinkState returns the signed state embedded in WebLinkFor's URL.
+func (s *Service) WebLinkState(clientID int64) string {
+	u, _ := url.Parse(s.WebLinkFor(clientID, 9, "en"))
+	return u.Query().Get("state")
+}

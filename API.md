@@ -58,6 +58,19 @@ Request: `{ "token": string }` — Response: `{ "access_token": string, "expires
 
 
 Client objects also include `instagram_connected`, `tiktok_connected`, and (when known) `tiktok_token_expires_at` / `tiktok_refresh_token_expires_at` (RFC 3339), so the UI can show when a TikTok connection needs renewing.
+
+### Social connections (web client profile → **Edit client**)
+
+| Method | Path | Body | Notes |
+| ------ | ---- | ---- | ----- |
+| GET    | `/api/v1/integrations` | — | `{ contact_email, contact_telegram, tiktok_oauth_enabled, bot_username }` (from `CONTACT_EMAIL` / `CONTACT_TELEGRAM` / TikTok OAuth config); drives the connection guides |
+| PUT    | `/api/v1/clients/{id}/instagram` | `{ account_id, access_token }` | Stores Graph API credentials (numeric account ID + long-lived token) → updated `Client`; `400` on blank/non-numeric ID |
+| POST   | `/api/v1/clients/{id}/tiktok/authorize` | — | `{ url }` TikTok Login Kit authorization URL; `501` if `TIKTOK_*` OAuth settings are missing |
+
+The web UI redirects the browser to the returned TikTok URL. Web-initiated OAuth `state` is tagged
+`web`, so after `GET /oauth/tiktok/callback` stores the `open_id` and tokens the backend redirects
+(`303`) to `{WEB_UI_BASE_URL}/?tiktok=connected|failed&client_id={id}`; the UI shows a toast, refreshes
+the client and reopens its profile. Telegram-initiated flows keep the HTML confirmation page.
 ## Content engine (`/create_post` wizard → chat UI)
 
 `POST /api/v1/llm/post-ideas` — `{ client_id, topic, language }` →
@@ -165,6 +178,14 @@ Admins are users listed in `ADMIN_TELEGRAM_IDS` (comma-separated Telegram IDs) o
 
 Non-admins get `403`.
 
+### Buying credits (web → Telegram Stars)
+
+The web UI never takes payments itself. The sidebar's **Top up** link and **More → Buy credits** open
+`/credits`, which explains the credit system and deep-links to the bot with
+`tg://resolve?domain=${NEXT_PUBLIC_TELEGRAM_BOT_USERNAME}&start=buy_credits` (plus an
+`https://t.me/<bot>?start=buy_credits` fallback). The bot handles the `buy_credits` `/start` payload by
+sending the Telegram Stars top-up options; the balance on `/credits` refreshes when the tab regains focus.
+
 - `GET /api/v1/images?client_id=` → `{ "images": GeneratedImage[] }`
 - `POST /api/v1/images/{id}/keep` — `{ "post_draft_id": number }` → `204`
 - `POST /api/v1/images/{id}/discard` → `204`
@@ -194,7 +215,7 @@ request), `401` (missing/invalid/expired token), `403` (resource owned by anothe
 
 ## Web UI crawling (robots.txt & sitemap.xml)
 
-The Next.js frontend serves `/robots.txt` and `/sitemap.xml` (`web/src/app/robots.ts`, `web/src/app/sitemap.ts`). Both are generated at request time using `WEB_UI_BASE_URL` as the public origin (falls back to `NEXT_PUBLIC_SITE_URL`, then `https://agentic-smm.duckdns.org`). Public pages (`/login`, `/docs/*`, `/terms`, `/privacy`) are listed and allowed; authenticated pages (`/admin`, `/gallery`, `/usage`) are disallowed. Make sure your reverse proxy forwards these paths to Next.js (the default `location /` does).
+The Next.js frontend serves `/robots.txt` and `/sitemap.xml` (`web/src/app/robots.ts`, `web/src/app/sitemap.ts`). Both are generated at request time using `WEB_UI_BASE_URL` as the public origin (falls back to `NEXT_PUBLIC_SITE_URL`, then `https://agentic-smm.duckdns.org`). Public pages (`/login`, `/docs/*`, `/terms`, `/privacy`) are listed and allowed; authenticated pages (`/admin`, `/gallery`, `/usage`, `/credits`) are disallowed. Make sure your reverse proxy forwards these paths to Next.js (the default `location /` does).
 
 ## Troubleshooting web login
 

@@ -2,6 +2,12 @@
 
 The bot connects TikTok through **TikTok Login Kit (OAuth 2.0)**. The user never types IDs or tokens: in Telegram, **client → 🔗 Connect TikTok** sends an *Authorize with TikTok* button. After the account owner approves, TikTok redirects to the backend callback, which stores the account's **`open_id`** (TikTok's unique per-app ID for the user — not the @username), the access token (24 h) and refresh token (~365 days). Access tokens are refreshed automatically before publishing, and the Telegram chat is notified when the connection succeeds or fails.
 
+The same flow is available in the **web UI**: header **Edit client → Connect TikTok** calls
+`POST /api/v1/clients/{id}/tiktok/authorize` and redirects to TikTok. The signed `state` carries a `web`
+source, so after the callback saves the `open_id` and tokens it redirects back to
+`{WEB_UI_BASE_URL}/?tiktok=connected|failed&client_id={id}` (set `WEB_UI_BASE_URL` on `cmd/webapi`), where
+the UI refreshes the client's `tiktok_connected` status and token expiries.
+
 Your **client key** and **client secret** are app credentials used only by the backend.
 
 ## Backend setup (implemented)

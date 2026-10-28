@@ -3,8 +3,8 @@ import { BOT_URL, BOT_USERNAME } from "@/lib/public-routes";
 
 const NAV = [
   { href: "/docs", label: "Docs" },
+  { href: "/docs/quickstart", label: "API" },
   { href: "/docs/telegram", label: "Telegram bot" },
-  { href: "/docs/web", label: "Web app" },
   { href: "/terms", label: "Terms" },
   { href: "/privacy", label: "Privacy" },
 ];

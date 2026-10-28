@@ -8,8 +8,14 @@ implemented by [`internal/application/web_usecase.go`](./internal/application/we
 `internal/ports` interfaces/`internal/adapters/postgres` repositories.
 
 > **Maintenance rule:** whenever a route, request/response shape, or status code is added,
-> renamed, or changed in `internal/adapters/httpapi`, this file must be updated in the same
-> change. See the note in `README.md`.
+> renamed, or changed in `internal/adapters/httpapi`, this file, the OpenAPI generator
+> (`web/scripts/generate-openapi.mjs` → `cd web && npm run openapi`) and the public docs in
+> `web/content/docs` must be updated in the same change (`TestOpenAPISpecMatchesRoutes` checks
+> the spec's paths against the router). See the note in `README.md`.
+
+Public, human- and machine-readable versions of this reference are served by the web frontend:
+`/docs` (developer hub with ⌘K search), `/openapi.json` (OpenAPI 3.1), `/llms.txt` and
+`/llms-full.txt` (condensed/full Markdown for LLMs and AI agents).
 
 ## Running it
 
@@ -291,7 +297,7 @@ have no REST routes.
 
 ## Web UI crawling (robots.txt & sitemap.xml)
 
-The Next.js frontend serves `/robots.txt` and `/sitemap.xml` (`web/src/app/robots.ts`, `web/src/app/sitemap.ts`). Both are generated at request time using `WEB_UI_BASE_URL` as the public origin (falls back to `NEXT_PUBLIC_SITE_URL`, then `https://agentic-smm.duckdns.org`). Public pages (`/login`, `/docs/*`, `/terms`, `/privacy`) are listed and allowed; authenticated pages (`/admin`, `/gallery`, `/usage`, `/credits`) are disallowed. Make sure your reverse proxy forwards these paths to Next.js (the default `location /` does).
+The Next.js frontend serves `/robots.txt` and `/sitemap.xml` (`web/src/app/robots.ts`, `web/src/app/sitemap.ts`). Both are generated at request time using `WEB_UI_BASE_URL` as the public origin (falls back to `NEXT_PUBLIC_SITE_URL`, then `https://agentic-smm.duckdns.org`). Public pages (`/login`, every `/docs/*` MDX page from `web/content/docs`, `/terms`, `/privacy`) are listed; `/docs`, `/openapi.json`, `/llms.txt` and `/llms-full.txt` are explicitly allowed; authenticated pages (`/admin`, `/gallery`, `/usage`, `/credits`, `/settings`, `/referral`) and `/api/` are disallowed. Docs pages also emit canonical/Open Graph/Twitter metadata and `WebAPI` + `TechArticle` JSON-LD. Make sure your reverse proxy forwards these paths to Next.js (the default `location /` does).
 
 ## Troubleshooting web login
 

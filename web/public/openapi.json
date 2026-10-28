@@ -1,0 +1,3824 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Agentic SMM REST API",
+    "version": "1.0.0",
+    "summary": "AI social media manager: clients, AI post ideas, image/video generation, Instagram/TikTok publishing and scheduling.",
+    "description": "Everything the Agentic SMM Telegram bot can do, over HTTP. Authenticate with `Authorization: Bearer <token>` using either a web session JWT (from `POST /api/v1/auth/exchange`) or a long-lived personal API token (`smm_live_` + 64 hex chars, created at `POST /api/v1/settings/tokens`). Errors are always `{ \"error\": string }`. Generation endpoints are asynchronous: they return 202 and you poll the resource until `status` is `cached` or `failed`.",
+    "termsOfService": "/terms",
+    "contact": {
+      "name": "Agentic SMM",
+      "url": "/docs"
+    }
+  },
+  "externalDocs": {
+    "description": "Developer documentation",
+    "url": "/docs"
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Same origin as this document (the web app proxies /api/v1 to the backend)"
+    }
+  ],
+  "security": [
+    {
+      "apiToken": []
+    },
+    {
+      "sessionJWT": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Authentication",
+      "description": "Web session login via the Telegram bot's one-time link."
+    },
+    {
+      "name": "API tokens",
+      "description": "Create, list and revoke personal API tokens (session JWT only)."
+    },
+    {
+      "name": "Clients",
+      "description": "Brands/businesses you manage, plus Instagram/TikTok connections."
+    },
+    {
+      "name": "Content engine",
+      "description": "AI post ideas, modifications, ⚡ newsjacking, 🔥 roasts and 🗓 bulk monthly planning."
+    },
+    {
+      "name": "Post drafts",
+      "description": "Saved post drafts: media uploads, publishing and scheduling."
+    },
+    {
+      "name": "Images",
+      "description": "Asynchronous AI image generation and photo editing."
+    },
+    {
+      "name": "Videos",
+      "description": "Asynchronous AI image-to-video generation."
+    },
+    {
+      "name": "Media streaming",
+      "description": "Authenticated streaming of generated/uploaded media bytes."
+    },
+    {
+      "name": "Account",
+      "description": "Profile, settings, usage, pricing and referrals."
+    },
+    {
+      "name": "Admin",
+      "description": "Admin-only user and credit management."
+    },
+    {
+      "name": "System",
+      "description": "Operational endpoints."
+    }
+  ],
+  "paths": {
+    "/api/v1/healthz": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "operationId": "getHealth",
+        "summary": "Health check",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Server is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "ok"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/exchange": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "operationId": "exchangeLoginToken",
+        "summary": "Exchange a one-time login token for a session JWT",
+        "description": "Redeems the one-time token from the Telegram bot's login link exactly once and returns a 24-hour web session JWT.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthExchangeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session JWT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthExchangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/tokens": {
+      "get": {
+        "tags": [
+          "API tokens"
+        ],
+        "operationId": "listAPITokens",
+        "summary": "List API tokens",
+        "description": "Session JWT only. Never includes the raw token or its hash.",
+        "security": [
+          {
+            "sessionJWT": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tokens",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APITokenList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "API tokens"
+        ],
+        "operationId": "createAPIToken",
+        "summary": "Create an API token",
+        "description": "Session JWT only (an API token gets 403, so a leaked token cannot mint more). Max 25 tokens per user. **`raw_token` is returned only in this response** (with `Cache-Control: no-store`).",
+        "security": [
+          {
+            "sessionJWT": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAPITokenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Token created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAPIToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "API tokens"
+        ],
+        "operationId": "revokeAPIToken",
+        "summary": "Revoke an API token",
+        "description": "Session JWT only. The token stops working immediately.",
+        "security": [
+          {
+            "sessionJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "API token ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/clients": {
+      "get": {
+        "tags": [
+          "Clients"
+        ],
+        "operationId": "listClients",
+        "summary": "List clients",
+        "responses": {
+          "200": {
+            "description": "Clients",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Clients"
+        ],
+        "operationId": "createClient",
+        "summary": "Create a client",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/clients/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Client ID",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Clients"
+        ],
+        "operationId": "getClient",
+        "summary": "Get a client",
+        "responses": {
+          "200": {
+            "description": "Client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Clients"
+        ],
+        "operationId": "updateClient",
+        "summary": "Update a client",
+        "description": "Partial update: blank fields keep their value.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Clients"
+        ],
+        "operationId": "deleteClient",
+        "summary": "Delete a client",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/clients/{id}/instagram": {
+      "put": {
+        "tags": [
+          "Clients"
+        ],
+        "operationId": "connectInstagram",
+        "summary": "Store Instagram Graph API credentials",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Client ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstagramConnectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/clients/{id}/tiktok/authorize": {
+      "post": {
+        "tags": [
+          "Clients"
+        ],
+        "operationId": "authorizeTikTok",
+        "summary": "Start TikTok Login Kit OAuth",
+        "description": "Returns the authorization URL to redirect the user to.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Client ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorization URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/URLResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/integrations": {
+      "get": {
+        "tags": [
+          "Clients"
+        ],
+        "operationId": "getIntegrations",
+        "summary": "Integration/contact settings",
+        "responses": {
+          "200": {
+            "description": "Integrations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Integrations"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/llm/post-ideas": {
+      "post": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "generatePostIdeas",
+        "summary": "Generate 3 post variations",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostIdeasRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Variations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostIdeasResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/llm/post-ideas/modify": {
+      "post": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "modifyPostIdea",
+        "summary": "Modify one variation with free-text instructions",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModifyPostIdeaRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Modified variation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModifyPostIdeaResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/llm/newsjack-ideas": {
+      "post": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "generateNewsjackIdeas",
+        "summary": "⚡ Newsjack: adapt a trend into 3 on-brand posts",
+        "description": "Public URLs in `trend_input` are fetched server-side for context.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewsjackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Variations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostIdeasResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/llm/roast": {
+      "post": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "roastDraft",
+        "summary": "🔥 Roast my draft (audience simulator)",
+        "description": "At least one of text/image is required.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoastRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/RoastMultipart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Critique",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoastResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/bulk-plan": {
+      "post": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "startBulkPlan",
+        "summary": "🗓 One-click month: plan, write, illustrate and schedule 10–15 posts",
+        "description": "Returns 202 with a `Location` header to poll.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkPlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Job started",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "/api/v1/posts/bulk-plan/{job_id}"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkPlanJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/bulk-plan/{job_id}": {
+      "get": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "getBulkPlan",
+        "summary": "Poll a bulk-plan job",
+        "description": "Jobs are kept in memory for 24 h and only visible to their owner.",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkPlanJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/posts": {
+      "get": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "listPosts",
+        "summary": "List post drafts with nested media",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": true,
+            "description": "Client ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Posts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "createPost",
+        "summary": "Save a variation as a post draft",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePostRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Post draft ID",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "getPost",
+        "summary": "Get a post draft",
+        "responses": {
+          "200": {
+            "description": "Post",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "deletePost",
+        "summary": "Delete a post draft",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/publish": {
+      "post": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "publishPost",
+        "summary": "Publish now to Instagram or TikTok",
+        "description": "Picks the platform-specific caption, falling back to `caption`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Post draft ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/schedule": {
+      "post": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "schedulePost",
+        "summary": "Schedule for later publishing",
+        "description": "Publishes to Instagram, or TikTok for TikTok-only clients. Credentials and media are validated up front (422); a past time returns 400. The token owner's Telegram chat is notified when the job runs.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Post draft ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Scheduled"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/media": {
+      "post": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "uploadPostMedia",
+        "summary": "Upload your own image/video to a draft",
+        "description": "Type is detected from bytes. Attached immediately (`status: saved`, `provider: user_upload`, free).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Post draft ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadMediaMultipart"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadMediaJSON"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Uploaded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadedMedia"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/images": {
+      "get": {
+        "tags": [
+          "Images"
+        ],
+        "operationId": "listImages",
+        "summary": "List generated images",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": true,
+            "description": "Client ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Images",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Images"
+        ],
+        "operationId": "generateImage",
+        "summary": "Generate an image (async)",
+        "description": "Returns 202 with `status: generating`; poll `GET /api/v1/images/{id}` every ~3 s.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateImageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Generation started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/images/edit": {
+      "post": {
+        "tags": [
+          "Images"
+        ],
+        "operationId": "editImage",
+        "summary": "Edit or generate from 1–5 photos (async)",
+        "description": "REST equivalent of the bot's photo-edit flow. Poll like `/images`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/EditImageMultipart"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditImageJSON"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Generation started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/images/{id}": {
+      "get": {
+        "tags": [
+          "Images"
+        ],
+        "operationId": "getImage",
+        "summary": "Get/poll an image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Image ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/images/{id}/keep": {
+      "post": {
+        "tags": [
+          "Images"
+        ],
+        "operationId": "keepImage",
+        "summary": "Attach an image to a draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Image ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Kept"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/images/{id}/discard": {
+      "post": {
+        "tags": [
+          "Images"
+        ],
+        "operationId": "discardImage",
+        "summary": "Discard an image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Image ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Discarded"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/videos": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "listVideos",
+        "summary": "List generated videos",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": true,
+            "description": "Client ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Videos",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "generateVideo",
+        "summary": "Generate a video from an image (async)",
+        "description": "Can take ~3 minutes; poll `GET /api/v1/videos/{id}` every ~5 s.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateVideoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Generation started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "getVideo",
+        "summary": "Get/poll a video",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Video ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Video",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/keep": {
+      "post": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "keepVideo",
+        "summary": "Attach a video to a draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Video ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Kept"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{id}/discard": {
+      "post": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "discardVideo",
+        "summary": "Discard a video",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Video ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Discarded"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/media/images/{id}": {
+      "get": {
+        "tags": [
+          "Media streaming"
+        ],
+        "operationId": "streamImage",
+        "summary": "Stream image bytes",
+        "description": "Accepts the Authorization header (JWT or API token) or, JWT only, `?access_token=`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Image ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "security": [
+          {
+            "sessionJWT": []
+          },
+          {
+            "apiToken": []
+          },
+          {
+            "sessionJWTQuery": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Image bytes",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/media/videos/{id}": {
+      "get": {
+        "tags": [
+          "Media streaming"
+        ],
+        "operationId": "streamVideo",
+        "summary": "Stream video bytes",
+        "description": "Accepts the Authorization header (JWT or API token) or, JWT only, `?access_token=`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Video ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "security": [
+          {
+            "sessionJWT": []
+          },
+          {
+            "apiToken": []
+          },
+          {
+            "sessionJWTQuery": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Video bytes",
+            "content": {
+              "video/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "getMe",
+        "summary": "Current user",
+        "responses": {
+          "200": {
+            "description": "User",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/me/settings": {
+      "put": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "updateSettings",
+        "summary": "Update timezone and/or language",
+        "description": "Shared with the Telegram bot.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSettingsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/options": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "getSettingsOptions",
+        "summary": "Supported timezones and languages",
+        "responses": {
+          "200": {
+            "description": "Options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOptions"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/usage": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "getUsage",
+        "summary": "Spend by kind and period",
+        "responses": {
+          "200": {
+            "description": "Usage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Usage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/pricing-matrix": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "getPricingMatrix",
+        "summary": "Models, markups and estimated costs",
+        "responses": {
+          "200": {
+            "description": "Pricing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PricingMatrix"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/referral": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "getReferral",
+        "summary": "Referral link, stats and earnings",
+        "responses": {
+          "200": {
+            "description": "Referral",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Referral"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/referral/redeem": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "redeemReferral",
+        "summary": "Move referral earnings into credit",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedeemReferralRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Redeemed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedeemReferralResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "operationId": "adminListUsers",
+        "summary": "List/search users (admin)",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Username/first-name prefix, or exact user/Telegram ID"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Users",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/credit": {
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "operationId": "adminSetCredit",
+        "summary": "Set a user's remaining credit (admin)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "User ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCreditRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Updated"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "smm_live_<64 hex>",
+        "description": "Personal API token sent as `Authorization: Bearer smm_live_…`. Header-only: rejected (401) in `?access_token=`. Stored SHA-256 hashed; cannot manage tokens (403)."
+      },
+      "sessionJWT": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "24-hour web session JWT from `POST /api/v1/auth/exchange`."
+      },
+      "sessionJWTQuery": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "access_token",
+        "description": "Session JWT as a query parameter, for `<img>`/`<video>` tags on media streaming endpoints only. API tokens are rejected here."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Human-readable error message"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "AuthExchangeRequest": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "One-time login token from the Telegram bot's 🌐 Web UI Login link"
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
+      "AuthExchangeResponse": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "24-hour HMAC-SHA256 JWT (web session)"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_at"
+        ]
+      },
+      "Client": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "material": {
+            "type": "string",
+            "description": "Brand/business description"
+          },
+          "goals": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string",
+            "description": "Primary platform, e.g. instagram or tiktok"
+          },
+          "language": {
+            "type": "string",
+            "description": "Content language code"
+          },
+          "status": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "instagram_connected": {
+            "type": "boolean"
+          },
+          "tiktok_connected": {
+            "type": "boolean"
+          },
+          "tiktok_token_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tiktok_refresh_token_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "material",
+          "goals",
+          "platform",
+          "language",
+          "status",
+          "created_at",
+          "instagram_connected",
+          "tiktok_connected"
+        ]
+      },
+      "ClientInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "material": {
+            "type": "string"
+          },
+          "goals": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          }
+        }
+      },
+      "ClientList": {
+        "type": "object",
+        "properties": {
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Client"
+            }
+          }
+        },
+        "required": [
+          "clients"
+        ]
+      },
+      "Integrations": {
+        "type": "object",
+        "properties": {
+          "contact_email": {
+            "type": "string"
+          },
+          "contact_telegram": {
+            "type": "string"
+          },
+          "tiktok_oauth_enabled": {
+            "type": "boolean"
+          },
+          "bot_username": {
+            "type": "string"
+          }
+        }
+      },
+      "InstagramConnectRequest": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Numeric Instagram Business account ID",
+            "pattern": "^[0-9]+$"
+          },
+          "access_token": {
+            "type": "string",
+            "description": "Long-lived Graph API token"
+          }
+        },
+        "required": [
+          "account_id",
+          "access_token"
+        ]
+      },
+      "URLResponse": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "PostVariation": {
+        "type": "object",
+        "properties": {
+          "caption": {
+            "type": "string",
+            "description": "Generic caption (fallback)"
+          },
+          "caption_instagram": {
+            "type": "string",
+            "description": "Long, hashtag-heavy Instagram copy"
+          },
+          "caption_tiktok": {
+            "type": "string",
+            "description": "Short hook for TikTok"
+          },
+          "hashtags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "image_prompt": {
+            "type": "string"
+          },
+          "cost_usd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "caption",
+          "hashtags"
+        ]
+      },
+      "PostIdeasRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model/provider ID from `GET /api/v1/pricing-matrix`. Unknown values return 400."
+          },
+          "provider": {
+            "type": "string",
+            "description": "Alias of `model`."
+          }
+        },
+        "required": [
+          "client_id",
+          "topic"
+        ]
+      },
+      "PostIdeasResponse": {
+        "type": "object",
+        "properties": {
+          "variations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostVariation"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "variations"
+        ]
+      },
+      "ModifyPostIdeaRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "original_text": {
+            "type": "string",
+            "description": "Serialized variation to modify"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Free-text change request"
+          },
+          "language": {
+            "type": "string"
+          },
+          "system_prompt": {
+            "type": "string",
+            "description": "Ignored; accepted for compatibility"
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model/provider ID from `GET /api/v1/pricing-matrix`. Unknown values return 400."
+          },
+          "provider": {
+            "type": "string",
+            "description": "Alias of `model`."
+          }
+        },
+        "required": [
+          "client_id",
+          "original_text",
+          "instructions"
+        ]
+      },
+      "ModifyPostIdeaResponse": {
+        "type": "object",
+        "properties": {
+          "variation": {
+            "$ref": "#/components/schemas/PostVariation"
+          }
+        },
+        "required": [
+          "variation"
+        ]
+      },
+      "NewsjackRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "trend_input": {
+            "type": "string",
+            "description": "Trending URL, tweet or headline (max 4000 chars used)"
+          },
+          "language": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model/provider ID from `GET /api/v1/pricing-matrix`. Unknown values return 400."
+          },
+          "provider": {
+            "type": "string",
+            "description": "Alias of `model`."
+          }
+        },
+        "required": [
+          "client_id",
+          "trend_input"
+        ]
+      },
+      "RoastRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "draft_text": {
+            "type": "string",
+            "description": "Draft caption (≤ 6000 chars)"
+          },
+          "image_base64": {
+            "type": "string",
+            "description": "PNG/JPEG/WebP/GIF ≤ 10 MB, base64 or data: URI"
+          },
+          "language": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id"
+        ]
+      },
+      "RoastMultipart": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "draft_text": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string",
+            "format": "binary"
+          }
+        },
+        "required": [
+          "client_id"
+        ]
+      },
+      "RoastResponse": {
+        "type": "object",
+        "properties": {
+          "critique": {
+            "type": "string"
+          },
+          "cost_usd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "critique"
+        ]
+      },
+      "BulkPlanRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "theme": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 15,
+            "default": 12
+          },
+          "model": {
+            "type": "string"
+          },
+          "with_images": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "client_id"
+        ]
+      },
+      "BulkPlanItem": {
+        "type": "object",
+        "properties": {
+          "post_draft_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "caption": {
+            "type": "string"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "image_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "post_draft_id",
+          "caption"
+        ]
+      },
+      "BulkPlanJob": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed",
+              "failed"
+            ]
+          },
+          "total": {
+            "type": "integer"
+          },
+          "completed": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkPlanItem"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "job_id",
+          "client_id",
+          "status",
+          "total",
+          "completed",
+          "failed",
+          "items",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "Media": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "post_draft_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Set once kept/attached to a draft"
+          },
+          "image_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Source image (videos only)"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Generator, or `user_upload`"
+          },
+          "status": {
+            "type": "string",
+            "description": "generating → cached (preview) → saved (kept), or failed",
+            "enum": [
+              "generating",
+              "cached",
+              "saved",
+              "failed"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Authenticated `/api/v1/media/...` URL once cached. Never embeds an API token."
+          },
+          "cost_usd": {
+            "type": "number"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "status",
+          "url",
+          "created_at"
+        ]
+      },
+      "PostDraft": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "variation_index": {
+            "type": "integer"
+          },
+          "caption": {
+            "type": "string"
+          },
+          "caption_instagram": {
+            "type": "string"
+          },
+          "caption_tiktok": {
+            "type": "string"
+          },
+          "hashtags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "image_prompt": {
+            "type": "string"
+          },
+          "cost_usd": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "description": "e.g. saved, scheduled, published"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            }
+          },
+          "videos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "variation_index",
+          "caption",
+          "caption_instagram",
+          "caption_tiktok",
+          "status",
+          "created_at",
+          "images",
+          "videos"
+        ]
+      },
+      "PostList": {
+        "type": "object",
+        "properties": {
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostDraft"
+            }
+          }
+        },
+        "required": [
+          "posts"
+        ]
+      },
+      "CreatePostRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "variation_index": {
+            "type": "integer"
+          },
+          "caption": {
+            "type": "string"
+          },
+          "caption_instagram": {
+            "type": "string"
+          },
+          "caption_tiktok": {
+            "type": "string"
+          },
+          "hashtags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "image_prompt": {
+            "type": "string"
+          },
+          "cost_usd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "client_id",
+          "caption"
+        ]
+      },
+      "PublishRequest": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "description": "Unrecognized values fall back to instagram",
+            "enum": [
+              "instagram",
+              "tiktok"
+            ],
+            "default": "instagram"
+          }
+        }
+      },
+      "PublishResponse": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Platform media/publish ID"
+          }
+        },
+        "required": [
+          "media_id"
+        ]
+      },
+      "ScheduleRequest": {
+        "type": "object",
+        "properties": {
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Must be in the future"
+          }
+        },
+        "required": [
+          "scheduled_at"
+        ]
+      },
+      "UploadMediaJSON": {
+        "type": "object",
+        "properties": {
+          "file_base64": {
+            "type": "string",
+            "description": "Image (PNG/JPEG/WebP/GIF) or video (MP4/WebM) ≤ 50 MB; base64 or data: URI"
+          }
+        },
+        "required": [
+          "file_base64"
+        ]
+      },
+      "UploadMediaMultipart": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary"
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "UploadedMedia": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "image": {
+            "$ref": "#/components/schemas/Media"
+          },
+          "video": {
+            "$ref": "#/components/schemas/Media"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "GenerateImageRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "variation_index": {
+            "type": "integer"
+          },
+          "language": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model/provider ID from `GET /api/v1/pricing-matrix`. Unknown values return 400."
+          },
+          "provider": {
+            "type": "string",
+            "description": "Alias of `model`."
+          }
+        },
+        "required": [
+          "client_id",
+          "prompt"
+        ]
+      },
+      "EditImageJSON": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "images_base64": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "description": "PNG/JPEG/WebP/GIF ≤ 10 MB each; base64 or data: URIs"
+          },
+          "language": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "prompt",
+          "images_base64"
+        ]
+      },
+      "EditImageMultipart": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "image": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary"
+            },
+            "minItems": 1,
+            "maxItems": 5
+          }
+        },
+        "required": [
+          "client_id",
+          "prompt",
+          "image"
+        ]
+      },
+      "ImageList": {
+        "type": "object",
+        "properties": {
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            }
+          }
+        },
+        "required": [
+          "images"
+        ]
+      },
+      "VideoList": {
+        "type": "object",
+        "properties": {
+          "videos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Media"
+            }
+          }
+        },
+        "required": [
+          "videos"
+        ]
+      },
+      "GenerateVideoRequest": {
+        "type": "object",
+        "properties": {
+          "image_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "language": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 30,
+            "multipleOf": 5
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model/provider ID from `GET /api/v1/pricing-matrix`. Unknown values return 400."
+          },
+          "provider": {
+            "type": "string",
+            "description": "Alias of `model`."
+          }
+        },
+        "required": [
+          "image_id"
+        ]
+      },
+      "KeepRequest": {
+        "type": "object",
+        "properties": {
+          "post_draft_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "post_draft_id"
+        ]
+      },
+      "Me": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "telegram_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
+            "type": "string"
+          },
+          "first_name": {
+            "type": "string"
+          },
+          "is_admin": {
+            "type": "boolean"
+          },
+          "credit_balance_usd": {
+            "type": "number"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone, default UTC"
+          },
+          "preferred_language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "es",
+              "ru",
+              "de"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "telegram_id",
+          "is_admin",
+          "credit_balance_usd",
+          "timezone",
+          "preferred_language"
+        ]
+      },
+      "UpdateSettingsRequest": {
+        "type": "object",
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          },
+          "preferred_language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "es",
+              "ru",
+              "de"
+            ]
+          }
+        }
+      },
+      "SettingsOptions": {
+        "type": "object",
+        "properties": {
+          "timezones": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "timezones",
+          "languages"
+        ]
+      },
+      "CreateAPITokenRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1–100 characters",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Optional; must be in the future. Omit for a non-expiring token."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "APIToken": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Display prefix: `smm_live_` + first 8 random hex chars",
+            "examples": [
+              "smm_live_1a2b3c4d"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Updated asynchronously, at most once per minute"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "expires_at",
+          "last_used_at",
+          "created_at"
+        ]
+      },
+      "CreatedAPIToken": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/APIToken"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "raw_token": {
+                "type": "string",
+                "description": "The full secret. Returned ONLY in this response; it cannot be retrieved again.",
+                "pattern": "^smm_live_[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "raw_token"
+            ]
+          }
+        ]
+      },
+      "APITokenList": {
+        "type": "object",
+        "properties": {
+          "tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/APIToken"
+            }
+          }
+        },
+        "required": [
+          "tokens"
+        ]
+      },
+      "UsageKind": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_usd": {
+            "type": "number"
+          }
+        }
+      },
+      "UsagePeriod": {
+        "type": "object",
+        "properties": {
+          "total_usd": {
+            "type": "number"
+          },
+          "by_kind": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageKind"
+            }
+          }
+        }
+      },
+      "Usage": {
+        "type": "object",
+        "properties": {
+          "total_usd": {
+            "type": "number"
+          },
+          "by_kind": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageKind"
+            }
+          },
+          "periods": {
+            "type": "object",
+            "properties": {
+              "day": {
+                "$ref": "#/components/schemas/UsagePeriod"
+              },
+              "week": {
+                "$ref": "#/components/schemas/UsagePeriod"
+              },
+              "month": {
+                "$ref": "#/components/schemas/UsagePeriod"
+              },
+              "total": {
+                "$ref": "#/components/schemas/UsagePeriod"
+              }
+            }
+          }
+        },
+        "required": [
+          "total_usd",
+          "by_kind",
+          "periods"
+        ]
+      },
+      "ModelPrice": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "markup_percent": {
+            "type": "number"
+          },
+          "estimated_cost_usd": {
+            "type": "number"
+          }
+        }
+      },
+      "VideoModelPrice": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ModelPrice"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "price_per_second_usd": {
+                "type": "number"
+              },
+              "per_input_image_usd": {
+                "type": "number"
+              },
+              "min_duration_seconds": {
+                "type": "integer"
+              },
+              "max_duration_seconds": {
+                "type": "integer"
+              },
+              "duration_step_seconds": {
+                "type": "integer"
+              }
+            }
+          }
+        ]
+      },
+      "PricingMatrix": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelPrice"
+            }
+          },
+          "image": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelPrice"
+            }
+          },
+          "video": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoModelPrice"
+            }
+          }
+        },
+        "required": [
+          "text",
+          "image",
+          "video"
+        ]
+      },
+      "Referral": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          },
+          "referred_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_earned_usd": {
+            "type": "number"
+          },
+          "share_percent": {
+            "type": "number"
+          },
+          "signup_bonus_usd": {
+            "type": "number"
+          },
+          "referred_bonus_usd": {
+            "type": "number"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "markup_percent": {
+                  "type": "number"
+                },
+                "referrer_percent": {
+                  "type": "number"
+                },
+                "earned_usd": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "withdrawals_enabled": {
+            "type": "boolean"
+          },
+          "available_usd": {
+            "type": "number"
+          },
+          "reserved_usd": {
+            "type": "number"
+          },
+          "min_redeem_usd": {
+            "type": "number"
+          }
+        }
+      },
+      "RedeemReferralRequest": {
+        "type": "object",
+        "properties": {
+          "amount_usd": {
+            "type": "number",
+            "description": "≤ 0 redeems everything available"
+          }
+        }
+      },
+      "RedeemReferralResponse": {
+        "type": "object",
+        "properties": {
+          "redeemed_usd": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "redeemed_usd"
+        ]
+      },
+      "AdminUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "telegram_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
+            "type": "string"
+          },
+          "first_name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "credit_balance_usd": {
+            "type": "number"
+          },
+          "spent_usd": {
+            "type": "number"
+          }
+        }
+      },
+      "AdminUserList": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminUser"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "users",
+          "total",
+          "page",
+          "page_size"
+        ]
+      },
+      "SetCreditRequest": {
+        "type": "object",
+        "properties": {
+          "credit_usd": {
+            "type": "number",
+            "description": "New remaining credit balance in USD"
+          }
+        },
+        "required": [
+          "credit_usd"
+        ]
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Bad request: invalid JSON, missing/invalid fields, unsupported media type or past `scheduled_at`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing, malformed, expired or revoked JWT/API token (or an API token sent via `?access_token=`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PaymentRequired": {
+        "description": "Insufficient credit for the estimated (markup-applied) cost.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Resource owned by another user, admin-only route, or an API token used on a session-only route.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Resource not found.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "The post draft is already published.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "Upload exceeds the size limit.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "UnprocessableEntity": {
+        "description": "Cannot publish/schedule: missing platform credentials, no attached media (TikTok publishing needs a video), or publishing/scheduling not configured on the server.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotImplemented": {
+        "description": "Feature not configured on this server.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Unexpected server error.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}

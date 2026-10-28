@@ -1,0 +1,17 @@
+---
+title: Videos
+description: Turn an image into a short AI video for Reels, Shorts or TikTok and attach it to an Agentic SMM draft.
+---
+
+Videos use the same async and poll contract as [images](/docs/endpoints/images). Generation can take up to about 3 minutes, so poll every ~5 s.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| POST | `/api/v1/videos` | `{ image_id, language, model?, duration_seconds? }` | `202 GeneratedVideo` |
+| GET | `/api/v1/videos?client_id=` | — | `{ "videos": GeneratedVideo[] }` |
+| GET | `/api/v1/videos/{id}` | — | Poll until `status` is `completed` or `failed` |
+| POST | `/api/v1/videos/{id}/keep` | `{ "post_draft_id": number }` | `204` |
+| POST | `/api/v1/videos/{id}/discard` | — | `204` |
+| GET | `/api/v1/media/videos/{id}` | — | Video bytes |
+
+`duration_seconds` is 5–30 in steps of 5. Supported models and per-second prices are listed by `GET /api/v1/pricing-matrix`.

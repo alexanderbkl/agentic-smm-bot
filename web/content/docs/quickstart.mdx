@@ -1,0 +1,56 @@
+---
+title: API quickstart
+description: Make your first Agentic SMM REST API call with a personal API token in under five minutes.
+---
+
+The REST API is served under `/api/v1` on the same origin as the web app. Every request and response body is JSON unless stated otherwise.
+
+## 1. Create an API token
+
+Log in to the web app, open **Settings → API tokens**, choose a name and an optional expiry, and copy the `smm_live_…` value. It is shown **only once**. You can also create a token [over the API](/docs/tokens) with a web session JWT.
+
+## 2. Call the API
+
+```bash title="List your clients"
+export BASE="https://agentic-smm.duckdns.org"
+export SMM_TOKEN="smm_live_..."
+curl -s "$BASE/api/v1/clients" \
+  -H "Authorization: Bearer $SMM_TOKEN"
+```
+
+```json title="Response"
+{
+  "clients": [
+    { "id": 1, "name": "Acme Coffee", "platform": "instagram", "language": "en", "instagram_connected": true, "tiktok_connected": false }
+  ]
+}
+```
+
+## 3. Generate, save and publish a post
+
+```bash
+# 3 caption variations
+curl -s -X POST "$BASE/api/v1/llm/post-ideas" -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":1,"topic":"New autumn menu","language":"en"}'
+
+# Save one as a draft
+curl -s -X POST "$BASE/api/v1/posts" -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":1,"variation_index":0,"caption":"...","hashtags":["coffee"],"image_prompt":"..."}'
+
+# Attach your own photo, then schedule it
+curl -s -X POST "$BASE/api/v1/posts/42/media" -H "Authorization: Bearer $SMM_TOKEN" -F file=@photo.jpg
+curl -s -X POST "$BASE/api/v1/posts/42/schedule" -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" -d '{"scheduled_at":"2030-01-01T10:00:00Z"}'
+```
+
+<Callout type="info" title="Async generation">
+  Image and video generation return `202 Accepted` right away. Poll `GET /api/v1/images/{id}` or `GET /api/v1/videos/{id}` until the status is final. See [Images](/docs/endpoints/images).
+</Callout>
+
+## Next steps
+
+- [Authentication](/docs/authentication): JWTs vs API tokens
+- [Endpoints overview](/docs/endpoints): media, publishing and the error contract
+- [`/openapi.json`](/openapi.json): import into Postman, Insomnia or an AI agent's tool list

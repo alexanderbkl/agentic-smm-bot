@@ -1,0 +1,61 @@
+---
+title: Endpoints overview
+description: Agentic SMM REST endpoints for media generation, photo edits, uploading your own media to drafts, and the publish/schedule error contract.
+---
+
+All endpoints live under `/api/v1` and accept either a [session JWT or an API token](/docs/authentication). The machine-readable reference is [`/openapi.json`](/openapi.json).
+
+| Group | Endpoints |
+| --- | --- |
+| [Clients](/docs/endpoints/clients) | `/clients`, `/integrations`, Instagram/TikTok connections |
+| [Content engine](/docs/endpoints/content-engine) | `/llm/post-ideas`, `/llm/post-ideas/modify`, `/llm/newsjack-ideas`, `/llm/roast`, `/posts/bulk-plan` |
+| [Posts](/docs/endpoints/posts) | drafts, `/posts/{id}/media`, `/publish`, `/schedule` |
+| [Images](/docs/endpoints/images) | `/images`, `/images/edit`, keep/discard, `/media/images/{id}` |
+| [Videos](/docs/endpoints/videos) | `/videos`, keep/discard, `/media/videos/{id}` |
+| [Account](/docs/endpoints/account) | `/me`, settings, usage, pricing, referral |
+| [Admin](/docs/endpoints/admin) | `/admin/users` (admins only) |
+
+## Edit or generate from photos
+
+`POST /api/v1/images/edit` is the REST version of the bot's photo-edit and generate-from-photos flow. Send 1–5 reference images with a prompt and get back a new AI image.
+
+```bash title="multipart/form-data"
+curl -s -X POST "$BASE/api/v1/images/edit" -H "Authorization: Bearer $SMM_TOKEN" \
+  -F client_id=1 -F prompt="Put the product on a marble counter, morning light" \
+  -F image=@product.jpg -F image=@style-reference.png
+```
+
+```json title="JSON alternative"
+{ "client_id": 1, "prompt": "…", "images_base64": ["data:image/png;base64,iVBOR…"], "language": "en", "model": "optional" }
+```
+
+- Images must be PNG, JPEG, WebP or GIF, detected from the bytes, with at most 10 MB each (`413` otherwise).
+- Credit is checked like `POST /images` (`402` if your balance is too low).
+- Returns `202 Accepted` with a `GeneratedImage` in `status: "generating"`. Poll `GET /api/v1/images/{id}` until it is `cached` or `failed`, then [keep it](/docs/endpoints/images) on a draft.
+
+## Upload your own media to a draft
+
+`POST /api/v1/posts/{id}/media` attaches an image or video you already own to a draft, like sending a photo to the bot after creating a post. Uploads are free.
+
+```bash
+curl -s -X POST "$BASE/api/v1/posts/42/media" -H "Authorization: Bearer $SMM_TOKEN" -F file=@reel.mp4
+# or: -H "Content-Type: application/json" -d '{"file_base64":"data:image/jpeg;base64,..."}'
+```
+
+- PNG, JPEG, WebP and GIF are stored as images; MP4 and WebM as videos. Any other type returns `400`, and files over 50 MB return `413`.
+- The response is `201 { "kind": "image" | "video", "image" | "video": … }`. The media is saved immediately with `status: "saved"` and `provider: "user_upload"`.
+
+## Publish and schedule errors
+
+`POST /api/v1/posts/{id}/publish` (`{ "platform": "instagram" | "tiktok" }`) and `POST /api/v1/posts/{id}/schedule` (`{ "scheduled_at": RFC 3339 }`) validate everything up front. External callers get a clear error immediately instead of a failed background job.
+
+| Status | When |
+| --- | --- |
+| `422 Unprocessable Entity` | The client has no credentials for the target platform, the draft has no saved image or video (immediate TikTok publishing needs a **video**), or publishing/scheduling is not enabled on the server |
+| `400 Bad Request` | `scheduled_at` is missing, malformed or **not in the future** |
+| `409 Conflict` | The draft is **already published** |
+| `403` / `404` | The draft belongs to another user, or doesn't exist |
+
+<Callout type="info" title="Which platform does schedule use?">
+  Scheduled posts go to **Instagram**, or to **TikTok** when the client has only TikTok connected. An unrecognized `platform` on `/publish` falls back to `instagram`. Publishing uses the platform-specific caption (`caption_instagram` or `caption_tiktok`) and falls back to `caption` when it is empty.
+</Callout>

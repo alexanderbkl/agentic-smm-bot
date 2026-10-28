@@ -1,0 +1,30 @@
+---
+title: Images
+description: Generate AI images asynchronously, edit photos, poll for completion, and attach images to Agentic SMM drafts.
+---
+
+Image generation is **asynchronous**. Requests return `202 Accepted` with a `GeneratedImage` in `status: "generating"`. Poll until the status is `cached` or `failed`.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| POST | `/api/v1/images` | `{ client_id, prompt, variation_index, language, model? }` | `202 GeneratedImage` |
+| POST | `/api/v1/images/edit` | Multipart `image` ×1–5 + `prompt`, or `{ images_base64 }` | `202 GeneratedImage` ([details](/docs/endpoints#edit-or-generate-from-photos)) |
+| GET | `/api/v1/images?client_id=` | — | `{ "images": GeneratedImage[] }` |
+| GET | `/api/v1/images/{id}` | — | `GeneratedImage` |
+| POST | `/api/v1/images/{id}/keep` | `{ "post_draft_id": number }` | `204`. The status becomes `saved` |
+| POST | `/api/v1/images/{id}/discard` | — | `204` |
+| GET | `/api/v1/media/images/{id}` | — | Image bytes |
+
+## Polling
+
+```bash
+while :; do
+  s=$(curl -s "$BASE/api/v1/images/$ID" -H "Authorization: Bearer $SMM_TOKEN" | jq -r .status)
+  [ "$s" = cached ] || [ "$s" = failed ] && break
+  sleep 3
+done
+curl -s -X POST "$BASE/api/v1/images/$ID/keep" -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" -d '{"post_draft_id":42}'
+```
+
+`url` is populated once the image is cached. It points to the authenticated `GET /api/v1/media/images/{id}` and never contains a credential, so fetch it with the `Authorization` header.

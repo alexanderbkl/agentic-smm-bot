@@ -1,0 +1,59 @@
+---
+title: Authentication
+description: Authenticate Agentic SMM API requests with a short-lived web session JWT or a long-lived smm_live_ API token sent as a Bearer token.
+---
+
+The API accepts two kinds of credentials. Both go in the standard `Authorization` header with the `Bearer` scheme, and both resolve to the same user, so ownership checks, credit checks and Telegram notifications behave the same way.
+
+| Credential | Format | Lifetime | Best for |
+| --- | --- | --- | --- |
+| Web session JWT | `eyJ…` (HMAC-SHA256) | 24 hours | The web app, and managing API tokens |
+| API token | `smm_live_` + 64 hex characters | Until revoked or `expires_at` | Scripts, Zapier/n8n, webhooks, AI agents |
+
+The server tells them apart by prefix. Values that start with `smm_live_` are checked as API tokens. Anything else is verified as a JWT.
+
+## Using API tokens
+
+```http
+GET /api/v1/clients HTTP/1.1
+Authorization: Bearer smm_live_3f9a1c0d...
+```
+
+- Send the token **only** in the `Authorization` header.
+- API tokens are **rejected in the `?access_token=` query string** (`401`). Query strings end up in proxy logs, browser history and `Referer` headers.
+- Media `url` fields in responses **never embed an API token**. To download media, fetch `/api/v1/media/images/{id}` or `/api/v1/media/videos/{id}` with the `Authorization` header.
+- Unknown, malformed, revoked or expired tokens, and tokens whose owner was deleted, return `401`.
+
+<Callout type="warn" title="Keep tokens secret">
+  An API token has the same power as your account: it can spend credit and publish to your connected Instagram and TikTok accounts. Store it in a secret manager or environment variable, never in client-side code or a git repository. Revoke it right away if it leaks.
+</Callout>
+
+## Token format and storage
+
+A token looks like `smm_live_` followed by 32 cryptographically random bytes encoded as 64 hex characters.
+
+- The database stores only the token's **SHA-256 hash** and a display `prefix`: `smm_live_` plus the first 8 hex characters, e.g. `smm_live_3f9a1c0d`.
+- Neither the server nor support can recover the raw value. If you lose it, create a new token.
+- Validation hashes the incoming token, looks up the hash, checks `expires_at`, and asynchronously records `last_used_at`.
+
+## Web session JWTs
+
+There is no password login. The web session flow works like this:
+
+1. In Telegram, tap **🌐 Web UI Login** or send `/weblogin`. The bot replies with a one-time link valid for 10 minutes.
+2. The web app's `/login` page exchanges it:
+
+```bash
+curl -s -X POST "$BASE/api/v1/auth/exchange" \
+  -H "Content-Type: application/json" -d '{"token":"<one-time token>"}'
+# → { "access_token": "eyJ...", "expires_at": "2030-01-01T10:00:00Z" }
+```
+
+3. Send the JWT as `Authorization: Bearer eyJ…`. Elements like `<img>` and `<video>` can't set headers, so the media endpoints alone also accept a JWT (never an API token) in `?access_token=`.
+
+## Errors
+
+| Status | Meaning |
+| --- | --- |
+| `401` | Missing, invalid, expired or revoked credential, or an API token sent in the query string |
+| `403` | Resource owned by another user, or an API token used on a [session-only route](/docs/tokens) |

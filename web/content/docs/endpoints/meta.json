@@ -1,0 +1,4 @@
+{
+  "title": "Endpoints",
+  "pages": ["index", "clients", "content-engine", "posts", "images", "videos", "account", "admin"]
+}

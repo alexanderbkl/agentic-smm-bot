@@ -98,13 +98,17 @@ type postIdeasRequest struct {
 }
 
 type modifyPostIdeaRequest struct {
-	ClientID     int64  `json:"client_id"`
-	SystemPrompt string `json:"system_prompt,omitempty"` // accepted for compatibility; ignored, the server rebuilds it
-	OriginalText string `json:"original_text"`
-	Instructions string `json:"instructions"`
-	Language     string `json:"language"`
-	Model        string `json:"model,omitempty"`
-	Provider     string `json:"provider,omitempty"`
+	ClientID int64 `json:"client_id"`
+	// SessionID and VariationIndex optionally identify the persisted
+	// content session variation to replace with the modified one.
+	SessionID      int64  `json:"session_id,omitempty"`
+	VariationIndex int    `json:"variation_index,omitempty"`
+	SystemPrompt   string `json:"system_prompt,omitempty"` // accepted for compatibility; ignored, the server rebuilds it
+	OriginalText   string `json:"original_text"`
+	Instructions   string `json:"instructions"`
+	Language       string `json:"language"`
+	Model          string `json:"model,omitempty"`
+	Provider       string `json:"provider,omitempty"`
 }
 
 type modifyPostIdeaResponse struct {
@@ -132,7 +136,53 @@ func toPostVariationDTO(v ports.PostVariation) postVariationDTO {
 }
 
 type postIdeasResponse struct {
+	// SessionID is the persisted content session, omitted when
+	// persistence is unavailable.
+	SessionID  int64               `json:"session_id,omitempty"`
 	Variations [3]postVariationDTO `json:"variations"`
+}
+
+type contentSessionDTO struct {
+	ID           int64              `json:"id"`
+	ClientID     int64              `json:"client_id"`
+	Kind         string             `json:"kind"`
+	Topic        string             `json:"topic"`
+	Instructions string             `json:"instructions"`
+	Language     string             `json:"language"`
+	Status       string             `json:"status"`
+	Variations   []postVariationDTO `json:"variations"`
+	CreatedAt    time.Time          `json:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at"`
+}
+
+type contentSessionListResponse struct {
+	Sessions []contentSessionDTO `json:"sessions"`
+	Total    int64               `json:"total"`
+	Limit    int                 `json:"limit"`
+	Offset   int                 `json:"offset"`
+}
+
+func toContentSessionDTO(s domain.ContentSession) contentSessionDTO {
+	variations := make([]postVariationDTO, 0, len(s.Variations))
+	for _, v := range s.Variations {
+		hashtags := v.Hashtags
+		if hashtags == nil {
+			hashtags = []string{}
+		}
+		variations = append(variations, postVariationDTO{
+			Caption:          v.Caption,
+			CaptionInstagram: v.CaptionInstagram,
+			CaptionTikTok:    v.CaptionTikTok,
+			Hashtags:         hashtags,
+			ImagePrompt:      v.ImagePrompt,
+			CostUSD:          v.CostUSD,
+		})
+	}
+	return contentSessionDTO{
+		ID: s.ID, ClientID: s.ClientID, Kind: s.Kind, Topic: s.Topic,
+		Instructions: s.Instructions, Language: s.Language, Status: s.Status,
+		Variations: variations, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+	}
 }
 
 // --- Post drafts ---------------------------------------------------------
@@ -185,7 +235,9 @@ type postListResponse struct {
 }
 
 type createPostRequest struct {
-	ClientID         int64    `json:"client_id"`
+	ClientID int64 `json:"client_id"`
+	// SessionID optionally marks the originating content session completed.
+	SessionID        int64    `json:"session_id,omitempty"`
 	VariationIndex   int      `json:"variation_index"`
 	Caption          string   `json:"caption"`
 	CaptionInstagram string   `json:"caption_instagram,omitempty"`

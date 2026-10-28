@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Wallet } from "lucide-react";
+import { History, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Wallet } from "lucide-react";
 import { SidebarMoreMenu } from "@/components/sidebar-more-menu";
 import { useAuth } from "@/contexts/auth-context";
 import { useClient } from "@/contexts/client-context";
@@ -97,8 +97,8 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
           {!isLoading && clients.length === 0 ? <p className="text-sm text-foreground/60">{t("sidebar.noClients")}</p> : null}
           <div className="space-y-2">
             {clients.map((client) => (
+              <div key={client.id}>
               <button
-                key={client.id}
                 aria-pressed={activeClientId === client.id}
                 className={cn(
                   "min-h-11 w-full rounded-[var(--radius)] border px-3 py-3 text-left transition-colors",
@@ -120,6 +120,23 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
                 </div>
                 <p className="mt-1 line-clamp-2 text-xs text-foreground/70">{client.goals}</p>
               </button>
+              {activeClientId === client.id ? (
+                <Link
+                  aria-current={pathname === "/history" ? "page" : undefined}
+                  className={cn(
+                    "ml-3 mt-1 flex min-h-10 items-center gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-xs transition-colors",
+                    pathname === "/history"
+                      ? "border-[var(--accent)] bg-background text-foreground"
+                      : "border-transparent text-foreground/70 hover:border-border hover:bg-background hover:text-foreground",
+                  )}
+                  href="/history"
+                  onClick={onPick}
+                >
+                  <History className="h-3.5 w-3.5" />
+                  {t("nav.history")}
+                </Link>
+              ) : null}
+              </div>
             ))}
           </div>
         </div>

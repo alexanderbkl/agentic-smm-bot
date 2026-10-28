@@ -1,0 +1,74 @@
+---
+title: API tokens
+description: Create, list and revoke Agentic SMM personal API tokens with POST, GET and DELETE /api/v1/settings/tokens.
+---
+
+Personal API tokens give long-lived, header-only access to every REST endpoint except the token-management routes on this page. Read [Authentication](/docs/authentication) for the token format.
+
+<Callout type="danger" title="Session JWT required">
+  These three routes accept **only a web session JWT**. Calling them with an API token returns `403 Forbidden`, so a leaked token can never mint new tokens or revoke yours. If the server runs without API token support they return `501`.
+</Callout>
+
+## Limits
+
+- At most **25 tokens per user**. Creating more returns `400`.
+- `name` is required, 1–100 characters.
+- `expires_at` is optional. It must be an RFC 3339 timestamp in the future. When omitted, the token never expires.
+- `last_used_at` is updated **asynchronously** after a request is authenticated, at most once per minute per token. Tracking never slows requests down, and the value may lag by up to a minute.
+
+## Create a token
+
+`POST /api/v1/settings/tokens`
+
+```bash
+curl -s -X POST "$BASE/api/v1/settings/tokens" \
+  -H "Authorization: Bearer $SESSION_JWT" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"n8n production","expires_at":"2030-01-01T00:00:00Z"}'
+```
+
+```json title="201 Created"
+{
+  "id": 3,
+  "name": "n8n production",
+  "prefix": "smm_live_3f9a1c0d",
+  "expires_at": "2030-01-01T00:00:00Z",
+  "last_used_at": null,
+  "created_at": "2029-06-01T12:00:00Z",
+  "raw_token": "smm_live_3f9a1c0d…"
+}
+```
+
+<Callout type="warn" title="raw_token is shown only once">
+  `raw_token` appears **only** in this response, which is sent with `Cache-Control: no-store`. It can't be fetched again. Store it securely right away.
+</Callout>
+
+## List tokens
+
+`GET /api/v1/settings/tokens` returns metadata only, never the raw token or its hash.
+
+```json title="200 OK"
+{
+  "tokens": [
+    {
+      "id": 3,
+      "name": "n8n production",
+      "prefix": "smm_live_3f9a1c0d",
+      "expires_at": "2030-01-01T00:00:00Z",
+      "last_used_at": "2029-06-02T08:14:00Z",
+      "created_at": "2029-06-01T12:00:00Z"
+    }
+  ]
+}
+```
+
+## Revoke a token
+
+`DELETE /api/v1/settings/tokens/{id}` returns `204 No Content`, or `404` if the token doesn't exist or belongs to another user. Revocation takes effect immediately.
+
+## Rotating a token
+
+1. Create a new token.
+2. Switch your integration to it.
+3. Delete the old token.
+4. Use `last_used_at` to confirm the old token is no longer in use.

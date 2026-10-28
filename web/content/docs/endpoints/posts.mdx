@@ -1,0 +1,28 @@
+---
+title: Posts
+description: Save, list, publish and schedule Agentic SMM post drafts to Instagram and TikTok, and attach your own media.
+---
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/v1/posts?client_id=` | — | `{ "posts": PostDraft[] }`, including nested `images` and `videos` |
+| POST | `/api/v1/posts` | `{ client_id, variation_index, caption, caption_instagram?, caption_tiktok?, hashtags, image_prompt }` | `201 PostDraft` |
+| GET | `/api/v1/posts/{id}` | — | `PostDraft` |
+| DELETE | `/api/v1/posts/{id}` | — | `204` |
+| POST | `/api/v1/posts/{id}/media` | `multipart` `file`, or `{ file_base64 }` | `201 { kind, image or video }` |
+| POST | `/api/v1/posts/{id}/publish` | `{ "platform": "instagram" or "tiktok" }` | `{ "media_id": string }` |
+| POST | `/api/v1/posts/{id}/schedule` | `{ "scheduled_at": RFC 3339 }` | `204` |
+
+## Publishing checklist
+
+1. The client has credentials for the target platform: [connect Instagram or TikTok](/docs/endpoints/clients).
+2. The draft has a **saved** image or video: either [keep a generated one](/docs/endpoints/images) or [upload your own](/docs/endpoints#upload-your-own-media-to-a-draft). TikTok needs a video.
+3. For `/schedule`, `scheduled_at` is in the future. You get a Telegram confirmation when the post goes out.
+
+If any check fails, the call returns `422`, `400` or `409`. See the [error contract](/docs/endpoints#publish-and-schedule-errors).
+
+```bash
+curl -s -X POST "$BASE/api/v1/posts/42/publish" -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" -d '{"platform":"tiktok"}'
+# 422 {"error":"post draft has no media to publish"}  ← TikTok needs a saved video
+```

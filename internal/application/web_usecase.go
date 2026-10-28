@@ -430,55 +430,101 @@ var ErrPublishMissingMedia = errors.New("post draft has no media to publish")
 // credentials for it.
 var ErrPublishNotConfigured = errors.New("publishing not configured for this platform/client")
 
-// PublishDraft publishes a saved post draft to Instagram or TikTok,
-// mirroring BotUseCase.publishPostDraft: it resolves a publicly reachable
-// media URL (via ports.ObjectStorage), calls the platform's
-// ports.SocialPublisher, and marks the draft published.
-func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, platform string) (publishedMediaID string, err error) {
+// ErrPostAlreadyPublished is returned by PublishDraft/ScheduleDraft when
+// the post draft has already been published.
+var ErrPostAlreadyPublished = errors.New("post draft already published")
+
+// publishTarget is everything PublishDraft needs once checkPublishable has
+// verified a draft can be published to a platform.
+// platformScheduled is a checkPublishable sentinel for scheduled jobs.
+const platformScheduled = "\x00scheduled"
+
+type publishTarget struct {
+	draft     *domain.PostDraft
+	client    *domain.Client
+	platform  string
+	publisher ports.SocialPublisher
+	videos    []domain.GeneratedVideo
+	images    []domain.GeneratedImage
+}
+
+// checkPublishable validates that draftID (owned by userID) can be
+// published to platform right now: not already published, the client has
+// credentials and a publisher is wired for the platform, and suitable
+// media is attached. Shared by PublishDraft and ScheduleDraft so a
+// scheduled post fails fast instead of at job time.
+//
+// platformScheduled mirrors jobs.PublishPostWorker for jobs enqueued
+// without a platform: Instagram, unless the client is only connected to
+// TikTok, and any attached media is accepted.
+func (w *WebUseCase) checkPublishable(ctx context.Context, userID, draftID int64, platform string) (*publishTarget, error) {
 	draft, err := w.loadOwnedDraft(ctx, userID, draftID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if draft.Status == domain.PostDraftStatusPublished {
-		return "", fmt.Errorf("post draft already published")
+		return nil, ErrPostAlreadyPublished
 	}
 
 	client, err := w.clients.FindByID(ctx, draft.ClientID)
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+
+	scheduled := platform == platformScheduled
+	if scheduled {
+		platform = ports.PublisherInstagram
+		if !client.HasInstagramCredentials() && client.HasTikTokCredentials() {
+			platform = ports.PublisherTikTok
+		}
 	}
 
 	switch platform {
 	case ports.PublisherTikTok:
 		if !client.HasTikTokCredentials() {
-			return "", ErrPublishNotConfigured
+			return nil, ErrPublishNotConfigured
 		}
 	default:
 		platform = ports.PublisherInstagram
 		if !client.HasInstagramCredentials() {
-			return "", ErrPublishNotConfigured
+			return nil, ErrPublishNotConfigured
 		}
 	}
 
 	publisher := w.publishers[platform]
 	if publisher == nil {
-		return "", ErrPublishNotConfigured
+		return nil, ErrPublishNotConfigured
 	}
 
 	videos, err := w.generatedVideos.ListByPostDraftID(ctx, draft.ID)
 	if err != nil {
-		return "", fmt.Errorf("list videos for post draft: %w", err)
+		return nil, fmt.Errorf("list videos for post draft: %w", err)
 	}
 	images, err := w.generatedImages.ListByPostDraftID(ctx, draft.ID)
 	if err != nil {
-		return "", fmt.Errorf("list images for post draft: %w", err)
+		return nil, fmt.Errorf("list images for post draft: %w", err)
 	}
 	if len(videos) == 0 && len(images) == 0 {
-		return "", ErrPublishMissingMedia
+		return nil, ErrPublishMissingMedia
 	}
-	if platform == ports.PublisherTikTok && len(videos) == 0 {
-		return "", ErrPublishMissingMedia
+	if platform == ports.PublisherTikTok && len(videos) == 0 && !scheduled {
+		return nil, ErrPublishMissingMedia
 	}
+
+	return &publishTarget{draft: draft, client: client, platform: platform, publisher: publisher, videos: videos, images: images}, nil
+}
+
+// PublishDraft publishes a saved post draft to Instagram or TikTok,
+// mirroring BotUseCase.publishPostDraft: it resolves a publicly reachable
+// media URL (via ports.ObjectStorage), calls the platform's
+// ports.SocialPublisher, and marks the draft published.
+func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, platform string) (publishedMediaID string, err error) {
+	target, err := w.checkPublishable(ctx, userID, draftID, platform)
+	if err != nil {
+		return "", err
+	}
+	draft, client, platform, publisher := target.draft, target.client, target.platform, target.publisher
+	videos, images := target.videos, target.images
 
 	opts := ports.PublishOptions{}
 	if len(videos) > 0 {
@@ -513,15 +559,22 @@ func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, pl
 // ScheduleDraft queues a saved post draft for later publishing via the
 // background job queue, notifying chatID (the user's Telegram private
 // chat, whose ID equals their Telegram user ID) once the job runs.
+//
+// Scheduled posts publish to Instagram, or to TikTok for TikTok-only
+// clients (see jobs.PublishPostWorker); the same pre-flight checks fail
+// with ErrPublishNotConfigured/ErrPublishMissingMedia up front.
 func (w *WebUseCase) ScheduleDraft(ctx context.Context, userID, draftID int64, scheduledAt time.Time, chatID int64) error {
 	if _, err := w.loadOwnedDraft(ctx, userID, draftID); err != nil {
 		return err
 	}
-	if w.jobs == nil {
-		return fmt.Errorf("scheduling not configured: no job queue adapter wired")
+	if scheduledAt.IsZero() || !scheduledAt.After(time.Now().UTC()) {
+		return fmt.Errorf("%w: scheduled_at must be in the future", ErrInvalidInput)
 	}
-	if !scheduledAt.After(time.Now().UTC()) {
-		return fmt.Errorf("scheduled_at must be in the future")
+	if w.jobs == nil {
+		return fmt.Errorf("%w: scheduling is not available (no job queue configured)", ErrPublishNotConfigured)
+	}
+	if _, err := w.checkPublishable(ctx, userID, draftID, platformScheduled); err != nil {
+		return err
 	}
 
 	return w.postDrafts.Schedule(ctx, draftID, scheduledAt, chatID, func(ctx context.Context, tx *sql.Tx) (int64, error) {

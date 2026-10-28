@@ -1,8 +1,9 @@
 // Package httpapi is the REST driving adapter for the Next.js web
 // frontend: it exposes application.WebUseCase over HTTP/JSON under
-// /api/v1, authenticated with the JWT issued by internal/adapters/auth
-// after a one-time Telegram login link is redeemed (see
-// application.WebUseCase.ExchangeLoginToken). It is the HTTP counterpart
+// /api/v1, authenticated with either the JWT issued by
+// internal/adapters/auth after a one-time Telegram login link is redeemed
+// (see application.WebUseCase.ExchangeLoginToken) or a personal API token
+// (see application.APITokenUseCase) for external integrations. It is the HTTP counterpart
 // of internal/adapters/telegram, which drives the same business rules
 // (application.BotUseCase) from Telegram updates instead.
 package httpapi
@@ -28,11 +29,20 @@ type Server struct {
 	// different origin in development) can call these endpoints from a
 	// browser. Empty disables CORS headers entirely.
 	corsOrigin string
+	// apiTokens, when set, enables personal API token authentication and
+	// the /api/v1/settings/tokens management routes.
+	apiTokens *application.APITokenUseCase
 }
 
 // NewServer constructs a Server. corsOrigin may be empty to disable CORS.
 func NewServer(webUseCase *application.WebUseCase, tokens *auth.TokenIssuer, corsOrigin string) *Server {
 	return &Server{webUseCase: webUseCase, tokens: tokens, corsOrigin: corsOrigin}
+}
+
+// SetAPITokens enables personal API token authentication (see auth()) and
+// the /api/v1/settings/tokens management routes.
+func (s *Server) SetAPITokens(apiTokens *application.APITokenUseCase) {
+	s.apiTokens = apiTokens
 }
 
 // Handler returns the fully-routed http.Handler for this Server, ready to
@@ -69,8 +79,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/posts/{id}", s.auth(s.handleDeletePost))
 	mux.Handle("POST /api/v1/posts/{id}/publish", s.auth(s.handlePublishPost))
 	mux.Handle("POST /api/v1/posts/{id}/schedule", s.auth(s.handleSchedulePost))
+	mux.Handle("POST /api/v1/posts/{id}/media", s.auth(s.handleUploadPostMedia))
 
 	mux.Handle("POST /api/v1/images", s.auth(s.handleGenerateImage))
+	mux.Handle("POST /api/v1/images/edit", s.auth(s.handleEditImage))
 	mux.Handle("GET /api/v1/images", s.auth(s.handleListImages))
 	mux.Handle("GET /api/v1/images/{id}", s.auth(s.handleGetImage))
 	mux.Handle("POST /api/v1/images/{id}/keep", s.auth(s.handleKeepImage))
@@ -87,6 +99,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/me", s.auth(s.handleGetMe))
 	mux.Handle("PUT /api/v1/me/settings", s.auth(s.handleUpdateSettings))
 	mux.Handle("GET /api/v1/settings/options", s.auth(s.handleSettingsOptions))
+	mux.Handle("GET /api/v1/settings/tokens", s.auth(sessionOnly(s.handleListAPITokens)))
+	mux.Handle("POST /api/v1/settings/tokens", s.auth(sessionOnly(s.handleCreateAPIToken)))
+	mux.Handle("DELETE /api/v1/settings/tokens/{id}", s.auth(sessionOnly(s.handleRevokeAPIToken)))
 	mux.Handle("GET /api/v1/usage", s.auth(s.handleGetUsage))
 	mux.Handle("GET /api/v1/pricing-matrix", s.auth(s.handlePricingMatrix))
 	mux.Handle("GET /api/v1/referral", s.auth(s.handleGetReferral))

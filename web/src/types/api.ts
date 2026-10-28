@@ -254,6 +254,24 @@ export type ReferralOverview = {
   min_redeem_usd: number;
 };
 
+export type ApiToken = {
+  id: number;
+  name: string;
+  prefix: string;
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  created_at: string;
+};
+
+export type ApiTokenList = {
+  tokens: ApiToken[];
+};
+
+/** Returned only by POST /settings/tokens; `raw_token` is never shown again. */
+export type CreatedApiToken = ApiToken & {
+  raw_token: string;
+};
+
 export type ContentSession = {
   id: number;
   client_id: number;

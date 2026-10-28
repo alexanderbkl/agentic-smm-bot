@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Globe2, Languages, LoaderCircle, Save } from "lucide-react";
+import { ApiTokensSection } from "@/components/api-tokens-section";
 import { useI18n } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
 import { notifyMeChanged, useMe } from "@/hooks/use-me";
@@ -163,6 +164,8 @@ export default function SettingsPage() {
           {t("settings.save")}
         </button>
       </form>
+
+      <ApiTokensSection />
     </div>
   );
 }

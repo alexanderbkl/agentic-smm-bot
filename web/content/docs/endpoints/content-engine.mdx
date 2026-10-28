@@ -1,0 +1,57 @@
+---
+title: Content engine
+description: Generate AI social media post ideas, modify them, newsjack trends, roast drafts and bulk-plan a month of posts with the Agentic SMM API.
+---
+
+Every generation endpoint checks your credit against the estimated, markup-applied cost first, and returns `402` if the balance is too low. Most of them accept an optional `model` (or `provider`), listed by [`GET /pricing-matrix`](/docs/endpoints/account).
+
+## Post ideas
+
+`POST /api/v1/llm/post-ideas`: `{ client_id, topic, language, model? }` → `{ "variations": [PostVariation ×3] }`
+
+```ts title="PostVariation"
+{
+  caption: string;            // generic fallback
+  caption_instagram: string;  // long, hashtag-heavy, with an engagement prompt
+  caption_tiktok: string;     // short hook for on-screen text or voiceover
+  hashtags: string[];
+  image_prompt: string;
+  cost_usd?: number;
+}
+```
+
+## Modify an idea
+
+`POST /api/v1/llm/post-ideas/modify`: `{ client_id, system_prompt, original_text, instructions, language, model? }` → `{ "variation": PostVariation }`. Applies free-text `instructions` to one variation instead of regenerating all three.
+
+## ⚡ Newsjack
+
+`POST /api/v1/llm/newsjack-ideas`: `{ client_id, trend_input, language, model? }` → `{ "variations": [PostVariation ×3] }`
+
+`trend_input` is a trending URL, tweet or headline (only the first 4000 characters are used). The server fetches the title and description of any public http(s) URLs in it, with a 6 s timeout and a 512 KB HTML cap. A blank `trend_input` returns `400`.
+
+## 🔥 Roast my draft
+
+`POST /api/v1/llm/roast` → `{ critique, cost_usd? }`. The AI plays the client's target audience and gives harsh, constructive feedback.
+
+- JSON: `{ client_id, draft_text?, image_base64?, language?, model? }`
+- `multipart/form-data`: `client_id`, `draft_text`, `language`, `model` and an `image` file
+
+Send at least one of text or image. Images must be PNG, JPEG, WebP or GIF, at most 10 MB (`413`). Text is capped at 6000 characters.
+
+## 🗓 One-click month
+
+`POST /api/v1/posts/bulk-plan`: `{ client_id, theme?, language?, count?, model?, with_images? }` → `202 Accepted`, with a `BulkPlanJob` body and a `Location: /api/v1/posts/bulk-plan/{job_id}` header.
+
+- `count` is 10–15 (default 12). `with_images` defaults to `true`.
+- The full estimated cost is checked up front (`402`).
+- Drafts are scheduled 48–72 h apart at 10:00 in your timezone, starting the next day.
+
+Poll `GET /api/v1/posts/bulk-plan/{job_id}` every ~3 s until `status` is `completed` or `failed`:
+
+```json
+{ "job_id": "…", "client_id": 1, "status": "running", "total": 12, "completed": 5, "failed": 0,
+  "items": [{ "post_draft_id": 42, "caption": "…", "image_id": 7, "scheduled_at": "…", "error": "" }] }
+```
+
+Jobs are kept in memory for 24 h and are visible only to their owner. The drafts themselves are stored permanently.

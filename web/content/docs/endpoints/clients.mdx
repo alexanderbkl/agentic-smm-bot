@@ -1,0 +1,26 @@
+---
+title: Clients
+description: Create, update and delete Agentic SMM clients (brands) and connect Instagram and TikTok accounts over the REST API.
+---
+
+A **client** is a brand or business you create content for. Every post, image and video belongs to a client.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/v1/clients` | — | `{ "clients": Client[] }` |
+| POST | `/api/v1/clients` | `{ name, material, goals, platform, language }` | `201 Client` |
+| GET | `/api/v1/clients/{id}` | — | `Client` (`403` if owned by another user) |
+| PUT | `/api/v1/clients/{id}` | Same as POST. Blank fields keep their current value | `Client` |
+| DELETE | `/api/v1/clients/{id}` | — | `204` |
+
+Client objects include `instagram_connected` and `tiktok_connected`. When known, they also include `tiktok_token_expires_at` and `tiktok_refresh_token_expires_at`.
+
+## Social connections
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/v1/integrations` | — | `{ contact_email, contact_telegram, tiktok_oauth_enabled, bot_username }` |
+| PUT | `/api/v1/clients/{id}/instagram` | `{ account_id, access_token }` | Updated `Client`. `400` if the ID is blank or non-numeric |
+| POST | `/api/v1/clients/{id}/tiktok/authorize` | — | `{ url }` (TikTok Login Kit). `501` if TikTok OAuth is not configured |
+
+Open the TikTok `url` in a browser to authorize. After the callback, the user is redirected to the web app with `?tiktok=connected|failed&client_id={id}`.

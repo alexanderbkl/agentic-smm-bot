@@ -1,0 +1,16 @@
+---
+title: Account
+description: Read your Agentic SMM profile, change your timezone and language, check usage and pricing, and redeem referral earnings.
+---
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/v1/me` | — | `{ id, telegram_id, username, first_name, is_admin, credit_balance_usd, timezone, preferred_language }` |
+| PUT | `/api/v1/me/settings` | `{ timezone?, preferred_language? }` | Updated `/me` body |
+| GET | `/api/v1/settings/options` | — | `{ timezones: [{ id, label }], languages: [{ code, name }] }` |
+| GET | `/api/v1/usage` | — | `{ total_usd, by_kind, periods: { day, week, month, total } }` |
+| GET | `/api/v1/pricing-matrix` | — | `{ text, image, video }` model price lists |
+| GET | `/api/v1/referral` | — | Link, stats, per-model earnings and balance |
+| POST | `/api/v1/referral/redeem` | `{ amount_usd }` (0 or less redeems everything) | Moves earnings into credit |
+
+New accounts start with `$0` credit, and generation returns `402` until you top up. Top-ups use Telegram Stars in the bot. The timezone drives scheduling. The language (`en`, `es`, `ru` or `de`) is shared by the bot and the web app.

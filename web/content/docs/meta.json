@@ -1,0 +1,18 @@
+{
+  "title": "Documentation",
+  "pages": [
+    "---Getting Started---",
+    "index",
+    "quickstart",
+    "telegram",
+    "web",
+    "---Authentication---",
+    "authentication",
+    "---Tokens---",
+    "tokens",
+    "---Endpoints---",
+    "...endpoints",
+    "---Reference---",
+    "errors"
+  ]
+}

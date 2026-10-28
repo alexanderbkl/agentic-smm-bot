@@ -28,6 +28,12 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     }
   }, [isAuthenticated, isHydrated, isLoginRoute, isPublic, router]);
 
+  // Public pages (docs, terms, …) never depend on auth: render them right away so
+  // their content is server-rendered for crawlers instead of a loading spinner.
+  if (isPublic && !isLoginRoute) {
+    return <>{children}</>;
+  }
+
   if (!isHydrated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-foreground">

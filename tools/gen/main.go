@@ -107,6 +107,12 @@ func main() {
 			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableWebLoginTokenFields)))
 			continue
 		}
+		if tableName == "api_tokens" {
+			// api_tokens.expires_at/last_used_at are nullable: tokens may
+			// never expire and are only stamped once actually used.
+			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableAPITokenFields)))
+			continue
+		}
 		tableModels = append(tableModels, g.GenerateModel(tableName))
 	}
 
@@ -175,6 +181,16 @@ func nullablePostDraftSchedulingFields(f gen.Field) gen.Field {
 // redeemed" apart from a real zero value.
 func nullableWebLoginTokenFields(f gen.Field) gen.Field {
 	if f.ColumnName == "used_at" {
+		f.Type = "*time.Time"
+	}
+	return f
+}
+
+// nullableAPITokenFields renders the api_tokens table's nullable
+// expires_at and last_used_at columns as pointer types so repository code
+// can tell "never expires"/"never used" apart from a real zero value.
+func nullableAPITokenFields(f gen.Field) gen.Field {
+	if f.ColumnName == "expires_at" || f.ColumnName == "last_used_at" {
 		f.Type = "*time.Time"
 	}
 	return f

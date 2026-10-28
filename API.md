@@ -133,6 +133,14 @@ variation's serialized `original_text` instead of regenerating all 3 from scratc
 the session's `instructions` are updated); `400` if the index is out of range, `403` if the session belongs
 to another user or client, `404` if it does not exist.
 
+### Content sessions (history)
+
+`GET /api/v1/clients/{id}/content-sessions?limit=20&offset=0` →
+`{ sessions: ContentSession[], total, limit, offset }`, newest first, where
+`ContentSession = { id, client_id, kind: "post_ideas" | "newsjack", topic, instructions, language, status: "active" | "completed", variations: PostVariation[], created_at, updated_at }`.
+`limit` defaults to 20 (max 100); `status` becomes `completed` once a variation is saved as a post draft.
+`400` on a negative/non-numeric `limit`/`offset`, `403`/`404` as for other client-owned resources.
+
 ### ⚡ Newsjack (instant trend adapter)
 
 `POST /api/v1/llm/newsjack-ideas` — `{ client_id, trend_input, language, model? }` → same

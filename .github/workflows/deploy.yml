@@ -79,7 +79,15 @@ jobs:
         run: |
           mkdir -p .next/standalone/.next
           cp -r .next/static .next/standalone/.next/static
-          if [ -d public ]; then cp -r public .next/standalone/public; fi
+          # Output file tracing may already have created .next/standalone/public
+          # (e.g. openapi.json is read via fs at build time). Copying the
+          # directory itself would then nest it as public/public and the
+          # server would 404 on every other static asset (llms.txt, *.svg).
+          # Copy the contents instead so the result is the same either way.
+          if [ -d public ]; then
+            mkdir -p .next/standalone/public
+            cp -r public/. .next/standalone/public/
+          fi
           tar -czf ../web-build.tar.gz -C .next/standalone .
 
       - name: Upload web build artifact

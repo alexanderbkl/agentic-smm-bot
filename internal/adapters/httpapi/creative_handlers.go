@@ -40,12 +40,12 @@ func (s *Server) handleNewsjackIdeas(w http.ResponseWriter, r *http.Request, use
 		writeError(w, http.StatusBadRequest, "trend_input is required")
 		return
 	}
-	variations, err := s.webUseCase.GenerateNewsjackIdeas(r.Context(), userID, req.ClientID, req.TrendInput, req.Language, firstNonEmpty(req.Model, req.Provider))
+	variations, sessionID, err := s.webUseCase.GenerateNewsjackIdeasSession(r.Context(), userID, req.ClientID, req.TrendInput, req.Language, firstNonEmpty(req.Model, req.Provider))
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
-	resp := postIdeasResponse{}
+	resp := postIdeasResponse{SessionID: sessionID}
 	for i, v := range variations {
 		resp.Variations[i] = toPostVariationDTO(v)
 	}

@@ -143,6 +143,7 @@ func main() {
 
 	webUseCase.SetLLMProviders(llm.NewLLMProviders())
 	webUseCase.SetLinkPreviewer(linkpreview.New())
+	webUseCase.SetContentSessions(postgres.NewContentSessionRepository(db))
 	webUseCase.SetPricingRepository(postgres.NewPricingRepository(db))
 	webUseCase.SetReferrals(postgres.NewReferralRepository(db), postgres.NewWithdrawalRepository(db), botUsername)
 	webUseCase.SetUsageRepository(postgres.NewUsageRepository(db))

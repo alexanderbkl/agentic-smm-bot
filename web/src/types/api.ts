@@ -70,6 +70,7 @@ export type PostVariation = {
 };
 
 export type PostIdeasResponse = {
+  session_id?: number;
   variations?: PostVariation[];
   [key: string]: unknown;
 };
@@ -269,4 +270,24 @@ export type ApiTokenList = {
 /** Returned only by POST /settings/tokens; `raw_token` is never shown again. */
 export type CreatedApiToken = ApiToken & {
   raw_token: string;
+};
+
+export type ContentSession = {
+  id: number;
+  client_id: number;
+  kind: "post_ideas" | "newsjack";
+  topic: string;
+  instructions: string;
+  language: string;
+  status: "active" | "completed";
+  variations: PostVariation[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type ContentSessionsResponse = {
+  sessions: ContentSession[];
+  total: number;
+  limit: number;
+  offset: number;
 };

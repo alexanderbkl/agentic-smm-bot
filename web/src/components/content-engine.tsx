@@ -16,12 +16,12 @@ import { formatUsd } from "@/hooks/use-pricing";
 import { useMe, notifyMeChanged } from "@/hooks/use-me";
 import { apiFetch, ApiError } from "@/lib/api";
 import { cn, createId } from "@/lib/utils";
-import type { BulkPlanJob, BulkPlanStartResponse, PostIdeasResponse, PostVariation, RoastResponse } from "@/types/api";
+import type { BulkPlanJob, BulkPlanStartResponse, ContentSession, ContentSessionsResponse, PostIdeasResponse, PostVariation, RoastResponse } from "@/types/api";
 
 type Mode = "ideas" | "newsjack" | "roast" | "month";
 type TurnStatus = "loading" | "ready" | "error";
 
-type IdeasTurn = { id: string; kind: "ideas" | "newsjack"; topic: string; status: TurnStatus; variations: PostVariation[]; error?: string };
+type IdeasTurn = { id: string; kind: "ideas" | "newsjack"; topic: string; status: TurnStatus; variations: PostVariation[]; sessionId?: number; error?: string };
 type RoastTurn = { id: string; kind: "roast"; text: string; imageDataUrl?: string; status: TurnStatus; critique?: string; cost?: number; error?: string };
 type MonthTurn = { id: string; kind: "month"; theme: string; count: number; status: TurnStatus; jobId?: string; total?: number; error?: string };
 type ConversationTurn = IdeasTurn | RoastTurn | MonthTurn;
@@ -99,6 +99,48 @@ export function ContentEngine() {
     );
   }, [clientId]);
 
+  // Restore the requested session (?session=ID, from the history page) or,
+  // failing that, the latest unfinished one so a reload loses nothing. A
+  // failed fetch just leaves the chat empty so the user can start fresh.
+  useEffect(() => {
+    if (!clientId) {
+      return;
+    }
+    const requested = Number(new URLSearchParams(window.location.search).get("session")) || 0;
+    let cancelled = false;
+    apiFetch<ContentSessionsResponse>(`/clients/${clientId}/content-sessions?limit=${requested ? 100 : 1}`)
+      .then((response) => {
+        if (cancelled) {
+          return;
+        }
+        const sessions = response?.sessions ?? [];
+        const session: ContentSession | undefined = requested
+          ? sessions.find((item) => item.id === requested)
+          : sessions.find((item) => item.status === "active");
+        if (!session || !session.variations?.length) {
+          return;
+        }
+        const turn: IdeasTurn = {
+          id: createId("turn"),
+          kind: session.kind === "newsjack" ? "newsjack" : "ideas",
+          topic: session.topic,
+          status: "ready",
+          variations: session.variations,
+          sessionId: session.id,
+        };
+        setHistory((current) =>
+          current.some((item) => item.kind !== "month" && item.kind !== "roast" && item.sessionId === session.id) ||
+          current.some((item) => item.kind === "ideas" || item.kind === "newsjack")
+            ? current
+            : [turn, ...current],
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId]);
+
   const updateTurn = useCallback((turnId: string, patch: Partial<ConversationTurn>) => {
     setHistory((current) => current.map((turn) => (turn.id === turnId ? ({ ...turn, ...patch } as ConversationTurn) : turn)));
   }, []);
@@ -110,7 +152,10 @@ export function ContentEngine() {
         ? { client_id: activeClient?.id, trend_input: topic, language: activeClient?.language, model: textModel.provider || undefined }
         : { client_id: activeClient?.id, topic, language: activeClient?.language, model: textModel.provider || undefined };
     const response = await apiFetch<PostIdeasResponse>(path, { method: "POST", body: JSON.stringify(body) });
-    return Array.isArray(response?.variations) ? response.variations : [];
+    return {
+      variations: Array.isArray(response?.variations) ? response.variations : [],
+      sessionId: response?.session_id,
+    };
   };
 
   const requestIdeas = async (kind: "ideas" | "newsjack", topic: string) => {
@@ -118,8 +163,8 @@ export function ContentEngine() {
     setHistory((current) => [...current, { id: turnId, kind, topic, status: "loading", variations: [] }]);
     setIsSubmitting(true);
     try {
-      const variations = await fetchIdeas(kind, topic);
-      updateTurn(turnId, { status: "ready", variations });
+      const { variations, sessionId } = await fetchIdeas(kind, topic);
+      updateTurn(turnId, { status: "ready", variations, sessionId });
       notifyMeChanged();
       notify(t(kind === "newsjack" ? "engine.newsjackReady" : "engine.ideasReady"), "success");
     } catch (caughtError) {
@@ -137,8 +182,8 @@ export function ContentEngine() {
     }
     updateTurn(turnId, { status: "loading", error: undefined });
     try {
-      const variations = await fetchIdeas(turn.kind, turn.topic);
-      updateTurn(turnId, { status: "ready", variations });
+      const { variations, sessionId } = await fetchIdeas(turn.kind, turn.topic);
+      updateTurn(turnId, { status: "ready", variations, sessionId });
       notifyMeChanged();
       notify(t("engine.regenerated"), "success");
     } catch (caughtError) {
@@ -343,6 +388,7 @@ export function ContentEngine() {
                           key={`${turn.id}-${index}`}
                           client={activeClient}
                           model={textModel.provider}
+                          sessionId={turn.sessionId}
                           onRegenerate={() => void regenerateTurn(turn.id)}
                           topic={turn.topic}
                           variation={variation}

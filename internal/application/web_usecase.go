@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -51,10 +52,11 @@ type WebUseCase struct {
 	objectStorage ports.ObjectStorage
 	jobs          ports.JobEnqueuer
 
-	loginTokens ports.LoginTokenRepository
-	usage       ports.UsageRepository
-	accounts    ports.AccountRepository
-	adminIDs    map[int64]bool
+	loginTokens     ports.LoginTokenRepository
+	contentSessions ports.ContentSessionRepository
+	usage           ports.UsageRepository
+	accounts        ports.AccountRepository
+	adminIDs        map[int64]bool
 
 	llms        map[string]ports.LLMProvider
 	pricing     ports.PricingRepository
@@ -240,10 +242,18 @@ func (w *WebUseCase) loadOwnedClient(ctx context.Context, userID, clientID int64
 // returning the 3 caption/hashtags/image-prompt variations rendered as
 // distinct AI message blocks by the web UI.
 func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int64, topic string, lang string, model string) ([3]ports.PostVariation, error) {
+	v, _, err := w.GeneratePostIdeasSession(ctx, userID, clientID, topic, lang, model)
+	return v, err
+}
+
+// GeneratePostIdeasSession is GeneratePostIdeas that also persists the
+// generation as a content session and returns its ID (0 when persistence
+// is unavailable or failed; the generated content is still returned).
+func (w *WebUseCase) GeneratePostIdeasSession(ctx context.Context, userID, clientID int64, topic string, lang string, model string) ([3]ports.PostVariation, int64, error) {
 	var zero [3]ports.PostVariation
 	client, err := w.loadOwnedClient(ctx, userID, clientID)
 	if err != nil {
-		return zero, err
+		return zero, 0, err
 	}
 
 	imagePromptLang := lang
@@ -252,10 +262,10 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 	}
 	llm, llmName, err := w.resolveLLM(model)
 	if err != nil {
-		return zero, err
+		return zero, 0, err
 	}
 	if err := requireCredit(ctx, w.accounts, userID, w.textCostEstimate(ctx, llmName)); err != nil {
-		return zero, err
+		return zero, 0, err
 	}
 	ideas, err := llm.GeneratePostIdeas(ctx, ports.PostIdeasRequest{
 		ClientSystemPrompt: buildClientSystemPrompt(*client),
@@ -264,7 +274,7 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 		ImagePromptLang:    imagePromptLang,
 	})
 	if err != nil {
-		return zero, fmt.Errorf("generate post ideas: %w", err)
+		return zero, 0, fmt.Errorf("generate post ideas: %w", err)
 	}
 	recordTextUsage(ctx, w.usage, userID, llmName, ideas.CostUSD)
 	// The generation cost covers all three variations; split it evenly so
@@ -276,16 +286,33 @@ func (w *WebUseCase) GeneratePostIdeas(ctx context.Context, userID, clientID int
 			ideas.Variations[i].CostUSD = &c
 		}
 	}
-	return ideas.Variations, nil
+	sessionID := w.saveContentSession(ctx, domain.ContentSessionKindPostIdeas, userID, *client, strings.TrimSpace(topic), lang, buildClientSystemPrompt(*client), ideas.Variations)
+	return ideas.Variations, sessionID, nil
 }
 
 // ModifyPostIdea mirrors the bot's post_modify callback: it applies the
 // free-text instructions to a single previously generated variation. The
 // system prompt is always rebuilt server-side from the owned client.
 func (w *WebUseCase) ModifyPostIdea(ctx context.Context, userID, clientID int64, originalText, instructions, model string) (*ports.PostVariation, error) {
+	return w.ModifyPostIdeaInSession(ctx, userID, clientID, 0, 0, originalText, instructions, model)
+}
+
+// ModifyPostIdeaInSession is ModifyPostIdea that, when sessionID is
+// non-zero, also replaces variation variationIndex of that content session
+// with the modified one.
+func (w *WebUseCase) ModifyPostIdeaInSession(ctx context.Context, userID, clientID, sessionID int64, variationIndex int, originalText, instructions, model string) (*ports.PostVariation, error) {
 	client, err := w.loadOwnedClient(ctx, userID, clientID)
 	if err != nil {
 		return nil, err
+	}
+	var session *domain.ContentSession
+	if sessionID != 0 {
+		if session, err = w.loadOwnedContentSession(ctx, userID, clientID, sessionID); err != nil {
+			return nil, err
+		}
+		if variationIndex < 0 || variationIndex >= len(session.Variations) {
+			return nil, fmt.Errorf("%w: variation_index out of range", ErrInvalidInput)
+		}
 	}
 	llm, llmName, err := w.resolveLLM(model)
 	if err != nil {
@@ -299,6 +326,13 @@ func (w *WebUseCase) ModifyPostIdea(ctx context.Context, userID, clientID int64,
 		return nil, fmt.Errorf("modify post idea: %w", err)
 	}
 	recordTextUsage(ctx, w.usage, userID, llmName, updated.CostUSD)
+	if session != nil {
+		variations := append([]domain.ContentSessionVariation(nil), session.Variations...)
+		variations[variationIndex] = toSessionVariation(*updated)
+		if err := w.contentSessions.UpdateVariations(ctx, session.ID, strings.TrimSpace(instructions), variations); err != nil {
+			log.Printf("web: update content session %d: %v", session.ID, err)
+		}
+	}
 	return updated, nil
 }
 

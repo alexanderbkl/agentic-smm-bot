@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"regexp"
 	"sort"
@@ -19,17 +20,32 @@ func TestOpenAPISpecMatchesRoutes(t *testing.T) {
 	}
 	routeRe := regexp.MustCompile(`mux\.Handle(?:Func)?\("(GET|POST|PUT|PATCH|DELETE) (/api/v1/[^"]+)"`)
 	routes := map[string]bool{}
-	for _, m := range routeRe.FindAllStringSubmatch(string(src), -1) {
-		routes[m[1]+" "+m[2]] = true
+	routeLines := map[string]int{}
+	for i, line := range strings.Split(string(src), "\n") {
+		for _, m := range routeRe.FindAllStringSubmatch(line, -1) {
+			key := m[1] + " " + m[2]
+			routes[key] = true
+			routeLines[key] = i + 1
+		}
 	}
 	if len(routes) == 0 {
 		t.Fatal("no routes found in httpapi.go")
 	}
 
-	raw, err := os.ReadFile("../../../web/public/openapi.json")
+	const specPath = "../../../web/public/openapi.json"
+	const genPath = "../../../web/scripts/generate-openapi.mjs"
+	raw, err := os.ReadFile(specPath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The spec is generated from a hand-maintained `paths` table in the
+	// generator script, so a missing route is either (a) absent from the
+	// script or (b) present there but openapi.json was not regenerated.
+	gen, err := os.ReadFile(genPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inGenerator := func(path string) bool { return strings.Contains(string(gen), `"`+path+`"`) }
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}
@@ -59,7 +75,29 @@ func TestOpenAPISpecMatchesRoutes(t *testing.T) {
 	}
 	sort.Strings(missing)
 	sort.Strings(extra)
-	if len(missing) > 0 || len(extra) > 0 {
-		t.Fatalf("openapi.json out of sync with httpapi.go (run `cd web && npm run openapi`):\n  undocumented: %v\n  stale: %v", missing, extra)
+	if len(missing) == 0 && len(extra) == 0 {
+		return
 	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "openapi.json out of sync with httpapi.go (%d routes registered, %d documented)\n", len(routes), len(documented))
+	if len(missing) > 0 {
+		fmt.Fprintf(&b, "\n%d route(s) registered in httpapi.go but missing from %s:\n", len(missing), specPath)
+		for _, r := range missing {
+			path := strings.SplitN(r, " ", 2)[1]
+			fmt.Fprintf(&b, "  - %s (httpapi.go:%d)\n", r, routeLines[r])
+			if inGenerator(path) {
+				fmt.Fprintf(&b, "      path exists in %s but with a different method or openapi.json is stale\n      -> check the method, then run `cd web && npm run openapi`\n", genPath)
+			} else {
+				fmt.Fprintf(&b, "      path not found in %s\n      -> add it to the `paths` table there, then run `cd web && npm run openapi`\n", genPath)
+			}
+		}
+	}
+	if len(extra) > 0 {
+		fmt.Fprintf(&b, "\n%d operation(s) documented in %s but not registered in httpapi.go:\n", len(extra), specPath)
+		for _, d := range extra {
+			fmt.Fprintf(&b, "  - %s\n      -> remove it from the `paths` table in %s (then `cd web && npm run openapi`) or register the route\n", d, genPath)
+		}
+	}
+	t.Fatal(b.String())
 }

@@ -74,15 +74,20 @@ the client and reopens its profile. Telegram-initiated flows keep the HTML confi
 ## Content engine (`/create_post` wizard → chat UI)
 
 `POST /api/v1/llm/post-ideas` — `{ client_id, topic, language }` →
-`{ "variations": [PostVariation, PostVariation, PostVariation] }`, where
+`{ "session_id"?: number, "variations": [PostVariation, PostVariation, PostVariation] }`, where
 `PostVariation = { caption, caption_instagram, caption_tiktok, hashtags: string[], image_prompt, cost_usd? }`.
 `caption_instagram` is the long, hashtag-heavy Instagram copy with an engagement prompt; `caption_tiktok`
 is a fast hook for on-screen text/voiceover with minimal hashtags; `caption` stays as the generic fallback.
+Every successful generation is persisted as a content session (see below); `session_id` identifies it and
+is omitted only if persistence failed (the generated variations are still returned).
 
-`POST /api/v1/llm/post-ideas/modify` — `{ client_id, system_prompt, original_text, instructions, language }` →
+`POST /api/v1/llm/post-ideas/modify` — `{ client_id, system_prompt, original_text, instructions, language, session_id?, variation_index? }` →
 `{ "variation": PostVariation }`. REST equivalent of the bot's `post_modify` callback
 (`LLMProvider.ModifyPostIdea`): applies free-text `instructions` to a single previously generated
-variation's serialized `original_text` instead of regenerating all 3 from scratch.
+variation's serialized `original_text` instead of regenerating all 3 from scratch. When `session_id` and
+`variation_index` (0–2) are given, the modified variation replaces that one in the persisted session (and
+the session's `instructions` are updated); `400` if the index is out of range, `403` if the session belongs
+to another user or client, `404` if it does not exist.
 
 ### ⚡ Newsjack (instant trend adapter)
 
@@ -130,7 +135,7 @@ otherwise or after a restart; the drafts themselves persist).
 | Method | Path                         | Body                                                                 |
 | ------ | ---------------------------- | --------------------------------------------------------------------- |
 | GET    | `/api/v1/posts?client_id=`   | `{ "posts": PostDraft[] }`                                            |
-| POST   | `/api/v1/posts`               | `{ client_id, variation_index, caption, caption_instagram?, caption_tiktok?, hashtags, image_prompt }` |
+| POST   | `/api/v1/posts`               | `{ client_id, session_id?, variation_index, caption, caption_instagram?, caption_tiktok?, hashtags, image_prompt }` |
 | GET    | `/api/v1/posts/{id}`          | —                                                                      |
 | DELETE | `/api/v1/posts/{id}`          | `204`                                                                  |
 | POST   | `/api/v1/posts/{id}/publish`  | `{ "platform": "instagram" \| "tiktok" }` → `{ "media_id": string }`   |

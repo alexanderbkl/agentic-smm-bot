@@ -85,6 +85,25 @@ const schemas = {
     ["client_id", "original_text", "instructions"],
   ),
   ModifyPostIdeaResponse: obj({ variation: ref("PostVariation") }, ["variation"]),
+  ContentSession: obj(
+    {
+      id: int(),
+      client_id: int(),
+      kind: str("Content Engine flow that produced the session", { enum: ["post_ideas", "newsjack"] }),
+      topic: str("Topic or trend input"),
+      instructions: str("Latest modification instructions, if any"),
+      language: str(),
+      status: str("`completed` once a variation was saved as a post draft", { enum: ["active", "completed"] }),
+      variations: arr(ref("PostVariation")),
+      created_at: time(),
+      updated_at: time(),
+    },
+    ["id", "client_id", "kind", "topic", "instructions", "language", "status", "variations", "created_at", "updated_at"],
+  ),
+  ContentSessionList: obj(
+    { sessions: arr(ref("ContentSession")), total: int("Total sessions for the client"), limit: { type: "integer" }, offset: { type: "integer" } },
+    ["sessions", "total", "limit", "offset"],
+  ),
   NewsjackRequest: obj({ client_id: int(), trend_input: str("Trending URL, tweet or headline (max 4000 chars used)"), language: str(), ...modelFields }, ["client_id", "trend_input"]),
   RoastRequest: obj(
     { client_id: int(), draft_text: str("Draft caption (≤ 6000 chars)"), image_base64: str("PNG/JPEG/WebP/GIF ≤ 10 MB, base64 or data: URI"), language: str(), model: str() },
@@ -287,6 +306,15 @@ const paths = {
     get: op(T.clients, "getClient", "Get a client", undefined, { 200: ok("Client", ref("Client")), ...OWNED }),
     put: op(T.clients, "updateClient", "Update a client", "Partial update: blank fields keep their value.", { 200: ok("Updated", ref("Client")), ...OWNED }, { requestBody: body(ref("ClientInput")) }),
     delete: op(T.clients, "deleteClient", "Delete a client", undefined, { 204: ok("Deleted"), ...OWNED }),
+  },
+  "/api/v1/clients/{id}/content-sessions": {
+    get: op(T.content, "listContentSessions", "List a client's content sessions", "Newest first. Each session holds the generated variations from a post-ideas or newsjack run.", { 200: ok("Sessions", ref("ContentSessionList")), ...OWNED }, {
+      parameters: [
+        idParam("Client ID"),
+        { name: "limit", in: "query", required: false, description: "Page size (default 20, max 100)", schema: { type: "integer", minimum: 0, maximum: 100, default: 20 } },
+        { name: "offset", in: "query", required: false, description: "Items to skip", schema: { type: "integer", minimum: 0, default: 0 } },
+      ],
+    }),
   },
   "/api/v1/clients/{id}/instagram": {
     put: op(T.clients, "connectInstagram", "Store Instagram Graph API credentials", undefined, { 200: ok("Updated client", ref("Client")), ...OWNED }, { parameters: [idParam("Client ID")], requestBody: body(ref("InstagramConnectRequest")) }),

@@ -470,6 +470,78 @@
         }
       }
     },
+    "/api/v1/clients/{id}/content-sessions": {
+      "get": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "listContentSessions",
+        "summary": "List a client's content sessions",
+        "description": "Newest first. Each session holds the generated variations from a post-ideas or newsjack run.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Client ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (default 20, max 100)",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Items to skip",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sessions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentSessionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/clients/{id}/instagram": {
       "put": {
         "tags": [
@@ -2578,6 +2650,100 @@
         },
         "required": [
           "variation"
+        ]
+      },
+      "ContentSession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Content Engine flow that produced the session",
+            "enum": [
+              "post_ideas",
+              "newsjack"
+            ]
+          },
+          "topic": {
+            "type": "string",
+            "description": "Topic or trend input"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Latest modification instructions, if any"
+          },
+          "language": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`completed` once a variation was saved as a post draft",
+            "enum": [
+              "active",
+              "completed"
+            ]
+          },
+          "variations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostVariation"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "kind",
+          "topic",
+          "instructions",
+          "language",
+          "status",
+          "variations",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "ContentSessionList": {
+        "type": "object",
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContentSession"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total sessions for the client"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions",
+          "total",
+          "limit",
+          "offset"
         ]
       },
       "NewsjackRequest": {

@@ -1,0 +1,34 @@
+# Agentic SMM API
+
+> Agentic SMM is an AI social media manager (Telegram bot + web app). Its REST API lets scripts and AI agents do everything the bot can: manage clients (brands), generate AI post ideas, images and videos, attach media to drafts, and publish or schedule to Instagram and TikTok.
+
+- Base URL: `/api/v1` on this origin. JSON in, JSON out. Errors are always `{ "error": string }`.
+- Auth: send `Authorization: Bearer <token>`. Use a personal API token (`smm_live_` + 64 hex chars, created in the web app under Settings → API tokens) or a 24 h web session JWT.
+- API tokens are header-only: they are rejected in `?access_token=` and never embedded in media URLs. Only their SHA-256 hash is stored, so the raw value is shown once.
+- `/api/v1/settings/tokens` (create/list/revoke tokens) requires a session JWT; an API token gets 403.
+- Generation is async: `POST /images`, `/images/edit`, `/videos` and `/posts/bulk-plan` return 202; poll the resource until `status` is final.
+- Key status codes: 400 invalid input or past `scheduled_at`, 401 bad credentials, 402 insufficient credit, 403 not yours, 409 already published, 413 too large, 422 missing platform credentials or media.
+
+## Specification
+
+- [OpenAPI 3.1 spec](/openapi.json): every endpoint, schema, security scheme and error response
+- [Full docs as Markdown](/llms-full.txt): all documentation pages in one file
+
+## Docs
+
+- [Quickstart](/docs/quickstart): first request with an API token
+- [Authentication](/docs/authentication): JWT vs `smm_live_` API tokens, header-only rules
+- [API tokens](/docs/tokens): `POST/GET /api/v1/settings/tokens`, `DELETE /api/v1/settings/tokens/{id}`, 25-token limit, raw token shown once
+- [Endpoints overview](/docs/endpoints): `/images/edit`, `/posts/{id}/media`, publish/schedule error contract
+- [Clients](/docs/endpoints/clients): clients, Instagram/TikTok connections
+- [Content engine](/docs/endpoints/content-engine): post ideas, modify, newsjack, roast, bulk month plan
+- [Posts](/docs/endpoints/posts): drafts, publish, schedule
+- [Images](/docs/endpoints/images) and [Videos](/docs/endpoints/videos): async generation, keep/discard, media streaming
+- [Account](/docs/endpoints/account): profile, settings, usage, pricing, referral
+- [Errors](/docs/errors): status codes
+
+## Optional
+
+- [Telegram bot features](/docs/telegram)
+- [Web app features](/docs/web)
+- [Admin endpoints](/docs/endpoints/admin)

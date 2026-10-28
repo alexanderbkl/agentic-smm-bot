@@ -1,0 +1,13 @@
+---
+title: Admin
+description: Admin-only Agentic SMM endpoints to search users and set credit balances.
+---
+
+Admins are listed in `ADMIN_TELEGRAM_IDS` or have `users.role = 'admin'`. Everyone else gets `403`.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| GET | `/api/v1/admin/users?q=&page=&page_size=` | — | `{ users: AdminUser[], total, page, page_size }` |
+| PUT | `/api/v1/admin/users/{id}/credit` | `{ "credit_usd": 10.5 }` | `204` |
+
+`q` matches a case-insensitive username or first-name prefix, or an exact user or Telegram ID. `page_size` is at most 100.

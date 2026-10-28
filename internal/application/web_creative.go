@@ -39,27 +39,35 @@ func (w *WebUseCase) bulk() *bulkPlanner {
 // GenerateNewsjackIdeas bridges a trending URL/tweet/headline to the
 // client's niche, returning 3 variations (same shape as GeneratePostIdeas).
 func (w *WebUseCase) GenerateNewsjackIdeas(ctx context.Context, userID, clientID int64, trendInput, lang, model string) ([3]ports.PostVariation, error) {
+	v, _, err := w.GenerateNewsjackIdeasSession(ctx, userID, clientID, trendInput, lang, model)
+	return v, err
+}
+
+// GenerateNewsjackIdeasSession is GenerateNewsjackIdeas that also persists
+// the generation as a content session and returns its ID (0 when
+// persistence is unavailable or failed).
+func (w *WebUseCase) GenerateNewsjackIdeasSession(ctx context.Context, userID, clientID int64, trendInput, lang, model string) ([3]ports.PostVariation, int64, error) {
 	var zero [3]ports.PostVariation
 	if strings.TrimSpace(trendInput) == "" {
-		return zero, fmt.Errorf("%w: trend_input is required", ErrInvalidInput)
+		return zero, 0, fmt.Errorf("%w: trend_input is required", ErrInvalidInput)
 	}
 	client, err := w.loadOwnedClient(ctx, userID, clientID)
 	if err != nil {
-		return zero, err
+		return zero, 0, err
 	}
 	if v := strings.TrimSpace(client.Language); v != "" {
 		lang = v
 	}
 	llm, llmName, err := w.resolveLLM(model)
 	if err != nil {
-		return zero, err
+		return zero, 0, err
 	}
 	if err := requireCredit(ctx, w.accounts, userID, w.textCostEstimate(ctx, llmName)); err != nil {
-		return zero, err
+		return zero, 0, err
 	}
 	ideas, err := llm.GenerateNewsjackIdeas(ctx, buildNewsjackClientPrompt(*client), enrichTrendInput(ctx, w.linkPreviewer, trendInput), lang)
 	if err != nil {
-		return zero, fmt.Errorf("generate newsjack ideas: %w", err)
+		return zero, 0, fmt.Errorf("generate newsjack ideas: %w", err)
 	}
 	recordTextUsage(ctx, w.usage, userID, llmName, ideas.CostUSD)
 	if ideas.CostUSD != nil {
@@ -69,7 +77,8 @@ func (w *WebUseCase) GenerateNewsjackIdeas(ctx context.Context, userID, clientID
 			ideas.Variations[i].CostUSD = &c
 		}
 	}
-	return ideas.Variations, nil
+	sessionID := w.saveContentSession(ctx, domain.ContentSessionKindNewsjack, userID, *client, strings.TrimSpace(trendInput), lang, buildNewsjackClientPrompt(*client), ideas.Variations)
+	return ideas.Variations, sessionID, nil
 }
 
 // RoastDraft critiques a draft (text and/or image) from the perspective of

@@ -70,6 +70,7 @@ export type PostVariation = {
 };
 
 export type PostIdeasResponse = {
+  session_id?: number;
   variations?: PostVariation[];
   [key: string]: unknown;
 };
@@ -251,4 +252,24 @@ export type ReferralOverview = {
   available_usd: number;
   reserved_usd: number;
   min_redeem_usd: number;
+};
+
+export type ContentSession = {
+  id: number;
+  client_id: number;
+  kind: "post_ideas" | "newsjack";
+  topic: string;
+  instructions: string;
+  language: string;
+  status: "active" | "completed";
+  variations: PostVariation[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type ContentSessionsResponse = {
+  sessions: ContentSession[];
+  total: number;
+  limit: number;
+  offset: number;
 };

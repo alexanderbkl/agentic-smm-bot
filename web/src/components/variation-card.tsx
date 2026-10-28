@@ -26,13 +26,14 @@ type VariationCardProps = {
   variation: PostVariation;
   variationIndex: number;
   model?: string;
+  sessionId?: number;
   onRegenerate: () => void;
 };
 
 const outlineButton =
   "inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border border-border px-3 py-2 text-sm text-foreground transition-colors hover:bg-background disabled:opacity-60";
 
-export function VariationCard({ client, topic, variation: baseVariation, variationIndex, model, onRegenerate }: VariationCardProps) {
+export function VariationCard({ client, topic, variation: baseVariation, variationIndex, model, sessionId, onRegenerate }: VariationCardProps) {
   const { notify } = useToast();
   const t = useT();
   const videoOptions = useVideoOptions();
@@ -124,6 +125,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
         body: JSON.stringify({
           client_id: client.id,
           variation_index: variationIndex,
+          ...(sessionId ? { session_id: sessionId } : {}),
           caption,
           hashtags,
           ...(platformCaptions.instagram ? { caption_instagram: platformCaptions.instagram } : {}),
@@ -217,6 +219,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
         method: "POST",
         body: JSON.stringify({
           client_id: client.id,
+          ...(sessionId ? { session_id: sessionId, variation_index: variationIndex } : {}),
           original_text: serializeVariation(caption, hashtags, variation.image_prompt),
           instructions: trimmed,
           language: client.language,

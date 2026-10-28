@@ -17,7 +17,7 @@ Golang boilerplate for a Telegram SMM bot built with hexagonal architecture.
 - Omni-channel captions: each post carries Instagram- and TikTok-specific copy (`caption_instagram`, `caption_tiktok`), and publishers use the one for their platform
 - Web UI settings page for timezone and interface language (English, Spanish, Russian, German), shared with the bot
 - Public web pages (no login): `/docs` (+ `/docs/telegram`, `/docs/web`), `/terms` and `/privacy` (the Terms/Privacy URLs required by TikTok's app audit); `/login` links to the Telegram bot (`NEXT_PUBLIC_TELEGRAM_BOT_USERNAME`, default `agentic_smm_bot`)
-- Web REST API (`cmd/webapi`, `internal/adapters/httpapi`) backing a Next.js web frontend (`web/`): JWT-authenticated, reusing the same business rules (`internal/application/web_usecase.go`) as the Telegram bot. Log in to the web UI via the bot's **🌐 Web UI Login** button/`/weblogin` command, which mints a one-time login link.
+- Web REST API (`cmd/webapi`, `internal/adapters/httpapi`) backing a Next.js web frontend (`web/`): JWT-authenticated, reusing the same business rules (`internal/application/web_usecase.go`) as the Telegram bot. Log in to the web UI via the bot's **🌐 Web UI Login** button/`/weblogin` command, which mints a one-time login link. External integrations can call the same API with personal `smm_live_…` API tokens created via `/api/v1/settings/tokens` (see `API.md`).
 
 ## Documentation
 

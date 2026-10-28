@@ -46,6 +46,44 @@ There is no username/password login. Instead:
 Request: `{ "token": string }` — Response: `{ "access_token": string, "expires_at": string }`.
 `401` if the token is invalid, expired, or already used.
 
+### Personal API tokens (external providers / scripts)
+
+For server-to-server integrations (Zapier, n8n, cron scripts, webhooks…) a user can mint long-lived
+**API tokens** from a web session. Every route in this document except the token-management routes
+below accepts either the session JWT or an API token, transparently:
+
+```http
+Authorization: Bearer smm_live_<64 hex chars>
+```
+
+- The middleware detects the type by prefix: values starting with `smm_live_` are SHA-256 hashed and
+  looked up in the `api_tokens` table (`APITokenUseCase.ValidateToken`); anything else is verified as
+  the HMAC-SHA256 JWT. Both inject the same `user_id`/`telegram_id` into the request context, so
+  ownership checks, credit checks and Telegram notifications (e.g. schedule confirmations) behave
+  exactly as for the web session.
+- API tokens are **header-only**: sending one via `?access_token=` returns `401`, and media `url`
+  fields in responses never embed it (fetch `/api/v1/media/...` with the `Authorization` header).
+- Unknown, malformed, revoked or expired tokens, or tokens whose owner was deleted, return `401`.
+- `last_used_at` is updated asynchronously (at most once per minute per token).
+- Only the SHA-256 hash and a display `prefix` (`smm_live_` + first 8 random hex chars) are stored;
+  the raw token cannot be recovered. Each user may hold at most 25 tokens.
+
+#### Token management (`/settings/tokens`, session JWT only)
+
+These routes require the **JWT** from `/auth/exchange`; calling them with an API token returns `403`,
+so a leaked token cannot mint or revoke tokens. If the server was started without API token support
+they return `501`.
+
+| Method | Path | Body | Response |
+| ------ | ---- | ---- | -------- |
+| POST   | `/api/v1/settings/tokens` | `{ "name": string (1–100 chars), "expires_at"?: RFC 3339 (future) }` | `201` `{ id, name, prefix, expires_at, last_used_at, created_at, raw_token }` |
+| GET    | `/api/v1/settings/tokens` | — | `{ "tokens": [{ id, name, prefix, expires_at, last_used_at, created_at }] }` |
+| DELETE | `/api/v1/settings/tokens/{id}` | — | `204`; `404` if unknown or owned by another user |
+
+> ⚠️ **`raw_token` is returned only once**, in the `POST` response (sent with
+> `Cache-Control: no-store`). It is never shown again by `GET`; store it securely. To rotate, create
+> a new token, switch your integration, then `DELETE` the old one.
+
 ## Clients (`/clients` command → sidebar)
 
 | Method | Path                | Body                                                                             | Notes                                  |
@@ -135,6 +173,26 @@ otherwise or after a restart; the drafts themselves persist).
 | DELETE | `/api/v1/posts/{id}`          | `204`                                                                  |
 | POST   | `/api/v1/posts/{id}/publish`  | `{ "platform": "instagram" \| "tiktok" }` → `{ "media_id": string }`   |
 | POST   | `/api/v1/posts/{id}/schedule` | `{ "scheduled_at": ISO8601 }` → `204`                                  |
+| POST   | `/api/v1/posts/{id}/media`    | upload your own image/video (see below) → `201`                         |
+
+Publish/schedule error states (identical for JWT and API-token callers):
+
+- `422` — the client has no credentials for the target platform (publish: `platform`; schedule:
+  Instagram, or TikTok for TikTok-only clients), the draft has no saved image/video attached
+  (immediate TikTok publishing needs a video), or publishing/scheduling is not enabled on
+  the server (no object storage / job queue).
+- `400` — `scheduled_at` missing / not in the future. (An unrecognized `platform` falls back to `instagram`.)
+- `409` — the draft is already published.
+- `403` / `404` — draft owned by another user / not found.
+
+Scheduling validates credentials and media up front, so external callers get the error immediately
+instead of a failed background job.
+
+`POST /api/v1/posts/{id}/media` — REST equivalent of sending a photo/video to the bot after a draft is
+created. Accepts `multipart/form-data` with a single `file` field, or JSON `{ "file_base64": string }`
+(`data:` URIs OK). The type is detected from the bytes: PNG/JPEG/WebP/GIF are stored as images, MP4/WebM
+as videos (`400` otherwise; `413` above 50 MB). The media is attached to the draft immediately
+(`status: "saved"`, `provider: "user_upload"`, free) → `201 { "kind": "image"|"video", "image"|"video": … }`.
 
 Post drafts include `caption_instagram` and `caption_tiktok`. Publishing (immediate or scheduled) picks
 the caption for the target platform and falls back to the generic `caption` when it is empty.
@@ -187,6 +245,11 @@ The web UI never takes payments itself. The sidebar's **Top up** link and **More
 sending the Telegram Stars top-up options; the balance on `/credits` refreshes when the tab regains focus.
 
 - `GET /api/v1/images?client_id=` → `{ "images": GeneratedImage[] }`
+- `POST /api/v1/images/edit` — REST equivalent of the bot's photo-edit / generate-from-photos flow.
+  `multipart/form-data` with `client_id`, `prompt`, optional `language`/`model` and 1–5 repeated `image`
+  files, or JSON `{ client_id, prompt, images_base64: string[], language?, model? }`. Images must be
+  PNG/JPEG/WebP/GIF, ≤ 10 MB each (`413`). Credit is checked like `/images`; → `202 Accepted` with a
+  `GeneratedImage` in `status: "generating"` — poll `GET /api/v1/images/{id}` and keep it as usual.
 - `POST /api/v1/images/{id}/keep` — `{ "post_draft_id": number }` → `204`
 - `POST /api/v1/images/{id}/discard` → `204`
 
@@ -204,14 +267,27 @@ queue API has no webhook), so poll less aggressively (every ~5s).
 ## Authenticated media streaming
 
 `GET /api/v1/media/images/{id}` / `GET /api/v1/media/videos/{id}` stream the generated file bytes
-with the correct `Content-Type`, gated by the same JWT ownership check as every other endpoint
-(accepts either the `Authorization` header or an `?access_token=` query parameter).
+with the correct `Content-Type`, gated by the same ownership check as every other endpoint
+(accepts the `Authorization` header with a JWT or API token, or — JWT only — an `?access_token=`
+query parameter).
 
 ## Errors
 
 Every error response is `{ "error": string }` with an appropriate status code: `400` (bad
-request), `401` (missing/invalid/expired token), `403` (resource owned by another user), `404`
-(not found), `422` (e.g. publishing without configured credentials/media), `500` (unexpected).
+request), `401` (missing/invalid/expired/revoked token), `402` (insufficient credit), `403` (resource
+owned by another user, or an API token used on a session-only route), `404` (not found), `409` (post
+already published), `413` (upload too large), `422` (e.g. publishing/scheduling without configured
+credentials/media), `501` (feature not configured on the server), `500` (unexpected).
+
+## Bot ↔ REST parity
+
+Everything the Telegram bot can do (see [`ENDPOINTS.md`](./ENDPOINTS.md)) is reachable over REST with
+an API token: clients and social connections, post ideas / modify / ⚡ newsjack / 🔥 roast / 🗓 bulk
+plan, drafts, image generation + photo edits, video generation, own-media uploads, keep/discard,
+publishing and scheduling, usage/pricing/referral and settings. Telegram-only flows are payments
+(Telegram Stars, see *Buying credits*) and the `/weblogin` login link itself. Items listed only in
+`ROADMAP.md` (reels, stories, competitors, analytics) are not implemented in the bot yet and therefore
+have no REST routes.
 
 ## Web UI crawling (robots.txt & sitemap.xml)
 

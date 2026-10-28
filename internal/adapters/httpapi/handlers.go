@@ -278,7 +278,7 @@ func (s *Server) handleSchedulePost(w http.ResponseWriter, r *http.Request, user
 	}
 
 	if err := s.webUseCase.ScheduleDraft(r.Context(), userID, id, req.ScheduledAt, chatID); err != nil {
-		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		writeError(w, statusForPublishErr(err), err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -503,9 +503,11 @@ func firstNonEmpty(values ...string) string {
 func (s *Server) toMediaDTO(r *http.Request, kind string, id, clientID int64, status string) mediaDTO {
 	dto := mediaDTO{ID: id, ClientID: clientID, Status: status}
 	if status != domain.ImageStatusGenerating && status != domain.ImageStatusFailed && status != domain.VideoStatusFailed {
-		token := bearerToken(r)
+		token, _ := bearerToken(r)
 		url := "/api/v1/media/" + kind + "/" + strconv.FormatInt(id, 10)
-		if token != "" {
+		// API tokens are never echoed back into URLs; API clients fetch
+		// media with their Authorization header instead.
+		if m, _ := r.Context().Value(authMethodContextKey).(authMethod); token != "" && m == authMethodJWT {
 			url += "?access_token=" + token
 		}
 		dto.URL = &url
@@ -555,6 +557,8 @@ func statusForPublishErr(err error) int {
 	switch {
 	case errors.Is(err, application.ErrPublishMissingMedia), errors.Is(err, application.ErrPublishNotConfigured):
 		return http.StatusUnprocessableEntity
+	case errors.Is(err, application.ErrPostAlreadyPublished):
+		return http.StatusConflict
 	default:
 		return statusForOwnedResourceErr(err)
 	}

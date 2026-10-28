@@ -1,0 +1,27 @@
+---
+title: Errors
+description: Agentic SMM REST API error format and HTTP status codes (400, 401, 402, 403, 404, 409, 413, 422, 501).
+---
+
+Every error response has the same shape:
+
+```json
+{ "error": "human-readable message" }
+```
+
+| Status | Meaning | Typical cause |
+| --- | --- | --- |
+| `400` | Bad Request | Invalid JSON or field, unknown `model`, `scheduled_at` in the past, more than 25 tokens |
+| `401` | Unauthorized | Missing, invalid, expired or revoked JWT or API token, or an API token in `?access_token=` |
+| `402` | Payment Required | Not enough credit for the estimated generation cost |
+| `403` | Forbidden | Resource owned by another user, an API token on `/settings/tokens`, or a non-admin on `/admin` |
+| `404` | Not Found | Unknown ID, or an expired bulk-plan job |
+| `409` | Conflict | The post is already published |
+| `413` | Payload Too Large | Image over 10 MB, or upload over 50 MB |
+| `422` | Unprocessable Entity | Publish or schedule without platform credentials or saved media, or with the feature disabled |
+| `501` | Not Implemented | A feature is not configured on this server (API tokens, TikTok OAuth) |
+| `500` | Internal Server Error | Unexpected failure. Retry with backoff |
+
+<Callout type="info">
+  Retry `5xx` errors and network errors with exponential backoff. Don't retry `4xx` errors without changing the request.
+</Callout>

@@ -15,33 +15,35 @@ import (
 
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 	return &Query{
-		db:              db,
-		APIToken:        newAPIToken(db, opts...),
-		Campaign:        newCampaign(db, opts...),
-		Client:          newClient(db, opts...),
-		GeneratedImage:  newGeneratedImage(db, opts...),
-		GeneratedVideo:  newGeneratedVideo(db, opts...),
-		PostDraft:       newPostDraft(db, opts...),
-		SchemaMigration: newSchemaMigration(db, opts...),
-		User:            newUser(db, opts...),
-		UserMessage:     newUserMessage(db, opts...),
-		WebLoginToken:   newWebLoginToken(db, opts...),
+		db:                   db,
+		APIToken:             newAPIToken(db, opts...),
+		Campaign:             newCampaign(db, opts...),
+		Client:               newClient(db, opts...),
+		ContentEngineSession: newContentEngineSession(db, opts...),
+		GeneratedImage:       newGeneratedImage(db, opts...),
+		GeneratedVideo:       newGeneratedVideo(db, opts...),
+		PostDraft:            newPostDraft(db, opts...),
+		SchemaMigration:      newSchemaMigration(db, opts...),
+		User:                 newUser(db, opts...),
+		UserMessage:          newUserMessage(db, opts...),
+		WebLoginToken:        newWebLoginToken(db, opts...),
 	}
 }
 
 type Query struct {
 	db *gorm.DB
 
-	APIToken        aPIToken
-	Campaign        campaign
-	Client          client
-	GeneratedImage  generatedImage
-	GeneratedVideo  generatedVideo
-	PostDraft       postDraft
-	SchemaMigration schemaMigration
-	User            user
-	UserMessage     userMessage
-	WebLoginToken   webLoginToken
+	APIToken             aPIToken
+	Campaign             campaign
+	Client               client
+	ContentEngineSession contentEngineSession
+	GeneratedImage       generatedImage
+	GeneratedVideo       generatedVideo
+	PostDraft            postDraft
+	SchemaMigration      schemaMigration
+	User                 user
+	UserMessage          userMessage
+	WebLoginToken        webLoginToken
 }
 
 func (q *Query) Available() bool { return q.db != nil }
@@ -50,17 +52,18 @@ func (q *Query) UnderlyingDB() *gorm.DB { return q.db }
 
 func (q *Query) clone(db *gorm.DB) *Query {
 	return &Query{
-		db:              db,
-		APIToken:        q.APIToken.clone(db),
-		Campaign:        q.Campaign.clone(db),
-		Client:          q.Client.clone(db),
-		GeneratedImage:  q.GeneratedImage.clone(db),
-		GeneratedVideo:  q.GeneratedVideo.clone(db),
-		PostDraft:       q.PostDraft.clone(db),
-		SchemaMigration: q.SchemaMigration.clone(db),
-		User:            q.User.clone(db),
-		UserMessage:     q.UserMessage.clone(db),
-		WebLoginToken:   q.WebLoginToken.clone(db),
+		db:                   db,
+		APIToken:             q.APIToken.clone(db),
+		Campaign:             q.Campaign.clone(db),
+		Client:               q.Client.clone(db),
+		ContentEngineSession: q.ContentEngineSession.clone(db),
+		GeneratedImage:       q.GeneratedImage.clone(db),
+		GeneratedVideo:       q.GeneratedVideo.clone(db),
+		PostDraft:            q.PostDraft.clone(db),
+		SchemaMigration:      q.SchemaMigration.clone(db),
+		User:                 q.User.clone(db),
+		UserMessage:          q.UserMessage.clone(db),
+		WebLoginToken:        q.WebLoginToken.clone(db),
 	}
 }
 
@@ -74,45 +77,48 @@ func (q *Query) WriteDB() *Query {
 
 func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 	return &Query{
-		db:              db,
-		APIToken:        q.APIToken.replaceDB(db),
-		Campaign:        q.Campaign.replaceDB(db),
-		Client:          q.Client.replaceDB(db),
-		GeneratedImage:  q.GeneratedImage.replaceDB(db),
-		GeneratedVideo:  q.GeneratedVideo.replaceDB(db),
-		PostDraft:       q.PostDraft.replaceDB(db),
-		SchemaMigration: q.SchemaMigration.replaceDB(db),
-		User:            q.User.replaceDB(db),
-		UserMessage:     q.UserMessage.replaceDB(db),
-		WebLoginToken:   q.WebLoginToken.replaceDB(db),
+		db:                   db,
+		APIToken:             q.APIToken.replaceDB(db),
+		Campaign:             q.Campaign.replaceDB(db),
+		Client:               q.Client.replaceDB(db),
+		ContentEngineSession: q.ContentEngineSession.replaceDB(db),
+		GeneratedImage:       q.GeneratedImage.replaceDB(db),
+		GeneratedVideo:       q.GeneratedVideo.replaceDB(db),
+		PostDraft:            q.PostDraft.replaceDB(db),
+		SchemaMigration:      q.SchemaMigration.replaceDB(db),
+		User:                 q.User.replaceDB(db),
+		UserMessage:          q.UserMessage.replaceDB(db),
+		WebLoginToken:        q.WebLoginToken.replaceDB(db),
 	}
 }
 
 type queryCtx struct {
-	APIToken        *aPITokenDo
-	Campaign        *campaignDo
-	Client          *clientDo
-	GeneratedImage  *generatedImageDo
-	GeneratedVideo  *generatedVideoDo
-	PostDraft       *postDraftDo
-	SchemaMigration *schemaMigrationDo
-	User            *userDo
-	UserMessage     *userMessageDo
-	WebLoginToken   *webLoginTokenDo
+	APIToken             *aPITokenDo
+	Campaign             *campaignDo
+	Client               *clientDo
+	ContentEngineSession *contentEngineSessionDo
+	GeneratedImage       *generatedImageDo
+	GeneratedVideo       *generatedVideoDo
+	PostDraft            *postDraftDo
+	SchemaMigration      *schemaMigrationDo
+	User                 *userDo
+	UserMessage          *userMessageDo
+	WebLoginToken        *webLoginTokenDo
 }
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
 	return &queryCtx{
-		APIToken:        q.APIToken.WithContext(ctx),
-		Campaign:        q.Campaign.WithContext(ctx),
-		Client:          q.Client.WithContext(ctx),
-		GeneratedImage:  q.GeneratedImage.WithContext(ctx),
-		GeneratedVideo:  q.GeneratedVideo.WithContext(ctx),
-		PostDraft:       q.PostDraft.WithContext(ctx),
-		SchemaMigration: q.SchemaMigration.WithContext(ctx),
-		User:            q.User.WithContext(ctx),
-		UserMessage:     q.UserMessage.WithContext(ctx),
-		WebLoginToken:   q.WebLoginToken.WithContext(ctx),
+		APIToken:             q.APIToken.WithContext(ctx),
+		Campaign:             q.Campaign.WithContext(ctx),
+		Client:               q.Client.WithContext(ctx),
+		ContentEngineSession: q.ContentEngineSession.WithContext(ctx),
+		GeneratedImage:       q.GeneratedImage.WithContext(ctx),
+		GeneratedVideo:       q.GeneratedVideo.WithContext(ctx),
+		PostDraft:            q.PostDraft.WithContext(ctx),
+		SchemaMigration:      q.SchemaMigration.WithContext(ctx),
+		User:                 q.User.WithContext(ctx),
+		UserMessage:          q.UserMessage.WithContext(ctx),
+		WebLoginToken:        q.WebLoginToken.WithContext(ctx),
 	}
 }
 

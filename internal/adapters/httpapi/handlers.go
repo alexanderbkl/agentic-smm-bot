@@ -132,13 +132,13 @@ func (s *Server) handlePostIdeas(w http.ResponseWriter, r *http.Request, userID 
 		return
 	}
 
-	variations, err := s.webUseCase.GeneratePostIdeas(r.Context(), userID, req.ClientID, req.Topic, req.Language, firstNonEmpty(req.Model, req.Provider))
+	variations, sessionID, err := s.webUseCase.GeneratePostIdeasSession(r.Context(), userID, req.ClientID, req.Topic, req.Language, firstNonEmpty(req.Model, req.Provider))
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
 
-	resp := postIdeasResponse{}
+	resp := postIdeasResponse{SessionID: sessionID}
 	for i, v := range variations {
 		resp.Variations[i] = toPostVariationDTO(v)
 	}
@@ -156,7 +156,7 @@ func (s *Server) handleModifyPostIdea(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 
-	updated, err := s.webUseCase.ModifyPostIdea(r.Context(), userID, req.ClientID, req.OriginalText, req.Instructions, firstNonEmpty(req.Model, req.Provider))
+	updated, err := s.webUseCase.ModifyPostIdeaInSession(r.Context(), userID, req.ClientID, req.SessionID, req.VariationIndex, req.OriginalText, req.Instructions, firstNonEmpty(req.Model, req.Provider))
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
@@ -210,6 +210,7 @@ func (s *Server) handleCreatePost(w http.ResponseWriter, r *http.Request, userID
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
+	s.webUseCase.CompleteContentSession(r.Context(), userID, req.ClientID, req.SessionID)
 	writeJSON(w, http.StatusCreated, toPostDraftDTO(*draft))
 }
 
@@ -546,7 +547,8 @@ func statusForOwnedResourceErr(err error) int {
 		errors.Is(err, domain.ErrClientNotFound),
 		errors.Is(err, domain.ErrPostDraftNotFound),
 		errors.Is(err, domain.ErrGeneratedImageNotFound),
-		errors.Is(err, domain.ErrGeneratedVideoNotFound):
+		errors.Is(err, domain.ErrGeneratedVideoNotFound),
+		errors.Is(err, domain.ErrContentSessionNotFound):
 		return http.StatusNotFound
 	default:
 		return http.StatusInternalServerError
@@ -562,4 +564,52 @@ func statusForPublishErr(err error) int {
 	default:
 		return statusForOwnedResourceErr(err)
 	}
+}
+
+// handleListContentSessions returns a page of the client's persisted
+// Content Engine sessions, newest first. limit defaults to 20 (max 100).
+func (s *Server) handleListContentSessions(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid client id")
+		return
+	}
+	limit, err := optionalNonNegativeInt(r, "limit")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid limit")
+		return
+	}
+	offset, err := optionalNonNegativeInt(r, "offset")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid offset")
+		return
+	}
+	sessions, total, err := s.webUseCase.ListContentSessions(r.Context(), userID, id, limit, offset)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	out := make([]contentSessionDTO, 0, len(sessions))
+	for _, sess := range sessions {
+		out = append(out, toContentSessionDTO(sess))
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	writeJSON(w, http.StatusOK, contentSessionListResponse{Sessions: out, Total: total, Limit: limit, Offset: offset})
+}
+
+func optionalNonNegativeInt(r *http.Request, name string) (int, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, errors.New("invalid " + name)
+	}
+	return n, nil
 }

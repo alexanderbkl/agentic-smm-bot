@@ -151,6 +151,7 @@ func main() {
 
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret)
 	server := httpapi.NewServer(webUseCase, tokens, cfg.WebAPICORSOrigin)
+	server.SetAPITokens(application.NewAPITokenUseCase(postgres.NewAPITokenRepository(db), postgres.NewUserRepository(db)))
 
 	rootMux := http.NewServeMux()
 	if tiktokOAuth.Enabled() {

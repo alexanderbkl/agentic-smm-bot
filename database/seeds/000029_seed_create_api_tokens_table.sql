@@ -1,0 +1,1 @@
+-- No seed data required for API tokens (created by users via the web UI).

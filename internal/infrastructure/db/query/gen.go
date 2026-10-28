@@ -16,6 +16,7 @@ import (
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 	return &Query{
 		db:              db,
+		APIToken:        newAPIToken(db, opts...),
 		Campaign:        newCampaign(db, opts...),
 		Client:          newClient(db, opts...),
 		GeneratedImage:  newGeneratedImage(db, opts...),
@@ -31,6 +32,7 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 type Query struct {
 	db *gorm.DB
 
+	APIToken        aPIToken
 	Campaign        campaign
 	Client          client
 	GeneratedImage  generatedImage
@@ -49,6 +51,7 @@ func (q *Query) UnderlyingDB() *gorm.DB { return q.db }
 func (q *Query) clone(db *gorm.DB) *Query {
 	return &Query{
 		db:              db,
+		APIToken:        q.APIToken.clone(db),
 		Campaign:        q.Campaign.clone(db),
 		Client:          q.Client.clone(db),
 		GeneratedImage:  q.GeneratedImage.clone(db),
@@ -72,6 +75,7 @@ func (q *Query) WriteDB() *Query {
 func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 	return &Query{
 		db:              db,
+		APIToken:        q.APIToken.replaceDB(db),
 		Campaign:        q.Campaign.replaceDB(db),
 		Client:          q.Client.replaceDB(db),
 		GeneratedImage:  q.GeneratedImage.replaceDB(db),
@@ -85,6 +89,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 }
 
 type queryCtx struct {
+	APIToken        *aPITokenDo
 	Campaign        *campaignDo
 	Client          *clientDo
 	GeneratedImage  *generatedImageDo
@@ -98,6 +103,7 @@ type queryCtx struct {
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
 	return &queryCtx{
+		APIToken:        q.APIToken.WithContext(ctx),
 		Campaign:        q.Campaign.WithContext(ctx),
 		Client:          q.Client.WithContext(ctx),
 		GeneratedImage:  q.GeneratedImage.WithContext(ctx),

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { Providers } from "@/app/providers";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
+import { GoogleAnalytics } from "@/components/google-analytics";
 import "./globals.css";
 
 const inter = Inter({
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-full bg-background font-sans text-foreground antialiased">
         <Providers>{children}</Providers>
+        <GoogleAnalytics />
       </body>
     </html>
   );

@@ -105,14 +105,30 @@ function storageKey(clientId: number) {
   return `${STORAGE_PREFIX}${clientId}`;
 }
 
+type StoredEngineDraft = Omit<EngineClientState, "turns"> & { clientId: number };
+
 function readStoredDraft(clientId: number): EngineClientState | null {
   try {
     const raw = window.localStorage.getItem(storageKey(clientId));
     if (!raw) {
       return null;
     }
-    const parsed = JSON.parse(raw) as Partial<EngineClientState>;
-    return { ...DEFAULT_STATE, turns: [], ...parsed };
+    const parsed = JSON.parse(raw) as Partial<EngineClientState> & { clientId?: number };
+    if (parsed.clientId !== undefined && parsed.clientId !== clientId) {
+      // Written for another client by an older buggy build; discard it
+      // instead of showing one client's workspace under another.
+      return null;
+    }
+    return {
+      ...DEFAULT_STATE,
+      turns: [],
+      mode: parsed.mode ?? DEFAULT_STATE.mode,
+      prompt: parsed.prompt ?? DEFAULT_STATE.prompt,
+      roastImage: parsed.roastImage ?? DEFAULT_STATE.roastImage,
+      monthTheme: parsed.monthTheme ?? DEFAULT_STATE.monthTheme,
+      monthCount: parsed.monthCount ?? DEFAULT_STATE.monthCount,
+      monthWithImages: parsed.monthWithImages ?? DEFAULT_STATE.monthWithImages,
+    };
   } catch {
     return null;
   }
@@ -121,7 +137,8 @@ function readStoredDraft(clientId: number): EngineClientState | null {
 function writeStoredDraft(clientId: number, state: EngineClientState) {
   const roastImage =
     state.roastImage && state.roastImage.dataUrl.length <= MAX_PERSISTED_IMAGE_DATA_URL ? state.roastImage : null;
-  const draft: Omit<EngineClientState, "turns"> = {
+  const draft: StoredEngineDraft = {
+    clientId,
     mode: state.mode,
     prompt: state.prompt,
     roastImage,
@@ -177,14 +194,20 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
   // Per-client slices survive switching without going through localStorage.
   const slicesRef = useRef(new Map<number, EngineClientState>());
   const activeClientIdRef = useRef<number | null>(activeClientId);
+  // Which client the current React state belongs to. Effects run in
+  // declaration order, so without this the persist effect would run with
+  // the OLD client's state and the NEW activeClientId right after a switch,
+  // contaminating the new client's slice with the previous client's work.
+  const stateOwnerRef = useRef<number | null>(null);
 
   useEffect(() => {
     activeClientIdRef.current = activeClientId;
   }, [activeClientId]);
 
-  // Persist the active slice back into the per-client map and localStorage.
+  // Persist the active slice back into the per-client map and localStorage —
+  // only when the state actually belongs to the active client.
   useEffect(() => {
-    if (activeClientId == null || state == null) {
+    if (activeClientId == null || state == null || stateOwnerRef.current !== activeClientId) {
       return;
     }
     slicesRef.current.set(activeClientId, state);
@@ -195,10 +218,12 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
   // localStorage) and immediately hydrate its sessions from the backend.
   useEffect(() => {
     if (activeClientId == null) {
+      stateOwnerRef.current = null;
       setState(null);
       setHydrated(false);
       return;
     }
+    stateOwnerRef.current = activeClientId;
     const slice = slicesRef.current.get(activeClientId) ?? readStoredDraft(activeClientId) ?? { ...DEFAULT_STATE, turns: [] };
     setState(slice);
     setHydrated(false);

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { BarChart3, ChevronUp, Coins, LogOut, Monitor, MoonStar, MoreHorizontal, Settings, Shield, SunMedium } from "lucide-react";
+import { BarChart3, ChevronUp, Coins, GraduationCap, LogOut, Monitor, MoonStar, MoreHorizontal, Settings, Shield, SunMedium } from "lucide-react";
 import { useT } from "@/contexts/i18n-context";
 import { useTheme } from "@/contexts/theme-context";
 import type { TranslationKey } from "@/lib/i18n";
@@ -78,7 +78,10 @@ export function SidebarMoreMenu({ isAdmin, pathname, userLabel, onLogout }: Side
     };
   }, [close, open]);
 
+  const isLinkActive = (href: string) => pathname === href || (href === "/tutorial" && pathname?.startsWith("/tutorial/"));
+
   const links = [
+    { href: "/tutorial", label: t("nav.tutorial"), icon: GraduationCap },
     { href: "/credits", label: t("credits.buy"), icon: Coins },
     { href: "/usage", label: t("nav.usage"), icon: BarChart3 },
     { href: "/settings", label: t("nav.settings"), icon: Settings },
@@ -98,8 +101,8 @@ export function SidebarMoreMenu({ isAdmin, pathname, userLabel, onLogout }: Side
           {links.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
-              aria-current={pathname === href ? "page" : undefined}
-              className={cn(itemClass, pathname === href && "bg-sidebar font-medium text-foreground")}
+              aria-current={isLinkActive(href) ? "page" : undefined}
+              className={cn(itemClass, isLinkActive(href) && "bg-sidebar font-medium text-foreground")}
               href={href}
               onClick={() => close()}
               role="menuitem"

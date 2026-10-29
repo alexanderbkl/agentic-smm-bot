@@ -54,7 +54,7 @@ export function ContentEngine() {
   const { activeClient } = useClient();
   const { notify } = useToast();
   const { t, language: uiLanguage } = useI18n();
-  const { state, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthWithImages, appendTurn, updateTurn } =
+  const { state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthWithImages, appendTurn, updateTurn } =
     useContentEngine();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [modalItem, setModalItem] = useState<MediaModalItem | null>(null);
@@ -92,6 +92,12 @@ export function ContentEngine() {
 
     element.scrollTop = element.scrollHeight;
   }, [visibleTurns]);
+
+  // A media modal belongs to the client it was opened for; close it when
+  // the active client changes.
+  useEffect(() => {
+    setModalItem(null);
+  }, [clientId]);
 
   // Resume a one-click-month job that was still running when the page was left.
   useEffect(() => {
@@ -331,7 +337,13 @@ export function ContentEngine() {
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1 sm:space-y-6">
-        {visibleTurns.length === 0 ? (
+        {!hydrated ? (
+          // While the new client's sessions hydrate, show a skeleton
+          // instead of the previous client's feed or a premature intro.
+          <LoadingSkeleton />
+        ) : null}
+
+        {hydrated && visibleTurns.length === 0 ? (
           <div className="rounded-[var(--radius)] border border-border bg-sidebar p-4 text-sm text-foreground/70 sm:p-6">
             <div className="flex items-center gap-3 text-foreground">
               <Sparkles className="h-5 w-5 text-[var(--accent)]" />

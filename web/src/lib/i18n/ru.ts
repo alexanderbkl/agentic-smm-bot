@@ -16,6 +16,7 @@ export const ru: Dict = {
   "history.title": "Созданный контент",
   "history.subtitle": "Прошлые сессии генератора контента для {name}",
   "history.empty": "Пока нет созданного контента. Сгенерируйте идеи, и они появятся здесь.",
+  "history.openEngine": "Открыть Content Engine",
   "history.loadFailed": "Не удалось загрузить созданный контент.",
   "history.retry": "Повторить",
   "history.resume": "Продолжить",

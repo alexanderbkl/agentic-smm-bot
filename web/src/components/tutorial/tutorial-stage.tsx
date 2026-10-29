@@ -24,8 +24,8 @@ import { useToast } from "@/contexts/toast-context";
 import { cn } from "@/lib/utils";
 
 // The Stage pane: a self-contained simulation of the real Content Console.
-// The .tutorial-stage CSS scope forces the app's dark theme on a soft neutral
-// backdrop so recordings look identical regardless of the user's theme.
+// The .tutorial-stage CSS scope frames the app window with a theme-aware
+// matte; the window itself follows the viewer's light/dark theme.
 
 type MediaStep = "none" | "imageLoading" | "image" | "videoLoading" | "video";
 type PublishStep = "idle" | "publishing" | "published";

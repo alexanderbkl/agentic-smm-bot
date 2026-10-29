@@ -14,6 +14,7 @@ import (
 	"gorm.io/gen"
 	"gorm.io/gen/field"
 
+
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 )
 
@@ -37,6 +38,7 @@ func newContentEngineSession(db *gorm.DB, opts ...gen.DOOption) contentEngineSes
 	_contentEngineSession.Status = field.NewString(tableName, "status")
 	_contentEngineSession.CreatedAt = field.NewTime(tableName, "created_at")
 	_contentEngineSession.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_contentEngineSession.Metadata = field.NewString(tableName, "metadata")
 
 	_contentEngineSession.fillFieldMap()
 
@@ -59,6 +61,7 @@ type contentEngineSession struct {
 	Status       field.String
 	CreatedAt    field.Time
 	UpdatedAt    field.Time
+	Metadata     field.String
 
 	fieldMap map[string]field.Expr
 }
@@ -87,6 +90,7 @@ func (c *contentEngineSession) updateTableName(table string) *contentEngineSessi
 	c.Status = field.NewString(table, "status")
 	c.CreatedAt = field.NewTime(table, "created_at")
 	c.UpdatedAt = field.NewTime(table, "updated_at")
+	c.Metadata = field.NewString(table, "metadata")
 
 	c.fillFieldMap()
 
@@ -115,7 +119,7 @@ func (c *contentEngineSession) GetFieldByName(fieldName string) (field.OrderExpr
 }
 
 func (c *contentEngineSession) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 12)
+	c.fieldMap = make(map[string]field.Expr, 13)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["client_id"] = c.ClientID
 	c.fieldMap["user_id"] = c.UserID
@@ -128,6 +132,7 @@ func (c *contentEngineSession) fillFieldMap() {
 	c.fieldMap["status"] = c.Status
 	c.fieldMap["created_at"] = c.CreatedAt
 	c.fieldMap["updated_at"] = c.UpdatedAt
+	c.fieldMap["metadata"] = c.Metadata
 }
 
 func (c contentEngineSession) clone(db *gorm.DB) contentEngineSession {

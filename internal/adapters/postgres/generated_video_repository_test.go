@@ -57,13 +57,13 @@ func TestGeneratedVideoRepositoryMapping(t *testing.T) {
 				Provider:         domainVideo.Provider,
 				Prompt:           domainVideo.Prompt,
 				FilePath:         domainVideo.FilePath,
-				CostUSD:          domainVideo.CostUSD,
+				CostUsd:          domainVideo.CostUSD,
 				Status:           domainVideo.Status,
 			}
 
 			// Verify cost is preserved in model
-			if !floatPtrEqualVideo(modelVideo.CostUSD, tt.expectedCost) {
-				t.Errorf("cost not preserved in model: got %v, want %v", modelVideo.CostUSD, tt.expectedCost)
+			if !floatPtrEqualVideo(modelVideo.CostUsd, tt.expectedCost) {
+				t.Errorf("cost not preserved in model: got %v, want %v", modelVideo.CostUsd, tt.expectedCost)
 			}
 
 			// Test model to domain mapping (simulate reading back from DB)

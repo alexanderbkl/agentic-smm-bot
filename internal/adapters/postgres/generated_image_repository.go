@@ -36,7 +36,7 @@ func (r *GeneratedImageRepository) Create(ctx context.Context, image *domain.Gen
 		Provider:       image.Provider,
 		Prompt:         image.Prompt,
 		FilePath:       image.FilePath,
-		CostUSD:        image.CostUSD,
+		CostUsd:        image.CostUSD,
 		Status:         image.Status,
 	}
 
@@ -45,7 +45,7 @@ func (r *GeneratedImageRepository) Create(ctx context.Context, image *domain.Gen
 	}
 
 	*image = *toDomainGeneratedImage(record)
-	return recordUsage(ctx, r.db, record.UserID, domain.UsageKindImage, record.Provider, record.CostUSD)
+	return recordUsage(ctx, r.db, record.UserID, domain.UsageKindImage, record.Provider, record.CostUsd)
 }
 
 func (r *GeneratedImageRepository) FindByID(ctx context.Context, id int64) (*domain.GeneratedImage, error) {
@@ -114,9 +114,9 @@ func (r *GeneratedImageRepository) UpdateResult(ctx context.Context, id int64, f
 		gi.Status.Value(status),
 	}
 	if costUSD != nil {
-		assigns = append(assigns, gi.CostUSD.Value(*costUSD))
+		assigns = append(assigns, gi.CostUsd.Value(*costUSD))
 	} else {
-		assigns = append(assigns, gi.CostUSD.Null())
+		assigns = append(assigns, gi.CostUsd.Null())
 	}
 
 	result, err := gi.WithContext(ctx).Where(gi.ID.Eq(id)).UpdateSimple(assigns...)
@@ -155,7 +155,7 @@ func toDomainGeneratedImage(record *model.GeneratedImage) *domain.GeneratedImage
 		Provider:       record.Provider,
 		Prompt:         record.Prompt,
 		FilePath:       record.FilePath,
-		CostUSD:        record.CostUSD,
+		CostUSD:        record.CostUsd,
 		Status:         record.Status,
 	}
 }

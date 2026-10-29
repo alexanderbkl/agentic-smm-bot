@@ -68,6 +68,9 @@ type roastRequest struct {
 type roastResponse struct {
 	Critique string   `json:"critique"`
 	CostUSD  *float64 `json:"cost_usd,omitempty"`
+	// SessionID is the persisted kind="roast" content session (0/omitted
+	// when persistence is unavailable).
+	SessionID int64 `json:"session_id,omitempty"`
 }
 
 // handleRoast accepts either JSON (image as base64, optionally a data URI)
@@ -96,12 +99,12 @@ func (s *Server) handleRoast(w http.ResponseWriter, r *http.Request, userID int6
 		writeError(w, http.StatusBadRequest, "image must be a PNG, JPEG, GIF or WebP file")
 		return
 	}
-	critique, err := s.webUseCase.RoastDraft(r.Context(), userID, req.ClientID, req.DraftText, image, req.Language, req.Model)
+	critique, sessionID, err := s.webUseCase.RoastDraft(r.Context(), userID, req.ClientID, req.DraftText, image, req.Language, req.Model)
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, roastResponse{Critique: critique.Text, CostUSD: critique.CostUSD})
+	writeJSON(w, http.StatusOK, roastResponse{Critique: critique.Text, CostUSD: critique.CostUSD, SessionID: sessionID})
 }
 
 func parseRoastRequest(r *http.Request) (roastRequest, []byte, error) {

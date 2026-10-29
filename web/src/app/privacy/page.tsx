@@ -16,6 +16,7 @@ export default function PrivacyPage() {
         <li><strong>Client and content data:</strong> client profiles, goals, drafts, and the images and videos you upload or generate.</li>
         <li><strong>Connected platform data:</strong> for TikTok, your TikTok <code>open_id</code> and OAuth access and refresh tokens; for Instagram, your account ID and access token. We do not receive your TikTok or Instagram passwords.</li>
         <li><strong>Usage data:</strong> generation costs, credit balance and payment records (Telegram Stars) needed to run the Service.</li>
+        <li><strong>Web analytics:</strong> aggregate, non-identifying usage data (for example which pages are visited) collected via Google Analytics to help us understand and improve the web app.</li>
       </ul>
       <h2>How we use it</h2>
       <ul>

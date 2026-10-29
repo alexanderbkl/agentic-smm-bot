@@ -28,6 +28,10 @@ func (r *ContentSessionRepository) Create(ctx context.Context, session *domain.C
 	if err != nil {
 		return err
 	}
+	metadata, err := marshalMetadata(session.Metadata)
+	if err != nil {
+		return err
+	}
 	record := &model.ContentEngineSession{
 		ClientID:     session.ClientID,
 		UserID:       session.UserID,
@@ -37,6 +41,7 @@ func (r *ContentSessionRepository) Create(ctx context.Context, session *domain.C
 		Language:     session.Language,
 		SystemPrompt: session.SystemPrompt,
 		Variations:   variations,
+		Metadata:     metadata,
 		Status:       session.Status,
 	}
 	if err := r.q.ContentEngineSession.WithContext(ctx).Create(record); err != nil {
@@ -60,9 +65,12 @@ func (r *ContentSessionRepository) FindByID(ctx context.Context, id int64) (*dom
 	return toDomainContentSession(found)
 }
 
-func (r *ContentSessionRepository) ListByClientID(ctx context.Context, clientID int64, limit, offset int) ([]domain.ContentSession, int64, error) {
+func (r *ContentSessionRepository) ListByClientID(ctx context.Context, clientID int64, kind string, limit, offset int) ([]domain.ContentSession, int64, error) {
 	s := r.q.ContentEngineSession
 	do := s.WithContext(ctx).Where(s.ClientID.Eq(clientID))
+	if kind != "" {
+		do = do.Where(s.Kind.Eq(kind))
+	}
 	total, err := do.Count()
 	if err != nil {
 		return nil, 0, fmt.Errorf("count content sessions: %w", err)
@@ -102,6 +110,25 @@ func (r *ContentSessionRepository) UpdateVariations(ctx context.Context, id int6
 	return nil
 }
 
+func (r *ContentSessionRepository) UpdateMetadata(ctx context.Context, id int64, metadata map[string]any) error {
+	encoded, err := marshalMetadata(metadata)
+	if err != nil {
+		return err
+	}
+	s := r.q.ContentEngineSession
+	result, err := s.WithContext(ctx).Where(s.ID.Eq(id)).UpdateSimple(
+		s.Metadata.Value(encoded),
+		s.UpdatedAt.Value(time.Now()),
+	)
+	if err != nil {
+		return fmt.Errorf("update content session metadata: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrContentSessionNotFound
+	}
+	return nil
+}
+
 func (r *ContentSessionRepository) UpdateStatus(ctx context.Context, id int64, status string) error {
 	s := r.q.ContentEngineSession
 	result, err := s.WithContext(ctx).Where(s.ID.Eq(id)).UpdateSimple(
@@ -128,11 +155,30 @@ func marshalVariations(variations []domain.ContentSessionVariation) (string, err
 	return string(b), nil
 }
 
+// marshalMetadata renders the session's metadata object as JSON, defaulting
+// to an empty object so the NOT NULL column never stores NULL.
+func marshalMetadata(metadata map[string]any) (string, error) {
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	b, err := json.Marshal(metadata)
+	if err != nil {
+		return "", fmt.Errorf("marshal content session metadata: %w", err)
+	}
+	return string(b), nil
+}
+
 func toDomainContentSession(record *model.ContentEngineSession) (*domain.ContentSession, error) {
 	var variations []domain.ContentSessionVariation
 	if record.Variations != "" {
 		if err := json.Unmarshal([]byte(record.Variations), &variations); err != nil {
 			return nil, fmt.Errorf("unmarshal content session variations: %w", err)
+		}
+	}
+	metadata := map[string]any{}
+	if record.Metadata != "" {
+		if err := json.Unmarshal([]byte(record.Metadata), &metadata); err != nil {
+			return nil, fmt.Errorf("unmarshal content session metadata: %w", err)
 		}
 	}
 	return &domain.ContentSession{
@@ -145,6 +191,7 @@ func toDomainContentSession(record *model.ContentEngineSession) (*domain.Content
 		Language:     record.Language,
 		SystemPrompt: record.SystemPrompt,
 		Variations:   variations,
+		Metadata:     metadata,
 		Status:       record.Status,
 		CreatedAt:    record.CreatedAt,
 		UpdatedAt:    record.UpdatedAt,

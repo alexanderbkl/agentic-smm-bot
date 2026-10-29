@@ -14,6 +14,7 @@ import (
 	"gorm.io/gen"
 	"gorm.io/gen/field"
 
+
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 )
 

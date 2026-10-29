@@ -26,7 +26,7 @@ type GeneratedImage struct {
 	CreatedAt      time.Time      `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt      time.Time      `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
 	DeletedAt      gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
-	CostUSD        *float64       `gorm:"column:cost_usd" json:"cost_usd"`
+	CostUsd        *float64       `gorm:"column:cost_usd" json:"cost_usd"`
 }
 
 // TableName GeneratedImage's table name

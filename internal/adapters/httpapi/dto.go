@@ -151,8 +151,11 @@ type contentSessionDTO struct {
 	Language     string             `json:"language"`
 	Status       string             `json:"status"`
 	Variations   []postVariationDTO `json:"variations"`
-	CreatedAt    time.Time          `json:"created_at"`
-	UpdatedAt    time.Time          `json:"updated_at"`
+	// Metadata carries per-kind payloads that do not fit the variations
+	// array (roast critique + draft input, post_modify alternates, …).
+	Metadata  map[string]any `json:"metadata"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
 }
 
 type contentSessionListResponse struct {
@@ -178,10 +181,14 @@ func toContentSessionDTO(s domain.ContentSession) contentSessionDTO {
 			CostUSD:          v.CostUSD,
 		})
 	}
+	metadata := s.Metadata
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
 	return contentSessionDTO{
 		ID: s.ID, ClientID: s.ClientID, Kind: s.Kind, Topic: s.Topic,
 		Instructions: s.Instructions, Language: s.Language, Status: s.Status,
-		Variations: variations, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+		Variations: variations, Metadata: metadata, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
 }
 

@@ -55,13 +55,13 @@ func TestGeneratedImageRepositoryMapping(t *testing.T) {
 				Provider:       domainImage.Provider,
 				Prompt:         domainImage.Prompt,
 				FilePath:       domainImage.FilePath,
-				CostUSD:        domainImage.CostUSD,
+				CostUsd:        domainImage.CostUSD,
 				Status:         domainImage.Status,
 			}
 
 			// Verify cost is preserved in model
-			if !floatPtrEqual(modelImage.CostUSD, tt.expectedCost) {
-				t.Errorf("cost not preserved in model: got %v, want %v", modelImage.CostUSD, tt.expectedCost)
+			if !floatPtrEqual(modelImage.CostUsd, tt.expectedCost) {
+				t.Errorf("cost not preserved in model: got %v, want %v", modelImage.CostUsd, tt.expectedCost)
 			}
 
 			// Test model to domain mapping (simulate reading back from DB)

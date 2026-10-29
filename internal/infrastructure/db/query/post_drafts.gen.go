@@ -14,6 +14,7 @@ import (
 	"gorm.io/gen"
 	"gorm.io/gen/field"
 
+
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 )
 
@@ -40,7 +41,7 @@ func newPostDraft(db *gorm.DB, opts ...gen.DOOption) postDraft {
 	_postDraft.RiverJobID = field.NewInt64(tableName, "river_job_id")
 	_postDraft.DeletedAt = field.NewField(tableName, "deleted_at")
 	_postDraft.LlmProvider = field.NewString(tableName, "llm_provider")
-	_postDraft.CostUSD = field.NewFloat64(tableName, "cost_usd")
+	_postDraft.CostUsd = field.NewFloat64(tableName, "cost_usd")
 	_postDraft.CaptionInstagram = field.NewString(tableName, "caption_instagram")
 	_postDraft.CaptionTiktok = field.NewString(tableName, "caption_tiktok")
 
@@ -68,7 +69,7 @@ type postDraft struct {
 	RiverJobID       field.Int64
 	DeletedAt        field.Field
 	LlmProvider      field.String
-	CostUSD          field.Float64
+	CostUsd          field.Float64
 	CaptionInstagram field.String
 	CaptionTiktok    field.String
 
@@ -102,7 +103,7 @@ func (p *postDraft) updateTableName(table string) *postDraft {
 	p.RiverJobID = field.NewInt64(table, "river_job_id")
 	p.DeletedAt = field.NewField(table, "deleted_at")
 	p.LlmProvider = field.NewString(table, "llm_provider")
-	p.CostUSD = field.NewFloat64(table, "cost_usd")
+	p.CostUsd = field.NewFloat64(table, "cost_usd")
 	p.CaptionInstagram = field.NewString(table, "caption_instagram")
 	p.CaptionTiktok = field.NewString(table, "caption_tiktok")
 
@@ -147,7 +148,7 @@ func (p *postDraft) fillFieldMap() {
 	p.fieldMap["river_job_id"] = p.RiverJobID
 	p.fieldMap["deleted_at"] = p.DeletedAt
 	p.fieldMap["llm_provider"] = p.LlmProvider
-	p.fieldMap["cost_usd"] = p.CostUSD
+	p.fieldMap["cost_usd"] = p.CostUsd
 	p.fieldMap["caption_instagram"] = p.CaptionInstagram
 	p.fieldMap["caption_tiktok"] = p.CaptionTiktok
 }

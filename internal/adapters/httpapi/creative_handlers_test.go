@@ -54,6 +54,53 @@ func (c *creativeLLM) CritiqueDraft(_ context.Context, _, text string, image []b
 	return &ports.DraftCritique{Text: "Too salesy."}, nil
 }
 
+// memContentSessions implements ports.ContentSessionRepository in memory so
+// the endpoint tests can assert Content Engine persistence over the API.
+type memContentSessions struct {
+	mu   sync.Mutex
+	rows []*domain.ContentSession
+}
+
+func (m *memContentSessions) Create(_ context.Context, s *domain.ContentSession) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s.ID = int64(len(m.rows) + 1)
+	c := *s
+	m.rows = append(m.rows, &c)
+	return nil
+}
+func (m *memContentSessions) FindByID(_ context.Context, id int64) (*domain.ContentSession, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rows {
+		if r.ID == id {
+			c := *r
+			return &c, nil
+		}
+	}
+	return nil, domain.ErrContentSessionNotFound
+}
+func (m *memContentSessions) ListByClientID(_ context.Context, clientID int64, kind string, _, _ int) ([]domain.ContentSession, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.ContentSession
+	for i := len(m.rows) - 1; i >= 0; i-- {
+		if m.rows[i].ClientID == clientID && (kind == "" || m.rows[i].Kind == kind) {
+			out = append(out, *m.rows[i])
+		}
+	}
+	return out, int64(len(out)), nil
+}
+func (m *memContentSessions) UpdateVariations(_ context.Context, id int64, instructions string, variations []domain.ContentSessionVariation) error {
+	return domain.ErrContentSessionNotFound
+}
+func (m *memContentSessions) UpdateMetadata(_ context.Context, id int64, metadata map[string]any) error {
+	return domain.ErrContentSessionNotFound
+}
+func (m *memContentSessions) UpdateStatus(_ context.Context, id int64, status string) error {
+	return domain.ErrContentSessionNotFound
+}
+
 // memDrafts implements only Create; other methods panic via the nil
 // embedded interface if a test ever reaches them.
 type memDrafts struct {
@@ -80,6 +127,7 @@ func newCreativeServer(t *testing.T) (*httptest.Server, string, *creativeLLM) {
 	llm := &creativeLLM{}
 	uc := application.NewWebUseCase(users, clients, llm, &memDrafts{}, map[string]ports.ImageProvider{}, nil, nil,
 		map[string]ports.VideoProvider{}, nil, nil, map[string]ports.SocialPublisher{}, nil, nil, &fakeLoginTokens{byToken: map[string]*domain.LoginToken{}})
+	uc.SetContentSessions(&memContentSessions{})
 	tokens := auth.NewTokenIssuer("test-secret")
 	ts := httptest.NewServer(httpapi.NewServer(uc, tokens, "").Handler())
 	t.Cleanup(ts.Close)
@@ -146,6 +194,9 @@ func TestRoastEndpointJSONAndMultipart(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || body["critique"] != "Too salesy." {
 		t.Fatalf("json roast: %d %v", resp.StatusCode, body)
 	}
+	if id, _ := body["session_id"].(float64); id <= 0 {
+		t.Fatalf("expected a persisted session id in the roast response, got %v", body["session_id"])
+	}
 	if !bytes.Equal(llm.critiqueImage, pngHeader) || llm.critiqueText != "Buy now" || llm.critiqueLang != "de" {
 		t.Fatalf("unexpected LLM input: %q %q %q", llm.critiqueImage, llm.critiqueText, llm.critiqueLang)
 	}
@@ -159,6 +210,39 @@ func TestRoastEndpointJSONAndMultipart(t *testing.T) {
 	resp, body = doRequest(t, http.MethodPost, url, token, mw.FormDataContentType(), &buf)
 	if resp.StatusCode != http.StatusOK || !bytes.Equal(llm.critiqueImage, pngHeader) || llm.critiqueText != "" {
 		t.Fatalf("multipart roast: %d %v", resp.StatusCode, body)
+	}
+	if id, _ := body["session_id"].(float64); id <= 0 {
+		t.Fatalf("expected a persisted session id in the multipart roast response, got %v", body["session_id"])
+	}
+
+	// Both roasts are persisted as kind="roast" sessions carrying the
+	// critique and draft input, listed and filterable by kind.
+	resp, body = doRequest(t, http.MethodGet, ts.URL+"/api/v1/clients/10/content-sessions", token, "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list sessions: %d %v", resp.StatusCode, body)
+	}
+	sessions, _ := body["sessions"].([]any)
+	if len(sessions) != 2 {
+		t.Fatalf("expected 2 persisted sessions, got %v", body)
+	}
+	newest := sessions[0].(map[string]any)
+	if newest["kind"] != "roast" {
+		t.Fatalf("expected a roast session, got %v", newest)
+	}
+	meta, _ := newest["metadata"].(map[string]any)
+	if meta["critique"] != "Too salesy." {
+		t.Fatalf("critique missing from session metadata: %v", newest)
+	}
+	if _, ok := meta["image_data_url"].(string); !ok {
+		t.Fatalf("image_data_url missing from session metadata: %v", newest)
+	}
+	resp, body = doRequest(t, http.MethodGet, ts.URL+"/api/v1/clients/10/content-sessions?kind=roast", token, "", nil)
+	if total, _ := body["total"].(float64); total != 2 {
+		t.Fatalf("kind=roast filter: got total %v (%v)", total, body)
+	}
+	resp, body = doRequest(t, http.MethodGet, ts.URL+"/api/v1/clients/10/content-sessions?kind=newsjack", token, "", nil)
+	if total, _ := body["total"].(float64); total != 0 {
+		t.Fatalf("kind=newsjack filter leaked sessions: got total %v (%v)", total, body)
 	}
 
 	// Non-image uploads and empty drafts are rejected.

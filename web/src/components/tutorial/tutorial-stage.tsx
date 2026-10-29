@@ -332,33 +332,34 @@ export function TutorialStage({ step }: { step: number }) {
       aria-label={t("tutorial.stageLabel")}
       className="tutorial-stage relative flex min-h-[540px] min-w-0 flex-1 flex-col overflow-hidden rounded-[var(--radius)] border border-border lg:h-[calc(100dvh-8.5rem)] lg:min-h-[600px]"
     >
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-sidebar px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <AppWindow aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-          <p className="truncate text-sm font-semibold text-foreground">{t("tutorial.stage.appName")}</p>
-          <span className="hidden rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wide text-foreground/60 sm:inline">
-            {t("tutorial.stage.preview")}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="hidden items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-foreground/70 sm:inline-flex">
-            <Wallet aria-hidden="true" className="h-3.5 w-3.5" />
-            {t("tutorial.stage.credits", { amount: DEMO_CLIENT.credit })}
-          </span>
-          <button
-            aria-label={t("tutorial.resetDemo")}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-[var(--radius-control)] border border-border text-foreground/70 transition-colors hover:bg-background hover:text-foreground"
-            onClick={reset}
-            title={t("tutorial.resetDemo")}
-            type="button"
-          >
-            <RotateCcw className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
+      <div className="tutorial-no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-5">
+        <div className="mx-auto flex w-full max-w-3xl flex-col overflow-hidden rounded-[var(--radius)] border border-border bg-background shadow-2xl">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-sidebar px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <AppWindow aria-hidden="true" className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+              <p className="truncate text-sm font-semibold text-foreground">{t("tutorial.stage.appName")}</p>
+              <span className="hidden rounded-full border border-border px-2 py-0.5 text-[10px] uppercase tracking-wide text-foreground/60 sm:inline">
+                {t("tutorial.stage.preview")}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="hidden items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-foreground/70 sm:inline-flex">
+                <Wallet aria-hidden="true" className="h-3.5 w-3.5" />
+                {t("tutorial.stage.credits", { amount: DEMO_CLIENT.credit })}
+              </span>
+              <button
+                aria-label={t("tutorial.resetDemo")}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-[var(--radius-control)] border border-border text-foreground/70 transition-colors hover:bg-background hover:text-foreground"
+                onClick={reset}
+                title={t("tutorial.resetDemo")}
+                type="button"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
 
-      <div className="tutorial-no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div key={step} className="tutorial-fade mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
+          <div key={step} className="tutorial-fade px-4 py-6 sm:px-6">
           {step === 1 ? (
             <div className="space-y-5">
               <ClientBar />
@@ -371,14 +372,11 @@ export function TutorialStage({ step }: { step: number }) {
                   rows={3}
                   value={prompt}
                 />
-                <div className="mt-3 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-xs text-foreground/60">{t("tutorial.stage.promptPlaceholder")}</p>
-                  <TutorialFocus>
-                    <button className={cn(primaryButton, "w-full sm:w-auto")} disabled={isGenerating} onClick={generateContent} type="button">
-                      {isGenerating ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                      {t("tutorial.stage.generateContent")}
-                    </button>
-                  </TutorialFocus>
+                <div className="mt-3 flex justify-center">
+                  <button className={cn(primaryButton, "tutorial-focus w-full sm:w-auto")} disabled={isGenerating} onClick={generateContent} type="button">
+                    {isGenerating ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                    {t("tutorial.stage.generateContent")}
+                  </button>
                 </div>
                 {variationsReady ? (
                   <p className="mt-3 inline-flex items-center gap-2 rounded-full border border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] px-3 py-1.5 text-xs font-medium text-[var(--accent)]">
@@ -422,12 +420,10 @@ export function TutorialStage({ step }: { step: number }) {
                   <p className="text-sm font-semibold text-foreground">{t("tutorial.stage.mediaCanvas")}</p>
 
                   {mediaStep === "none" ? (
-                    <div className="mt-3">
-                      <TutorialFocus>
-                        <button className={cn(primaryButton, "w-full sm:w-auto")} onClick={generateImage} type="button">
-                          {t("tutorial.stage.generateImage")}
-                        </button>
-                      </TutorialFocus>
+                    <div className="mt-3 flex justify-center">
+                      <button className={cn(primaryButton, "tutorial-focus w-full sm:w-auto")} onClick={generateImage} type="button">
+                        {t("tutorial.stage.generateImage")}
+                      </button>
                     </div>
                   ) : null}
 
@@ -442,11 +438,11 @@ export function TutorialStage({ step }: { step: number }) {
                     <div className="mt-3 space-y-3">
                       <StretchArtwork label={t("tutorial.stage.imageAlt")} />
                       {mediaStep === "image" ? (
-                        <TutorialFocus>
-                          <button className={cn(primaryButton, "w-full sm:w-auto")} onClick={generateVideo} type="button">
+                        <div className="flex justify-center">
+                          <button className={cn(primaryButton, "tutorial-focus w-full sm:w-auto")} onClick={generateVideo} type="button">
                             {t("tutorial.stage.generateVideo")}
                           </button>
-                        </TutorialFocus>
+                        </div>
                       ) : null}
                       {mediaStep === "videoLoading" ? (
                         <div className="flex items-center justify-center gap-3 rounded-[var(--radius-control)] border border-dashed border-border py-4 text-sm text-foreground/70">
@@ -493,25 +489,30 @@ export function TutorialStage({ step }: { step: number }) {
                     <StretchArtwork label={t("tutorial.stage.imageAlt")} />
                   )}
                   {publishStep === "idle" ? (
-                    <TutorialFocus>
-                      <button className={cn(primaryButton, "w-full sm:w-auto")} onClick={publish} type="button">
+                    <div className="flex justify-center">
+                      <button className={cn(primaryButton, "tutorial-focus w-full sm:w-auto")} onClick={publish} type="button">
                         {t("tutorial.stage.publish")}
                       </button>
-                    </TutorialFocus>
+                    </div>
                   ) : null}
                   {publishStep === "publishing" ? (
-                    <button className={cn(primaryButton, "w-full sm:w-auto")} disabled type="button">
-                      <LoaderCircle className="h-4 w-4 animate-spin" />
-                      {t("tutorial.stage.publishing")}
-                    </button>
+                    <div className="flex justify-center">
+                      <button className={cn(primaryButton, "w-full sm:w-auto")} disabled type="button">
+                        <LoaderCircle className="h-4 w-4 animate-spin" />
+                        {t("tutorial.stage.publishing")}
+                      </button>
+                    </div>
                   ) : null}
                   {publishStep === "published" ? (
-                    <p className="text-sm font-medium text-[var(--accent)]">{t("tutorial.stage.publishedToast")}</p>
+                    <div className="flex justify-center">
+                      <p className="text-sm font-medium text-[var(--accent)]">{t("tutorial.stage.publishedToast")}</p>
+                    </div>
                   ) : null}
                 </div>
               </div>
             </div>
           ) : null}
+          </div>
         </div>
       </div>
     </section>

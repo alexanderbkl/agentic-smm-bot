@@ -14,6 +14,7 @@ import (
 	"gorm.io/gen"
 	"gorm.io/gen/field"
 
+
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 )
 
@@ -36,6 +37,13 @@ func newUser(db *gorm.DB, opts ...gen.DOOption) user {
 	_user.LastSeenAt = field.NewTime(tableName, "last_seen_at")
 	_user.DeletedAt = field.NewField(tableName, "deleted_at")
 	_user.PreferredLanguage = field.NewString(tableName, "preferred_language")
+	_user.Role = field.NewString(tableName, "role")
+	_user.CreditBalanceUsd = field.NewFloat64(tableName, "credit_balance_usd")
+	_user.Timezone = field.NewString(tableName, "timezone")
+	_user.ReferralCode = field.NewString(tableName, "referral_code")
+	_user.ReferredByUserID = field.NewInt64(tableName, "referred_by_user_id")
+	_user.SignupBonusGranted = field.NewBool(tableName, "signup_bonus_granted")
+	_user.ReferralBalanceUsd = field.NewFloat64(tableName, "referral_balance_usd")
 
 	_user.fillFieldMap()
 
@@ -45,18 +53,25 @@ func newUser(db *gorm.DB, opts ...gen.DOOption) user {
 type user struct {
 	userDo userDo
 
-	ALL               field.Asterisk
-	ID                field.Int64
-	TelegramID        field.Int64
-	Username          field.String
-	FirstName         field.String
-	LanguageCode      field.String
-	Status            field.String
-	CreatedAt         field.Time
-	UpdatedAt         field.Time
-	LastSeenAt        field.Time
-	DeletedAt         field.Field
-	PreferredLanguage field.String
+	ALL                field.Asterisk
+	ID                 field.Int64
+	TelegramID         field.Int64
+	Username           field.String
+	FirstName          field.String
+	LanguageCode       field.String
+	Status             field.String
+	CreatedAt          field.Time
+	UpdatedAt          field.Time
+	LastSeenAt         field.Time
+	DeletedAt          field.Field
+	PreferredLanguage  field.String
+	Role               field.String
+	CreditBalanceUsd   field.Float64
+	Timezone           field.String
+	ReferralCode       field.String
+	ReferredByUserID   field.Int64
+	SignupBonusGranted field.Bool
+	ReferralBalanceUsd field.Float64
 
 	fieldMap map[string]field.Expr
 }
@@ -84,6 +99,13 @@ func (u *user) updateTableName(table string) *user {
 	u.LastSeenAt = field.NewTime(table, "last_seen_at")
 	u.DeletedAt = field.NewField(table, "deleted_at")
 	u.PreferredLanguage = field.NewString(table, "preferred_language")
+	u.Role = field.NewString(table, "role")
+	u.CreditBalanceUsd = field.NewFloat64(table, "credit_balance_usd")
+	u.Timezone = field.NewString(table, "timezone")
+	u.ReferralCode = field.NewString(table, "referral_code")
+	u.ReferredByUserID = field.NewInt64(table, "referred_by_user_id")
+	u.SignupBonusGranted = field.NewBool(table, "signup_bonus_granted")
+	u.ReferralBalanceUsd = field.NewFloat64(table, "referral_balance_usd")
 
 	u.fillFieldMap()
 
@@ -108,7 +130,7 @@ func (u *user) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (u *user) fillFieldMap() {
-	u.fieldMap = make(map[string]field.Expr, 11)
+	u.fieldMap = make(map[string]field.Expr, 18)
 	u.fieldMap["id"] = u.ID
 	u.fieldMap["telegram_id"] = u.TelegramID
 	u.fieldMap["username"] = u.Username
@@ -120,6 +142,13 @@ func (u *user) fillFieldMap() {
 	u.fieldMap["last_seen_at"] = u.LastSeenAt
 	u.fieldMap["deleted_at"] = u.DeletedAt
 	u.fieldMap["preferred_language"] = u.PreferredLanguage
+	u.fieldMap["role"] = u.Role
+	u.fieldMap["credit_balance_usd"] = u.CreditBalanceUsd
+	u.fieldMap["timezone"] = u.Timezone
+	u.fieldMap["referral_code"] = u.ReferralCode
+	u.fieldMap["referred_by_user_id"] = u.ReferredByUserID
+	u.fieldMap["signup_bonus_granted"] = u.SignupBonusGranted
+	u.fieldMap["referral_balance_usd"] = u.ReferralBalanceUsd
 }
 
 func (u user) clone(db *gorm.DB) user {

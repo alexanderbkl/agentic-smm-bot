@@ -29,7 +29,7 @@ type PostDraft struct {
 	RiverJobID       *int64         `gorm:"column:river_job_id" json:"river_job_id"`
 	DeletedAt        gorm.DeletedAt `gorm:"column:deleted_at" json:"deleted_at"`
 	LlmProvider      *string        `gorm:"column:llm_provider" json:"llm_provider"`
-	CostUSD          *float64       `gorm:"column:cost_usd" json:"cost_usd"`
+	CostUsd          *float64       `gorm:"column:cost_usd" json:"cost_usd"`
 	CaptionInstagram string         `gorm:"column:caption_instagram;not null" json:"caption_instagram"`
 	CaptionTiktok    string         `gorm:"column:caption_tiktok;not null" json:"caption_tiktok"`
 }

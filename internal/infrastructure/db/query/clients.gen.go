@@ -14,6 +14,7 @@ import (
 	"gorm.io/gen"
 	"gorm.io/gen/field"
 
+
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 )
 
@@ -39,12 +40,12 @@ func newClient(db *gorm.DB, opts ...gen.DOOption) client {
 	_client.InstagramAccountID = field.NewString(tableName, "instagram_account_id")
 	_client.InstagramAccessToken = field.NewString(tableName, "instagram_access_token")
 	_client.InstagramTokenExpiresAt = field.NewTime(tableName, "instagram_token_expires_at")
-	_client.TikTokOpenID = field.NewString(tableName, "tiktok_open_id")
-	_client.TikTokAccessToken = field.NewString(tableName, "tiktok_access_token")
-	_client.TikTokTokenExpiresAt = field.NewTime(tableName, "tiktok_token_expires_at")
-	_client.TikTokExpiryNotifiedAt = field.NewTime(tableName, "tiktok_expiry_notified_at")
-	_client.TikTokRefreshToken = field.NewString(tableName, "tiktok_refresh_token")
-	_client.TikTokRefreshTokenExpiresAt = field.NewTime(tableName, "tiktok_refresh_token_expires_at")
+	_client.TiktokOpenID = field.NewString(tableName, "tiktok_open_id")
+	_client.TiktokAccessToken = field.NewString(tableName, "tiktok_access_token")
+	_client.TiktokTokenExpiresAt = field.NewTime(tableName, "tiktok_token_expires_at")
+	_client.TiktokRefreshToken = field.NewString(tableName, "tiktok_refresh_token")
+	_client.TiktokRefreshTokenExpiresAt = field.NewTime(tableName, "tiktok_refresh_token_expires_at")
+	_client.TiktokExpiryNotifiedAt = field.NewTime(tableName, "tiktok_expiry_notified_at")
 
 	_client.fillFieldMap()
 
@@ -69,12 +70,12 @@ type client struct {
 	InstagramAccountID          field.String
 	InstagramAccessToken        field.String
 	InstagramTokenExpiresAt     field.Time
-	TikTokOpenID                field.String
-	TikTokAccessToken           field.String
-	TikTokTokenExpiresAt        field.Time
-	TikTokExpiryNotifiedAt      field.Time
-	TikTokRefreshToken          field.String
-	TikTokRefreshTokenExpiresAt field.Time
+	TiktokOpenID                field.String
+	TiktokAccessToken           field.String
+	TiktokTokenExpiresAt        field.Time
+	TiktokRefreshToken          field.String
+	TiktokRefreshTokenExpiresAt field.Time
+	TiktokExpiryNotifiedAt      field.Time
 
 	fieldMap map[string]field.Expr
 }
@@ -105,12 +106,12 @@ func (c *client) updateTableName(table string) *client {
 	c.InstagramAccountID = field.NewString(table, "instagram_account_id")
 	c.InstagramAccessToken = field.NewString(table, "instagram_access_token")
 	c.InstagramTokenExpiresAt = field.NewTime(table, "instagram_token_expires_at")
-	c.TikTokOpenID = field.NewString(table, "tiktok_open_id")
-	c.TikTokAccessToken = field.NewString(table, "tiktok_access_token")
-	c.TikTokTokenExpiresAt = field.NewTime(table, "tiktok_token_expires_at")
-	c.TikTokExpiryNotifiedAt = field.NewTime(table, "tiktok_expiry_notified_at")
-	c.TikTokRefreshToken = field.NewString(table, "tiktok_refresh_token")
-	c.TikTokRefreshTokenExpiresAt = field.NewTime(table, "tiktok_refresh_token_expires_at")
+	c.TiktokOpenID = field.NewString(table, "tiktok_open_id")
+	c.TiktokAccessToken = field.NewString(table, "tiktok_access_token")
+	c.TiktokTokenExpiresAt = field.NewTime(table, "tiktok_token_expires_at")
+	c.TiktokRefreshToken = field.NewString(table, "tiktok_refresh_token")
+	c.TiktokRefreshTokenExpiresAt = field.NewTime(table, "tiktok_refresh_token_expires_at")
+	c.TiktokExpiryNotifiedAt = field.NewTime(table, "tiktok_expiry_notified_at")
 
 	c.fillFieldMap()
 
@@ -135,7 +136,7 @@ func (c *client) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (c *client) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 17)
+	c.fieldMap = make(map[string]field.Expr, 20)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["user_id"] = c.UserID
 	c.fieldMap["name"] = c.Name
@@ -150,12 +151,12 @@ func (c *client) fillFieldMap() {
 	c.fieldMap["instagram_account_id"] = c.InstagramAccountID
 	c.fieldMap["instagram_access_token"] = c.InstagramAccessToken
 	c.fieldMap["instagram_token_expires_at"] = c.InstagramTokenExpiresAt
-	c.fieldMap["tiktok_open_id"] = c.TikTokOpenID
-	c.fieldMap["tiktok_access_token"] = c.TikTokAccessToken
-	c.fieldMap["tiktok_token_expires_at"] = c.TikTokTokenExpiresAt
-	c.fieldMap["tiktok_expiry_notified_at"] = c.TikTokExpiryNotifiedAt
-	c.fieldMap["tiktok_refresh_token"] = c.TikTokRefreshToken
-	c.fieldMap["tiktok_refresh_token_expires_at"] = c.TikTokRefreshTokenExpiresAt
+	c.fieldMap["tiktok_open_id"] = c.TiktokOpenID
+	c.fieldMap["tiktok_access_token"] = c.TiktokAccessToken
+	c.fieldMap["tiktok_token_expires_at"] = c.TiktokTokenExpiresAt
+	c.fieldMap["tiktok_refresh_token"] = c.TiktokRefreshToken
+	c.fieldMap["tiktok_refresh_token_expires_at"] = c.TiktokRefreshTokenExpiresAt
+	c.fieldMap["tiktok_expiry_notified_at"] = c.TiktokExpiryNotifiedAt
 }
 
 func (c client) clone(db *gorm.DB) client {

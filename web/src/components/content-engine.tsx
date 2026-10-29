@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Flame, ImagePlus, Lightbulb, LoaderCircle, Sparkles, X, Zap } from "lucide-react";
 import { BulkPlanProgress } from "@/components/bulk-plan-progress";
 import { EmptyState } from "@/components/empty-state";
@@ -10,27 +10,24 @@ import { CostEstimate, TextModelPicker, useImageEstimate, useTextModel } from "@
 import { MessageComposer } from "@/components/message-composer";
 import { VariationCard } from "@/components/variation-card";
 import { useClient } from "@/contexts/client-context";
+import {
+  useContentEngine,
+  type EngineMode,
+  type RoastImageState,
+} from "@/contexts/content-engine-context";
 import { useI18n } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
 import { formatUsd } from "@/hooks/use-pricing";
 import { useMe, notifyMeChanged } from "@/hooks/use-me";
 import { apiFetch, ApiError } from "@/lib/api";
 import { cn, createId } from "@/lib/utils";
-import type { BulkPlanJob, BulkPlanStartResponse, ContentSession, ContentSessionsResponse, PostIdeasResponse, PostVariation, RoastResponse } from "@/types/api";
-
-type Mode = "ideas" | "newsjack" | "roast" | "month";
-type TurnStatus = "loading" | "ready" | "error";
-
-type IdeasTurn = { id: string; kind: "ideas" | "newsjack"; topic: string; status: TurnStatus; variations: PostVariation[]; sessionId?: number; error?: string };
-type RoastTurn = { id: string; kind: "roast"; text: string; imageDataUrl?: string; status: TurnStatus; critique?: string; cost?: number; error?: string };
-type MonthTurn = { id: string; kind: "month"; theme: string; count: number; status: TurnStatus; jobId?: string; total?: number; error?: string };
-type ConversationTurn = IdeasTurn | RoastTurn | MonthTurn;
+import type { BulkPlanJob, BulkPlanStartResponse, PostIdeasResponse, RoastResponse } from "@/types/api";
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MONTH_COUNTS = [10, 11, 12, 13, 14, 15];
 const JOB_STORAGE_PREFIX = "smm.bulkplan.job.";
 
-const MODES: { key: Mode; icon: typeof Lightbulb }[] = [
+const MODES: { key: EngineMode; icon: typeof Lightbulb }[] = [
   { key: "ideas", icon: Lightbulb },
   { key: "newsjack", icon: Zap },
   { key: "roast", icon: Flame },
@@ -46,24 +43,37 @@ function readFileAsDataUrl(file: File) {
   });
 }
 
+/** Rebuilds a File from a persisted data URL so a restored roast image can be submitted again. */
+async function dataUrlToFile(dataUrl: string, name: string) {
+  const response = await fetch(dataUrl);
+  const blob = await response.blob();
+  return new File([blob], name, { type: blob.type || "image/png" });
+}
+
 export function ContentEngine() {
   const { activeClient } = useClient();
   const { notify } = useToast();
   const { t, language: uiLanguage } = useI18n();
-  const [mode, setMode] = useState<Mode>("ideas");
-  const [prompt, setPrompt] = useState("");
-  const [history, setHistory] = useState<ConversationTurn[]>([]);
+  const { state, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthWithImages, appendTurn, updateTurn } =
+    useContentEngine();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [roastImage, setRoastImage] = useState<{ file: File; dataUrl: string } | null>(null);
-  const [monthTheme, setMonthTheme] = useState("");
-  const [monthCount, setMonthCount] = useState(12);
-  const [monthWithImages, setMonthWithImages] = useState(true);
   const [modalItem, setModalItem] = useState<MediaModalItem | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textModel = useTextModel();
   const imageEstimate = useImageEstimate();
   const { me } = useMe();
+
+  const mode = state?.mode ?? "ideas";
+  const prompt = state?.prompt ?? "";
+  const roastImage = state?.roastImage ?? null;
+  const monthTheme = state?.monthTheme ?? "";
+  const monthCount = state?.monthCount ?? 12;
+  const monthWithImages = state?.monthWithImages ?? true;
+  const turns = useMemo(() => state?.turns ?? [], [state?.turns]);
+  // Task 3.1: the workspace is tabbed — each tab only renders its own feed.
+  const visibleTurns = turns.filter((turn) => turn.kind === mode);
+
   const balance = me?.credit_balance_usd;
   const textInsufficient = balance != null && textModel.estimate != null && textModel.estimate > balance;
   const monthEstimate =
@@ -81,7 +91,7 @@ export function ContentEngine() {
     }
 
     element.scrollTop = element.scrollHeight;
-  }, [history]);
+  }, [visibleTurns]);
 
   // Resume a one-click-month job that was still running when the page was left.
   useEffect(() => {
@@ -92,58 +102,11 @@ export function ContentEngine() {
     if (!stored) {
       return;
     }
-    setHistory((current) =>
-      current.some((turn) => turn.kind === "month" && turn.jobId === stored)
-        ? current
-        : [...current, { id: createId("turn"), kind: "month", theme: "", count: 0, status: "ready", jobId: stored }],
-    );
-  }, [clientId]);
-
-  // Restore the requested session (?session=ID, from the history page) or,
-  // failing that, the latest unfinished one so a reload loses nothing. A
-  // failed fetch just leaves the chat empty so the user can start fresh.
-  useEffect(() => {
-    if (!clientId) {
+    if (turns.some((turn) => turn.kind === "month" && turn.jobId === stored)) {
       return;
     }
-    const requested = Number(new URLSearchParams(window.location.search).get("session")) || 0;
-    let cancelled = false;
-    apiFetch<ContentSessionsResponse>(`/clients/${clientId}/content-sessions?limit=${requested ? 100 : 1}`)
-      .then((response) => {
-        if (cancelled) {
-          return;
-        }
-        const sessions = response?.sessions ?? [];
-        const session: ContentSession | undefined = requested
-          ? sessions.find((item) => item.id === requested)
-          : sessions.find((item) => item.status === "active");
-        if (!session || !session.variations?.length) {
-          return;
-        }
-        const turn: IdeasTurn = {
-          id: createId("turn"),
-          kind: session.kind === "newsjack" ? "newsjack" : "ideas",
-          topic: session.topic,
-          status: "ready",
-          variations: session.variations,
-          sessionId: session.id,
-        };
-        setHistory((current) =>
-          current.some((item) => item.kind !== "month" && item.kind !== "roast" && item.sessionId === session.id) ||
-          current.some((item) => item.kind === "ideas" || item.kind === "newsjack")
-            ? current
-            : [turn, ...current],
-        );
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [clientId]);
-
-  const updateTurn = useCallback((turnId: string, patch: Partial<ConversationTurn>) => {
-    setHistory((current) => current.map((turn) => (turn.id === turnId ? ({ ...turn, ...patch } as ConversationTurn) : turn)));
-  }, []);
+    appendTurn(clientId, { id: createId("turn"), kind: "month", theme: "", count: 0, status: "ready", jobId: stored });
+  }, [appendTurn, clientId, turns]);
 
   const fetchIdeas = async (kind: "ideas" | "newsjack", topic: string) => {
     const path = kind === "newsjack" ? "/llm/newsjack-ideas" : "/llm/post-ideas";
@@ -159,41 +122,47 @@ export function ContentEngine() {
   };
 
   const requestIdeas = async (kind: "ideas" | "newsjack", topic: string) => {
+    if (!clientId) {
+      return;
+    }
     const turnId = createId("turn");
-    setHistory((current) => [...current, { id: turnId, kind, topic, status: "loading", variations: [] }]);
+    appendTurn(clientId, { id: turnId, kind, topic, status: "loading", variations: [] });
     setIsSubmitting(true);
     try {
       const { variations, sessionId } = await fetchIdeas(kind, topic);
-      updateTurn(turnId, { status: "ready", variations, sessionId });
+      updateTurn(clientId, turnId, { status: "ready", variations, sessionId });
       notifyMeChanged();
       notify(t(kind === "newsjack" ? "engine.newsjackReady" : "engine.ideasReady"), "success");
     } catch (caughtError) {
       const message = caughtError instanceof ApiError ? caughtError.message : t("engine.ideasFailed");
-      updateTurn(turnId, { status: "error", error: message });
+      updateTurn(clientId, turnId, { status: "error", error: message });
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const regenerateTurn = async (turnId: string) => {
-    const turn = history.find((item) => item.id === turnId);
+    if (!clientId) {
+      return;
+    }
+    const turn = turns.find((item) => item.id === turnId);
     if (!turn || (turn.kind !== "ideas" && turn.kind !== "newsjack")) {
       return;
     }
-    updateTurn(turnId, { status: "loading", error: undefined });
+    updateTurn(clientId, turnId, { status: "loading", error: undefined });
     try {
       const { variations, sessionId } = await fetchIdeas(turn.kind, turn.topic);
-      updateTurn(turnId, { status: "ready", variations, sessionId });
+      updateTurn(clientId, turnId, { status: "ready", variations, sessionId });
       notifyMeChanged();
       notify(t("engine.regenerated"), "success");
     } catch (caughtError) {
       const message = caughtError instanceof ApiError ? caughtError.message : t("engine.regenerateFailed");
-      updateTurn(turnId, { status: "error", error: message });
+      updateTurn(clientId, turnId, { status: "error", error: message });
     }
   };
 
   const requestRoast = async () => {
-    if (!activeClient) {
+    if (!activeClient || !clientId) {
       return;
     }
     const text = prompt.trim();
@@ -203,7 +172,7 @@ export function ContentEngine() {
       return;
     }
     const turnId = createId("turn");
-    setHistory((current) => [...current, { id: turnId, kind: "roast", text, imageDataUrl: image?.dataUrl, status: "loading" }]);
+    appendTurn(clientId, { id: turnId, kind: "roast", text, imageDataUrl: image?.dataUrl, status: "loading" });
     setPrompt("");
     setRoastImage(null);
     setIsSubmitting(true);
@@ -219,25 +188,32 @@ export function ContentEngine() {
         form.append("model", textModel.provider);
       }
       if (image) {
-        form.append("image", image.file, image.file.name);
+        // Reconstruct the File when only the persisted data URL survived.
+        const file = image.file ?? (await dataUrlToFile(image.dataUrl, image.name));
+        form.append("image", file, image.name);
       }
       const response = await apiFetch<RoastResponse>("/llm/roast", { method: "POST", body: form });
-      updateTurn(turnId, { status: "ready", critique: response?.critique ?? "", cost: response?.cost_usd });
+      updateTurn(clientId, turnId, {
+        status: "ready",
+        critique: response?.critique ?? "",
+        cost: response?.cost_usd,
+        sessionId: response?.session_id,
+      });
       notifyMeChanged();
     } catch (caughtError) {
-      updateTurn(turnId, { status: "error", error: caughtError instanceof ApiError ? caughtError.message : t("roast.failed") });
+      updateTurn(clientId, turnId, { status: "error", error: caughtError instanceof ApiError ? caughtError.message : t("roast.failed") });
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const requestMonth = async () => {
-    if (!activeClient || monthInsufficient) {
+    if (!activeClient || !clientId || monthInsufficient) {
       return;
     }
     const theme = monthTheme.trim();
     const turnId = createId("turn");
-    setHistory((current) => [...current, { id: turnId, kind: "month", theme, count: monthCount, status: "loading" }]);
+    appendTurn(clientId, { id: turnId, kind: "month", theme, count: monthCount, status: "loading" });
     setIsSubmitting(true);
     try {
       const response = await apiFetch<BulkPlanStartResponse>("/posts/bulk-plan", {
@@ -255,11 +231,11 @@ export function ContentEngine() {
         throw new Error("missing job id");
       }
       window.localStorage.setItem(`${JOB_STORAGE_PREFIX}${activeClient.id}`, response.job_id);
-      updateTurn(turnId, { status: "ready", jobId: response.job_id, total: response.total });
+      updateTurn(clientId, turnId, { status: "ready", jobId: response.job_id, total: response.total });
       setMonthTheme("");
       notify(t("month.started"), "success");
     } catch (caughtError) {
-      updateTurn(turnId, { status: "error", error: caughtError instanceof ApiError ? caughtError.message : t("month.startFailed") });
+      updateTurn(clientId, turnId, { status: "error", error: caughtError instanceof ApiError ? caughtError.message : t("month.startFailed") });
     } finally {
       setIsSubmitting(false);
     }
@@ -305,7 +281,7 @@ export function ContentEngine() {
       return;
     }
     try {
-      setRoastImage({ file, dataUrl: await readFileAsDataUrl(file) });
+      setRoastImage({ file, dataUrl: await readFileAsDataUrl(file), name: file.name } satisfies RoastImageState);
     } catch {
       notify(t("roast.readFailed"), "error");
     }
@@ -355,7 +331,7 @@ export function ContentEngine() {
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1 sm:space-y-6">
-        {history.length === 0 ? (
+        {visibleTurns.length === 0 ? (
           <div className="rounded-[var(--radius)] border border-border bg-sidebar p-4 text-sm text-foreground/70 sm:p-6">
             <div className="flex items-center gap-3 text-foreground">
               <Sparkles className="h-5 w-5 text-[var(--accent)]" />
@@ -365,7 +341,7 @@ export function ContentEngine() {
           </div>
         ) : null}
 
-        {history.map((turn) => (
+        {visibleTurns.map((turn) => (
           <div key={turn.id} className="space-y-3 sm:space-y-4">
             {turn.kind === "ideas" || turn.kind === "newsjack" ? (
               <>
@@ -396,6 +372,23 @@ export function ContentEngine() {
                         />
                       ))
                     : null}
+                  {turn.status === "ready" && turn.alternates?.length ? (
+                    <details className="rounded-[var(--radius-control)] border border-border bg-background px-3 py-2">
+                      <summary className="cursor-pointer text-xs font-medium text-foreground/70">
+                        {t("engine.previousVersions")} ({turn.alternates.length})
+                      </summary>
+                      <div className="mt-2 space-y-2">
+                        {turn.alternates.map((alternate, index) => (
+                          <p
+                            key={`${turn.id}-alt-${index}`}
+                            className="line-clamp-3 whitespace-pre-wrap border-t border-border pt-2 text-sm text-foreground/60"
+                          >
+                            {alternate.caption || alternate.caption_instagram || t("history.noPreview")}
+                          </p>
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
                 </div>
               </>
             ) : null}
@@ -552,7 +545,7 @@ export function ContentEngine() {
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <span className="min-w-0 truncate text-xs text-foreground/60">{roastImage.file.name}</span>
+                  <span className="min-w-0 truncate text-xs text-foreground/60">{roastImage.name}</span>
                 </div>
               ) : null
             }

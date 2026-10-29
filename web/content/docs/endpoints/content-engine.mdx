@@ -32,12 +32,43 @@ Every generation endpoint checks your credit against the estimated, markup-appli
 
 ## 🔥 Roast my draft
 
-`POST /api/v1/llm/roast` → `{ critique, cost_usd? }`. The AI plays the client's target audience and gives harsh, constructive feedback.
+`POST /api/v1/llm/roast` → `{ critique, cost_usd?, session_id? }`. The AI plays the client's target audience and gives harsh, constructive feedback.
 
 - JSON: `{ client_id, draft_text?, image_base64?, language?, model? }`
 - `multipart/form-data`: `client_id`, `draft_text`, `language`, `model` and an `image` file
 
-Send at least one of text or image. Images must be PNG, JPEG, WebP or GIF, at most 10 MB (`413`). Text is capped at 6000 characters.
+Send at least one of text or image. Images must be PNG, JPEG, WebP or GIF, at most 10 MB (`413`). Text is capped at 6000 characters. Each roast is persisted as a `kind: "roast"` content session (`session_id`) so the critique and draft input survive reloads and client switches.
+
+## Content sessions
+
+`GET /api/v1/clients/{id}/content-sessions?kind=&limit=&offset=` → `{ sessions, total, limit, offset }`, newest first. Every post-ideas, newsjack and roast run is persisted as a session:
+
+```ts title="ContentSession"
+{
+  id: number;
+  client_id: number;
+  kind: "post_ideas" | "newsjack" | "roast" | "bulk_plan" | "standalone_media";
+  topic: string;          // topic, trend input or draft copy
+  instructions: string;   // latest modification instructions
+  language: string;
+  status: "active" | "completed";
+  variations: PostVariation[];
+  metadata: {
+    // roast sessions
+    critique?: string;
+    draft_text?: string;
+    image_data_url?: string;   // only when the image is ≤ 256 KB
+    image_attached?: boolean;
+    cost_usd?: number;
+    // post_modify history (newest last, max 20)
+    alternates?: PostVariation[];
+  };
+  created_at: string;
+  updated_at: string;
+}
+```
+
+`kind` restricts the result to one flow; `limit` defaults to 20 (max 100). `status` becomes `completed` once a variation is saved as a post draft.
 
 ## 🗓 One-click month
 

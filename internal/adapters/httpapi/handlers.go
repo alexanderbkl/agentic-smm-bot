@@ -567,13 +567,15 @@ func statusForPublishErr(err error) int {
 }
 
 // handleListContentSessions returns a page of the client's persisted
-// Content Engine sessions, newest first. limit defaults to 20 (max 100).
+// Content Engine sessions, newest first. limit defaults to 20 (max 100);
+// an optional kind query parameter restricts the result to one flow.
 func (s *Server) handleListContentSessions(w http.ResponseWriter, r *http.Request, userID int64) {
 	id, err := pathID(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid client id")
 		return
 	}
+	kind := r.URL.Query().Get("kind")
 	limit, err := optionalNonNegativeInt(r, "limit")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid limit")
@@ -584,7 +586,7 @@ func (s *Server) handleListContentSessions(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid offset")
 		return
 	}
-	sessions, total, err := s.webUseCase.ListContentSessions(r.Context(), userID, id, limit, offset)
+	sessions, total, err := s.webUseCase.ListContentSessions(r.Context(), userID, id, kind, limit, offset)
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return

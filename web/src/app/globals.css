@@ -186,3 +186,69 @@ video {
 html.dark .docs-prose pre span {
   color: var(--shiki-dark);
 }
+
+/* ---------- Tutorial: screenshot-ready stage ---------- */
+/* The stage always renders the app's dark theme (independent of the user's
+   theme) on a soft neutral backdrop, so every recording looks identical. */
+.tutorial-stage {
+  --bg: #212121;
+  --sidebar-bg: #171717;
+  --text: #ececec;
+  --border-color: #2f2f2f;
+  --input-bg: #2f2f2f;
+  --accent: #10a37f;
+  --accent-hover: #1a7f64;
+  --destructive: #ef4444;
+  background: #eceef1;
+  color-scheme: dark;
+}
+
+/* Pulsing ring that directs the viewer's eye to the active control. */
+.tutorial-focus {
+  animation: tutorial-focus-pulse 2.2s ease-in-out infinite;
+}
+@keyframes tutorial-focus-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 10px 2px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 0 14px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+
+.tutorial-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.tutorial-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.tutorial-fade {
+  animation: tutorial-fade 280ms ease-out both;
+}
+@keyframes tutorial-fade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-focus {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .tutorial-fade {
+    animation: none;
+  }
+}

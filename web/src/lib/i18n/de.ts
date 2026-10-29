@@ -16,6 +16,7 @@ export const de: Dict = {
   "history.title": "Generierte Inhalte",
   "history.subtitle": "Frühere Content-Engine-Sitzungen für {name}",
   "history.empty": "Noch keine generierten Inhalte. Generiere Ideen, dann erscheinen sie hier.",
+  "history.openEngine": "Content Engine öffnen",
   "history.loadFailed": "Generierte Inhalte konnten nicht geladen werden.",
   "history.retry": "Erneut versuchen",
   "history.resume": "Fortsetzen",

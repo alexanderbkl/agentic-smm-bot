@@ -14,6 +14,7 @@ export const en = {
   "history.title": "Generated content",
   "history.subtitle": "Past Content Engine sessions for {name}",
   "history.empty": "No generated content yet. Generate some ideas and they will show up here.",
+  "history.openEngine": "Open Content Engine",
   "history.loadFailed": "Could not load your generated content.",
   "history.retry": "Retry",
   "history.resume": "Resume",

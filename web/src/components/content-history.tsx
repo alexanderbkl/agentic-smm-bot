@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Flame, Lightbulb, LoaderCircle, Play, Zap } from "lucide-react";
+import { CheckCircle2, Flame, Lightbulb, LoaderCircle, Play, Sparkles, Zap } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { useClient } from "@/contexts/client-context";
 import { useI18n } from "@/contexts/i18n-context";
@@ -77,7 +77,16 @@ export function ContentHistory() {
       ) : null}
 
       {!error && !isLoading && sessions.length === 0 ? (
-        <p className="rounded-[var(--radius)] border border-border bg-sidebar p-6 text-sm text-foreground/70">{t("history.empty")}</p>
+        <div className="flex flex-col items-start gap-4 rounded-[var(--radius)] border border-border bg-sidebar p-6">
+          <p className="text-sm text-foreground/70">{t("history.empty")}</p>
+          <button
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
+            onClick={() => router.push("/")}
+            type="button"
+          >
+            <Sparkles className="h-4 w-4" /> {t("history.openEngine")}
+          </button>
+        </div>
       ) : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

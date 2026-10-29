@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"gorm.io/gen"
+
 )
 
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
@@ -23,10 +24,17 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		GeneratedImage:       newGeneratedImage(db, opts...),
 		GeneratedVideo:       newGeneratedVideo(db, opts...),
 		PostDraft:            newPostDraft(db, opts...),
+		PricingMarkup:        newPricingMarkup(db, opts...),
+		ReferralEarning:      newReferralEarning(db, opts...),
 		SchemaMigration:      newSchemaMigration(db, opts...),
+		StarPayment:          newStarPayment(db, opts...),
+		SupportRequest:       newSupportRequest(db, opts...),
+		UsageEvent:           newUsageEvent(db, opts...),
 		User:                 newUser(db, opts...),
 		UserMessage:          newUserMessage(db, opts...),
 		WebLoginToken:        newWebLoginToken(db, opts...),
+		WithdrawalMessage:    newWithdrawalMessage(db, opts...),
+		WithdrawalRequest:    newWithdrawalRequest(db, opts...),
 	}
 }
 
@@ -40,10 +48,17 @@ type Query struct {
 	GeneratedImage       generatedImage
 	GeneratedVideo       generatedVideo
 	PostDraft            postDraft
+	PricingMarkup        pricingMarkup
+	ReferralEarning      referralEarning
 	SchemaMigration      schemaMigration
+	StarPayment          starPayment
+	SupportRequest       supportRequest
+	UsageEvent           usageEvent
 	User                 user
 	UserMessage          userMessage
 	WebLoginToken        webLoginToken
+	WithdrawalMessage    withdrawalMessage
+	WithdrawalRequest    withdrawalRequest
 }
 
 func (q *Query) Available() bool { return q.db != nil }
@@ -60,10 +75,17 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		GeneratedImage:       q.GeneratedImage.clone(db),
 		GeneratedVideo:       q.GeneratedVideo.clone(db),
 		PostDraft:            q.PostDraft.clone(db),
+		PricingMarkup:        q.PricingMarkup.clone(db),
+		ReferralEarning:      q.ReferralEarning.clone(db),
 		SchemaMigration:      q.SchemaMigration.clone(db),
+		StarPayment:          q.StarPayment.clone(db),
+		SupportRequest:       q.SupportRequest.clone(db),
+		UsageEvent:           q.UsageEvent.clone(db),
 		User:                 q.User.clone(db),
 		UserMessage:          q.UserMessage.clone(db),
 		WebLoginToken:        q.WebLoginToken.clone(db),
+		WithdrawalMessage:    q.WithdrawalMessage.clone(db),
+		WithdrawalRequest:    q.WithdrawalRequest.clone(db),
 	}
 }
 
@@ -85,10 +107,17 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		GeneratedImage:       q.GeneratedImage.replaceDB(db),
 		GeneratedVideo:       q.GeneratedVideo.replaceDB(db),
 		PostDraft:            q.PostDraft.replaceDB(db),
+		PricingMarkup:        q.PricingMarkup.replaceDB(db),
+		ReferralEarning:      q.ReferralEarning.replaceDB(db),
 		SchemaMigration:      q.SchemaMigration.replaceDB(db),
+		StarPayment:          q.StarPayment.replaceDB(db),
+		SupportRequest:       q.SupportRequest.replaceDB(db),
+		UsageEvent:           q.UsageEvent.replaceDB(db),
 		User:                 q.User.replaceDB(db),
 		UserMessage:          q.UserMessage.replaceDB(db),
 		WebLoginToken:        q.WebLoginToken.replaceDB(db),
+		WithdrawalMessage:    q.WithdrawalMessage.replaceDB(db),
+		WithdrawalRequest:    q.WithdrawalRequest.replaceDB(db),
 	}
 }
 
@@ -100,10 +129,17 @@ type queryCtx struct {
 	GeneratedImage       *generatedImageDo
 	GeneratedVideo       *generatedVideoDo
 	PostDraft            *postDraftDo
+	PricingMarkup        *pricingMarkupDo
+	ReferralEarning      *referralEarningDo
 	SchemaMigration      *schemaMigrationDo
+	StarPayment          *starPaymentDo
+	SupportRequest       *supportRequestDo
+	UsageEvent           *usageEventDo
 	User                 *userDo
 	UserMessage          *userMessageDo
 	WebLoginToken        *webLoginTokenDo
+	WithdrawalMessage    *withdrawalMessageDo
+	WithdrawalRequest    *withdrawalRequestDo
 }
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
@@ -115,10 +151,17 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		GeneratedImage:       q.GeneratedImage.WithContext(ctx),
 		GeneratedVideo:       q.GeneratedVideo.WithContext(ctx),
 		PostDraft:            q.PostDraft.WithContext(ctx),
+		PricingMarkup:        q.PricingMarkup.WithContext(ctx),
+		ReferralEarning:      q.ReferralEarning.WithContext(ctx),
 		SchemaMigration:      q.SchemaMigration.WithContext(ctx),
+		StarPayment:          q.StarPayment.WithContext(ctx),
+		SupportRequest:       q.SupportRequest.WithContext(ctx),
+		UsageEvent:           q.UsageEvent.WithContext(ctx),
 		User:                 q.User.WithContext(ctx),
 		UserMessage:          q.UserMessage.WithContext(ctx),
 		WebLoginToken:        q.WebLoginToken.WithContext(ctx),
+		WithdrawalMessage:    q.WithdrawalMessage.WithContext(ctx),
+		WithdrawalRequest:    q.WithdrawalRequest.WithContext(ctx),
 	}
 }
 

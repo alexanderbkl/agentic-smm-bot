@@ -24,6 +24,7 @@ type ContentEngineSession struct {
 	Status       string    `gorm:"column:status;not null;default:active" json:"status"`
 	CreatedAt    time.Time `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt    time.Time `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	Metadata     string    `gorm:"column:metadata;not null;default:{}" json:"metadata"`
 }
 
 // TableName ContentEngineSession's table name

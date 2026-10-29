@@ -146,6 +146,7 @@ export type SettingsOptions = {
 export type RoastResponse = {
   critique: string;
   cost_usd?: number;
+  session_id?: number;
 };
 
 export type BulkPlanStartResponse = {
@@ -272,15 +273,31 @@ export type CreatedApiToken = ApiToken & {
   raw_token: string;
 };
 
+export type ContentSessionKind = "post_ideas" | "newsjack" | "roast" | "bulk_plan" | "standalone_media";
+
+export type ContentSessionMetadata = {
+  // roast sessions
+  critique?: string;
+  draft_text?: string;
+  image_data_url?: string;
+  image_attached?: boolean;
+  image_bytes?: number;
+  cost_usd?: number;
+  // post_modify history (newest last, max 20)
+  alternates?: PostVariation[];
+  [key: string]: unknown;
+};
+
 export type ContentSession = {
   id: number;
   client_id: number;
-  kind: "post_ideas" | "newsjack";
+  kind: ContentSessionKind;
   topic: string;
   instructions: string;
   language: string;
   status: "active" | "completed";
   variations: PostVariation[];
+  metadata: ContentSessionMetadata;
   created_at: string;
   updated_at: string;
 };

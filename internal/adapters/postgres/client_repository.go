@@ -130,17 +130,17 @@ func (r *ClientRepository) UpdateInstagramCredentials(ctx context.Context, id in
 func (r *ClientRepository) UpdateTikTokCredentials(ctx context.Context, id int64, openID string, accessToken string, expiresAt *time.Time) error {
 	c := r.q.Client
 	assigns := []field.AssignExpr{
-		c.TikTokOpenID.Value(openID),
-		c.TikTokAccessToken.Value(accessToken),
+		c.TiktokOpenID.Value(openID),
+		c.TiktokAccessToken.Value(accessToken),
 		// Manually entered credentials have no refresh token; clear any
 		// previous OAuth one so it can't overwrite the new credentials.
-		c.TikTokRefreshToken.Null(),
-		c.TikTokRefreshTokenExpiresAt.Null(),
+		c.TiktokRefreshToken.Null(),
+		c.TiktokRefreshTokenExpiresAt.Null(),
 	}
 	if expiresAt != nil {
-		assigns = append(assigns, c.TikTokTokenExpiresAt.Value(*expiresAt))
+		assigns = append(assigns, c.TiktokTokenExpiresAt.Value(*expiresAt))
 	} else {
-		assigns = append(assigns, c.TikTokTokenExpiresAt.Null())
+		assigns = append(assigns, c.TiktokTokenExpiresAt.Null())
 	}
 
 	result, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(assigns...)
@@ -161,12 +161,12 @@ func (r *ClientRepository) UpdateTikTokCredentials(ctx context.Context, id int64
 func (r *ClientRepository) UpdateTikTokOAuthTokens(ctx context.Context, id int64, tokens domain.TikTokTokens) error {
 	c := r.q.Client
 	assigns := []field.AssignExpr{
-		c.TikTokOpenID.Value(tokens.OpenID),
-		c.TikTokAccessToken.Value(tokens.AccessToken),
-		c.TikTokTokenExpiresAt.Value(tokens.AccessTokenExpiresAt),
-		c.TikTokRefreshToken.Value(tokens.RefreshToken),
-		c.TikTokRefreshTokenExpiresAt.Value(tokens.RefreshTokenExpiresAt),
-		c.TikTokExpiryNotifiedAt.Null(),
+		c.TiktokOpenID.Value(tokens.OpenID),
+		c.TiktokAccessToken.Value(tokens.AccessToken),
+		c.TiktokTokenExpiresAt.Value(tokens.AccessTokenExpiresAt),
+		c.TiktokRefreshToken.Value(tokens.RefreshToken),
+		c.TiktokRefreshTokenExpiresAt.Value(tokens.RefreshTokenExpiresAt),
+		c.TiktokExpiryNotifiedAt.Null(),
 	}
 
 	result, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(assigns...)
@@ -186,7 +186,7 @@ func (r *ClientRepository) UpdateTikTokOAuthTokens(ctx context.Context, id int64
 func (r *ClientRepository) ListTikTokRefreshExpiring(ctx context.Context, before time.Time) ([]domain.Client, error) {
 	c := r.q.Client
 	rows, err := c.WithContext(ctx).
-		Where(c.TikTokRefreshToken.IsNotNull(), c.TikTokRefreshTokenExpiresAt.Lte(before), c.TikTokExpiryNotifiedAt.IsNull()).
+		Where(c.TiktokRefreshToken.IsNotNull(), c.TiktokRefreshTokenExpiresAt.Lte(before), c.TiktokExpiryNotifiedAt.IsNull()).
 		Find()
 	if err != nil {
 		return nil, fmt.Errorf("list tiktok refresh expiring clients: %w", err)
@@ -202,7 +202,7 @@ func (r *ClientRepository) ListTikTokRefreshExpiring(ctx context.Context, before
 // client's TikTok refresh token expiry.
 func (r *ClientRepository) MarkTikTokExpiryNotified(ctx context.Context, id int64, at time.Time) error {
 	c := r.q.Client
-	_, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(c.TikTokExpiryNotifiedAt.Value(at))
+	_, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(c.TiktokExpiryNotifiedAt.Value(at))
 	if err != nil {
 		return fmt.Errorf("mark tiktok expiry notified: %w", err)
 	}
@@ -222,11 +222,11 @@ func toDomainClient(m *model.Client) *domain.Client {
 		InstagramAccountID:          m.InstagramAccountID,
 		InstagramAccessToken:        m.InstagramAccessToken,
 		InstagramTokenExpiresAt:     m.InstagramTokenExpiresAt,
-		TikTokOpenID:                m.TikTokOpenID,
-		TikTokAccessToken:           m.TikTokAccessToken,
-		TikTokTokenExpiresAt:        m.TikTokTokenExpiresAt,
-		TikTokRefreshToken:          m.TikTokRefreshToken,
-		TikTokRefreshTokenExpiresAt: m.TikTokRefreshTokenExpiresAt,
+		TikTokOpenID:                m.TiktokOpenID,
+		TikTokAccessToken:           m.TiktokAccessToken,
+		TikTokTokenExpiresAt:        m.TiktokTokenExpiresAt,
+		TikTokRefreshToken:          m.TiktokRefreshToken,
+		TikTokRefreshTokenExpiresAt: m.TiktokRefreshTokenExpiresAt,
 		CreatedAt:                   m.CreatedAt,
 		UpdatedAt:                   m.UpdatedAt,
 	}

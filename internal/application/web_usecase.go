@@ -328,9 +328,12 @@ func (w *WebUseCase) ModifyPostIdeaInSession(ctx context.Context, userID, client
 	recordTextUsage(ctx, w.usage, userID, llmName, updated.CostUSD)
 	if session != nil {
 		variations := append([]domain.ContentSessionVariation(nil), session.Variations...)
+		previous := variations[variationIndex]
 		variations[variationIndex] = toSessionVariation(*updated)
 		if err := w.contentSessions.UpdateVariations(ctx, session.ID, strings.TrimSpace(instructions), variations); err != nil {
 			log.Printf("web: update content session %d: %v", session.ID, err)
+		} else {
+			w.appendSessionAlternate(ctx, session, previous)
 		}
 	}
 	return updated, nil

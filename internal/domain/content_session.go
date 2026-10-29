@@ -7,9 +7,15 @@ import (
 
 const (
 	// ContentSessionKindPostIdeas and ContentSessionKindNewsjack record
-	// which Content Engine flow produced a session.
-	ContentSessionKindPostIdeas = "post_ideas"
-	ContentSessionKindNewsjack  = "newsjack"
+	// which Content Engine flow produced a session. Roast persists
+	// "Roast My Draft" critiques; BulkPlan and StandaloneMedia are valid
+	// kinds reserved for those flows (bulk plans still run as in-memory
+	// jobs today, see the web bulk planner).
+	ContentSessionKindPostIdeas       = "post_ideas"
+	ContentSessionKindNewsjack        = "newsjack"
+	ContentSessionKindRoast           = "roast"
+	ContentSessionKindBulkPlan        = "bulk_plan"
+	ContentSessionKindStandaloneMedia = "standalone_media"
 
 	// ContentSessionStatusActive marks a session whose variations have not
 	// been turned into a post draft yet; ContentSessionStatusCompleted
@@ -40,14 +46,20 @@ type ContentSession struct {
 	ClientID int64
 	UserID   int64
 	Kind     string
-	// Topic is the user topic (post ideas) or trend input (newsjack).
+	// Topic is the user topic (post ideas), trend input (newsjack) or the
+	// draft copy (roast).
 	Topic string
 	// Instructions holds the latest modify instructions applied.
 	Instructions string
 	Language     string
 	SystemPrompt string
 	Variations   []ContentSessionVariation
-	Status       string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// Metadata holds per-kind payloads that do not fit the variations
+	// array: for roast sessions the critique and draft input (text and/or
+	// image data URL), plus an "alternates" history of variants replaced
+	// by post_modify/regenerate so iterative edits survive reloads.
+	Metadata  map[string]any
+	Status    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }

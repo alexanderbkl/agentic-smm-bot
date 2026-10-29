@@ -89,16 +89,23 @@ const schemas = {
     {
       id: int(),
       client_id: int(),
-      kind: str("Content Engine flow that produced the session", { enum: ["post_ideas", "newsjack"] }),
-      topic: str("Topic or trend input"),
+      kind: str("Content Engine flow that produced the session", {
+        enum: ["post_ideas", "newsjack", "roast", "bulk_plan", "standalone_media"],
+      }),
+      topic: str("Topic, trend input or draft copy"),
       instructions: str("Latest modification instructions, if any"),
       language: str(),
       status: str("`completed` once a variation was saved as a post draft", { enum: ["active", "completed"] }),
       variations: arr(ref("PostVariation")),
+      metadata: {
+        type: "object",
+        description:
+          "Per-kind payloads that do not fit the variations array: roast critique and draft input (critique, draft_text, image_data_url?, image_attached?, cost_usd?), plus an alternates history of variants replaced by post_modify.",
+      },
       created_at: time(),
       updated_at: time(),
     },
-    ["id", "client_id", "kind", "topic", "instructions", "language", "status", "variations", "created_at", "updated_at"],
+    ["id", "client_id", "kind", "topic", "instructions", "language", "status", "variations", "metadata", "created_at", "updated_at"],
   ),
   ContentSessionList: obj(
     { sessions: arr(ref("ContentSession")), total: int("Total sessions for the client"), limit: { type: "integer" }, offset: { type: "integer" } },
@@ -110,7 +117,7 @@ const schemas = {
     ["client_id"],
   ),
   RoastMultipart: obj({ client_id: int(), draft_text: str(), language: str(), model: str(), image: str(undefined, { format: "binary" }) }, ["client_id"]),
-  RoastResponse: obj({ critique: str(), cost_usd: num() }, ["critique"]),
+  RoastResponse: obj({ critique: str(), cost_usd: num(), session_id: int("Persisted kind=\"roast\" content session; omitted when persistence is unavailable") }, ["critique"]),
   BulkPlanRequest: obj(
     { client_id: int(), theme: str(), language: str(), count: { type: "integer", minimum: 10, maximum: 15, default: 12 }, model: str(), with_images: { type: "boolean", default: true } },
     ["client_id"],
@@ -308,9 +315,16 @@ const paths = {
     delete: op(T.clients, "deleteClient", "Delete a client", undefined, { 204: ok("Deleted"), ...OWNED }),
   },
   "/api/v1/clients/{id}/content-sessions": {
-    get: op(T.content, "listContentSessions", "List a client's content sessions", "Newest first. Each session holds the generated variations from a post-ideas or newsjack run.", { 200: ok("Sessions", ref("ContentSessionList")), ...OWNED }, {
+    get: op(T.content, "listContentSessions", "List a client's content sessions", "Newest first. Each session holds the generated variations from a post-ideas or newsjack run, or the critique metadata from a roast.", { 200: ok("Sessions", ref("ContentSessionList")), ...OWNED }, {
       parameters: [
         idParam("Client ID"),
+        {
+          name: "kind",
+          in: "query",
+          required: false,
+          description: "Restrict to one Content Engine flow: post_ideas, newsjack, roast, bulk_plan or standalone_media",
+          schema: { type: "string", enum: ["post_ideas", "newsjack", "roast", "bulk_plan", "standalone_media"] },
+        },
         { name: "limit", in: "query", required: false, description: "Page size (default 20, max 100)", schema: { type: "integer", minimum: 0, maximum: 100, default: 20 } },
         { name: "offset", in: "query", required: false, description: "Items to skip", schema: { type: "integer", minimum: 0, default: 0 } },
       ],

@@ -1,0 +1,312 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useClient } from "@/contexts/client-context";
+import { apiFetch } from "@/lib/api";
+import { createId } from "@/lib/utils";
+import type { ContentSession, ContentSessionsResponse, PostVariation } from "@/types/api";
+
+export type EngineMode = "ideas" | "newsjack" | "roast" | "month";
+export type TurnStatus = "loading" | "ready" | "error";
+
+export type IdeasTurn = {
+  id: string;
+  kind: "ideas" | "newsjack";
+  topic: string;
+  status: TurnStatus;
+  variations: PostVariation[];
+  /** Variants replaced by post_modify, newest last (from the session's metadata). */
+  alternates?: PostVariation[];
+  sessionId?: number;
+  error?: string;
+};
+
+export type RoastTurn = {
+  id: string;
+  kind: "roast";
+  text: string;
+  imageDataUrl?: string;
+  status: TurnStatus;
+  critique?: string;
+  cost?: number;
+  sessionId?: number;
+  error?: string;
+};
+
+export type MonthTurn = {
+  id: string;
+  kind: "month";
+  theme: string;
+  count: number;
+  status: TurnStatus;
+  jobId?: string;
+  total?: number;
+  error?: string;
+};
+
+export type ConversationTurn = IdeasTurn | RoastTurn | MonthTurn;
+
+export type RoastImageState = {
+  name: string;
+  dataUrl: string;
+  /** Present while the original File is in memory; absent after a restore. */
+  file?: File;
+};
+
+/**
+ * One client's Content Engine workspace: composer inputs, unsaved tool
+ * parameters and the conversation turns. Turns hydrate from the backend
+ * (GET /clients/{id}/content-sessions); only the composer/params are
+ * mirrored to localStorage.
+ */
+export type EngineClientState = {
+  mode: EngineMode;
+  prompt: string;
+  roastImage: RoastImageState | null;
+  monthTheme: string;
+  monthCount: number;
+  monthWithImages: boolean;
+  turns: ConversationTurn[];
+};
+
+type ContentEngineContextValue = {
+  /** The active client's workspace, or null while no client is selected. */
+  state: EngineClientState | null;
+  setMode: (mode: EngineMode) => void;
+  setPrompt: (value: string) => void;
+  setRoastImage: (value: RoastImageState | null) => void;
+  setMonthTheme: (value: string) => void;
+  setMonthCount: (value: number) => void;
+  setMonthWithImages: (value: boolean) => void;
+  /** Adds a turn to the slice of the client it was started for (no-op if that client is no longer active). */
+  appendTurn: (clientId: number, turn: ConversationTurn) => void;
+  /** Patches a turn in the slice of the client it was started for (no-op if that client is no longer active). */
+  updateTurn: (clientId: number, turnId: string, patch: Partial<ConversationTurn>) => void;
+  /** Whether the active client's sessions have been fetched from the backend at least once. */
+  hydrated: boolean;
+};
+
+const ContentEngineContext = createContext<ContentEngineContextValue | undefined>(undefined);
+
+const STORAGE_PREFIX = "smm.engine.";
+// Data URLs larger than this are not mirrored to localStorage (quota).
+const MAX_PERSISTED_IMAGE_DATA_URL = 1 << 20; // 1 MB
+
+const DEFAULT_STATE: Omit<EngineClientState, "turns"> = {
+  mode: "ideas",
+  prompt: "",
+  roastImage: null,
+  monthTheme: "",
+  monthCount: 12,
+  monthWithImages: true,
+};
+
+function storageKey(clientId: number) {
+  return `${STORAGE_PREFIX}${clientId}`;
+}
+
+function readStoredDraft(clientId: number): EngineClientState | null {
+  try {
+    const raw = window.localStorage.getItem(storageKey(clientId));
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<EngineClientState>;
+    return { ...DEFAULT_STATE, turns: [], ...parsed };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredDraft(clientId: number, state: EngineClientState) {
+  const roastImage =
+    state.roastImage && state.roastImage.dataUrl.length <= MAX_PERSISTED_IMAGE_DATA_URL ? state.roastImage : null;
+  const draft: Omit<EngineClientState, "turns"> = {
+    mode: state.mode,
+    prompt: state.prompt,
+    roastImage,
+    monthTheme: state.monthTheme,
+    monthCount: state.monthCount,
+    monthWithImages: state.monthWithImages,
+  };
+  try {
+    window.localStorage.setItem(storageKey(clientId), JSON.stringify(draft));
+  } catch {
+    // Quota exceeded: the backend sessions still hydrate the turns.
+  }
+}
+
+/** Maps one persisted session into its UI turns (empty for kinds without a UI yet). */
+function sessionToTurns(session: ContentSession): ConversationTurn[] {
+  const metadata = session.metadata ?? {};
+  if (session.kind === "roast") {
+    return [
+      {
+        id: createId("turn"),
+        kind: "roast",
+        text: typeof metadata.draft_text === "string" ? metadata.draft_text : session.topic,
+        imageDataUrl: typeof metadata.image_data_url === "string" ? metadata.image_data_url : undefined,
+        status: "ready",
+        critique: typeof metadata.critique === "string" ? metadata.critique : "",
+        cost: typeof metadata.cost_usd === "number" ? metadata.cost_usd : undefined,
+        sessionId: session.id,
+      } satisfies RoastTurn,
+    ];
+  }
+  if (session.kind === "post_ideas" || session.kind === "newsjack") {
+    return [
+      {
+        id: createId("turn"),
+        kind: session.kind === "newsjack" ? "newsjack" : "ideas",
+        topic: session.topic,
+        status: "ready",
+        variations: Array.isArray(session.variations) ? session.variations : [],
+        alternates: Array.isArray(metadata.alternates) ? (metadata.alternates as PostVariation[]) : undefined,
+        sessionId: session.id,
+      } satisfies IdeasTurn,
+    ];
+  }
+  // bulk_plan and standalone_media have no chat workspace yet.
+  return [];
+}
+
+export function ContentEngineProvider({ children }: { children: React.ReactNode }) {
+  const { activeClientId } = useClient();
+  const [state, setState] = useState<EngineClientState | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+  // Per-client slices survive switching without going through localStorage.
+  const slicesRef = useRef(new Map<number, EngineClientState>());
+  const activeClientIdRef = useRef<number | null>(activeClientId);
+
+  useEffect(() => {
+    activeClientIdRef.current = activeClientId;
+  }, [activeClientId]);
+
+  // Persist the active slice back into the per-client map and localStorage.
+  useEffect(() => {
+    if (activeClientId == null || state == null) {
+      return;
+    }
+    slicesRef.current.set(activeClientId, state);
+    writeStoredDraft(activeClientId, state);
+  }, [activeClientId, state]);
+
+  // Task 2.1: on client switch, swap in that client's slice (from memory or
+  // localStorage) and immediately hydrate its sessions from the backend.
+  useEffect(() => {
+    if (activeClientId == null) {
+      setState(null);
+      setHydrated(false);
+      return;
+    }
+    const slice = slicesRef.current.get(activeClientId) ?? readStoredDraft(activeClientId) ?? { ...DEFAULT_STATE, turns: [] };
+    setState(slice);
+    setHydrated(false);
+
+    let cancelled = false;
+    apiFetch<ContentSessionsResponse>(`/clients/${activeClientId}/content-sessions?limit=100`)
+      .then((response) => {
+        if (cancelled) {
+          return;
+        }
+        const sessions = response?.sessions ?? [];
+        // The API returns newest first; flip to oldest-first chat order.
+        const hydratedTurns = sessions.flatMap(sessionToTurns).reverse();
+        const requested = Number(new URLSearchParams(window.location.search).get("session")) || 0;
+        setState((current) => {
+          if (!current) {
+            return current;
+          }
+          const next = [...current.turns];
+          for (const turn of hydratedTurns) {
+            const isDuplicate =
+              "sessionId" in turn && turn.sessionId != null && next.some((item) => "sessionId" in item && item.sessionId === turn.sessionId);
+            if (!isDuplicate) {
+              next.push(turn);
+            }
+          }
+          if (requested) {
+            const index = next.findIndex((item) => "sessionId" in item && item.sessionId === requested);
+            if (index > 0) {
+              const [wanted] = next.splice(index, 1);
+              next.unshift(wanted);
+            }
+          }
+          return next.length === current.turns.length ? current : { ...current, turns: next };
+        });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setHydrated(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeClientId]);
+
+  const setMode = useCallback((mode: EngineMode) => setState((current) => (current ? { ...current, mode } : current)), []);
+  const setPrompt = useCallback((value: string) => setState((current) => (current ? { ...current, prompt: value } : current)), []);
+  const setRoastImage = useCallback(
+    (value: RoastImageState | null) => setState((current) => (current ? { ...current, roastImage: value } : current)),
+    [],
+  );
+  const setMonthTheme = useCallback(
+    (value: string) => setState((current) => (current ? { ...current, monthTheme: value } : current)),
+    [],
+  );
+  const setMonthCount = useCallback(
+    (value: number) => setState((current) => (current ? { ...current, monthCount: value } : current)),
+    [],
+  );
+  const setMonthWithImages = useCallback(
+    (value: boolean) => setState((current) => (current ? { ...current, monthWithImages: value } : current)),
+    [],
+  );
+
+  // Async guard: a response that lands after the user switched clients is
+  // dropped here — the backend session re-hydrates it when they switch back.
+  const appendTurn = useCallback((clientId: number, turn: ConversationTurn) => {
+    if (activeClientIdRef.current !== clientId) {
+      return;
+    }
+    setState((current) => (current ? { ...current, turns: [...current.turns, turn] } : current));
+  }, []);
+  const updateTurn = useCallback((clientId: number, turnId: string, patch: Partial<ConversationTurn>) => {
+    if (activeClientIdRef.current !== clientId) {
+      return;
+    }
+    setState((current) =>
+      current
+        ? { ...current, turns: current.turns.map((turn) => (turn.id === turnId ? ({ ...turn, ...patch } as ConversationTurn) : turn)) }
+        : current,
+    );
+  }, []);
+
+  const value = useMemo<ContentEngineContextValue>(
+    () => ({
+      state,
+      hydrated,
+      setMode,
+      setPrompt,
+      setRoastImage,
+      setMonthTheme,
+      setMonthCount,
+      setMonthWithImages,
+      appendTurn,
+      updateTurn,
+    }),
+    [state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthWithImages, appendTurn, updateTurn],
+  );
+
+  return <ContentEngineContext.Provider value={value}>{children}</ContentEngineContext.Provider>;
+}
+
+export function useContentEngine() {
+  const context = useContext(ContentEngineContext);
+  if (!context) {
+    throw new Error("useContentEngine must be used within ContentEngineProvider");
+  }
+  return context;
+}

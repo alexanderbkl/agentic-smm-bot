@@ -14,6 +14,7 @@ import (
 	"gorm.io/gen"
 	"gorm.io/gen/field"
 
+
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
 )
 
@@ -37,7 +38,7 @@ func newGeneratedImage(db *gorm.DB, opts ...gen.DOOption) generatedImage {
 	_generatedImage.CreatedAt = field.NewTime(tableName, "created_at")
 	_generatedImage.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_generatedImage.DeletedAt = field.NewField(tableName, "deleted_at")
-	_generatedImage.CostUSD = field.NewFloat64(tableName, "cost_usd")
+	_generatedImage.CostUsd = field.NewFloat64(tableName, "cost_usd")
 
 	_generatedImage.fillFieldMap()
 
@@ -60,7 +61,7 @@ type generatedImage struct {
 	CreatedAt      field.Time
 	UpdatedAt      field.Time
 	DeletedAt      field.Field
-	CostUSD        field.Float64
+	CostUsd        field.Float64
 
 	fieldMap map[string]field.Expr
 }
@@ -89,7 +90,7 @@ func (g *generatedImage) updateTableName(table string) *generatedImage {
 	g.CreatedAt = field.NewTime(table, "created_at")
 	g.UpdatedAt = field.NewTime(table, "updated_at")
 	g.DeletedAt = field.NewField(table, "deleted_at")
-	g.CostUSD = field.NewFloat64(table, "cost_usd")
+	g.CostUsd = field.NewFloat64(table, "cost_usd")
 
 	g.fillFieldMap()
 
@@ -131,7 +132,7 @@ func (g *generatedImage) fillFieldMap() {
 	g.fieldMap["created_at"] = g.CreatedAt
 	g.fieldMap["updated_at"] = g.UpdatedAt
 	g.fieldMap["deleted_at"] = g.DeletedAt
-	g.fieldMap["cost_usd"] = g.CostUSD
+	g.fieldMap["cost_usd"] = g.CostUsd
 }
 
 func (g generatedImage) clone(db *gorm.DB) generatedImage {

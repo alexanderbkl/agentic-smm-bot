@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, LoaderCircle, Play, Zap } from "lucide-react";
+import { CheckCircle2, Flame, Lightbulb, LoaderCircle, Play, Zap } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
 import { useClient } from "@/contexts/client-context";
 import { useI18n } from "@/contexts/i18n-context";
@@ -82,14 +82,21 @@ export function ContentHistory() {
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {sessions.map((session) => {
+          const isRoast = session.kind === "roast";
           const first = session.variations?.[0];
-          const snippet = first ? getVariationText(first).trim() : "";
+          const snippet = isRoast
+            ? ((session.metadata?.critique ?? session.topic) as string).trim()
+            : first
+              ? getVariationText(first).trim()
+              : "";
           return (
             <article key={session.id} className="flex min-w-0 flex-col gap-3 rounded-[var(--radius)] border border-border bg-sidebar p-4">
               <div className="flex items-center justify-between gap-2 text-xs text-foreground/60">
                 <span className="inline-flex items-center gap-1">
                   {session.kind === "newsjack" ? <Zap className="h-3.5 w-3.5" /> : null}
-                  {t(session.kind === "newsjack" ? "history.newsjack" : "history.ideas")}
+                  {session.kind === "roast" ? <Flame className="h-3.5 w-3.5" /> : null}
+                  {session.kind === "post_ideas" ? <Lightbulb className="h-3.5 w-3.5" /> : null}
+                  {t(session.kind === "newsjack" ? "history.newsjack" : session.kind === "roast" ? "history.roast" : "history.ideas")}
                 </span>
                 {session.status === "completed" ? (
                   <span className="inline-flex items-center gap-1 text-[var(--accent)]">
@@ -103,7 +110,7 @@ export function ContentHistory() {
               </p>
               <div className="flex items-center justify-between gap-2 text-xs text-foreground/60">
                 <span>{formatDateTime(session.created_at)}</span>
-                <span>{t("history.variationsCount", { count: session.variations?.length ?? 0 })}</span>
+                {!isRoast ? <span>{t("history.variationsCount", { count: session.variations?.length ?? 0 })}</span> : null}
               </div>
               <button
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"

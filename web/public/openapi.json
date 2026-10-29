@@ -477,7 +477,7 @@
         ],
         "operationId": "listContentSessions",
         "summary": "List a client's content sessions",
-        "description": "Newest first. Each session holds the generated variations from a post-ideas or newsjack run.",
+        "description": "Newest first. Each session holds the generated variations from a post-ideas or newsjack run, or the critique metadata from a roast.",
         "parameters": [
           {
             "name": "id",
@@ -487,6 +487,22 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Restrict to one Content Engine flow: post_ideas, newsjack, roast, bulk_plan or standalone_media",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "post_ideas",
+                "newsjack",
+                "roast",
+                "bulk_plan",
+                "standalone_media"
+              ]
             }
           },
           {
@@ -2668,12 +2684,15 @@
             "description": "Content Engine flow that produced the session",
             "enum": [
               "post_ideas",
-              "newsjack"
+              "newsjack",
+              "roast",
+              "bulk_plan",
+              "standalone_media"
             ]
           },
           "topic": {
             "type": "string",
-            "description": "Topic or trend input"
+            "description": "Topic, trend input or draft copy"
           },
           "instructions": {
             "type": "string",
@@ -2696,6 +2715,10 @@
               "$ref": "#/components/schemas/PostVariation"
             }
           },
+          "metadata": {
+            "type": "object",
+            "description": "Per-kind payloads that do not fit the variations array: roast critique and draft input (critique, draft_text, image_data_url?, image_attached?, cost_usd?), plus an alternates history of variants replaced by post_modify."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -2714,6 +2737,7 @@
           "language",
           "status",
           "variations",
+          "metadata",
           "created_at",
           "updated_at"
         ]
@@ -2833,6 +2857,11 @@
           },
           "cost_usd": {
             "type": "number"
+          },
+          "session_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Persisted kind=\"roast\" content session; omitted when persistence is unavailable"
           }
         },
         "required": [

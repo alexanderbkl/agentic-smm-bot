@@ -2,8 +2,10 @@ package application
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -83,18 +85,20 @@ func (w *WebUseCase) GenerateNewsjackIdeasSession(ctx context.Context, userID, c
 
 // RoastDraft critiques a draft (text and/or image) from the perspective of
 // the client's target audience. lang is the language the critique is
-// written in (defaults to the client's content language).
-func (w *WebUseCase) RoastDraft(ctx context.Context, userID, clientID int64, draftText string, image []byte, lang, model string) (*ports.DraftCritique, error) {
+// written in (defaults to the client's content language). The critique and
+// the draft input are persisted as a kind="roast" content session; the
+// returned session ID is 0 when persistence is unavailable or failed.
+func (w *WebUseCase) RoastDraft(ctx context.Context, userID, clientID int64, draftText string, image []byte, lang, model string) (*ports.DraftCritique, int64, error) {
 	draftText = strings.TrimSpace(draftText)
 	if draftText == "" && len(image) == 0 {
-		return nil, fmt.Errorf("%w: draft_text or image is required", ErrInvalidInput)
+		return nil, 0, fmt.Errorf("%w: draft_text or image is required", ErrInvalidInput)
 	}
 	if len(image) > maxDraftImageBytes {
-		return nil, fmt.Errorf("%w: image exceeds 10 MB", ErrInvalidInput)
+		return nil, 0, fmt.Errorf("%w: image exceeds 10 MB", ErrInvalidInput)
 	}
 	client, err := w.loadOwnedClient(ctx, userID, clientID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	lang = strings.TrimSpace(lang)
 	if lang == "" {
@@ -105,17 +109,48 @@ func (w *WebUseCase) RoastDraft(ctx context.Context, userID, clientID int64, dra
 	}
 	llm, llmName, err := w.resolveLLM(model)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := requireCredit(ctx, w.accounts, userID, w.textCostEstimate(ctx, llmName)); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	critique, err := llm.CritiqueDraft(ctx, buildClientProfile(*client), truncateRunes(draftText, maxDraftTextRunes), image, lang)
+	draftText = truncateRunes(draftText, maxDraftTextRunes)
+	critique, err := llm.CritiqueDraft(ctx, buildClientProfile(*client), draftText, image, lang)
 	if err != nil {
-		return nil, fmt.Errorf("critique draft: %w", err)
+		return nil, 0, fmt.Errorf("critique draft: %w", err)
 	}
 	recordTextUsage(ctx, w.usage, userID, llmName, critique.CostUSD)
-	return critique, nil
+	sessionID := w.saveRoastSession(ctx, userID, *client, draftText, image, lang, critique)
+	return critique, sessionID, nil
+}
+
+// maxRoastImageDataURLBytes caps the size of a draft image stored inline in
+// a roast session's metadata as a base64 data URL. Larger images are only
+// flagged as attached so a multi-megabyte payload never bloats the JSONB
+// column; the critique itself always survives a reload.
+const maxRoastImageDataURLBytes = 256 << 10
+
+// saveRoastSession persists a "Roast My Draft" critique and its input as a
+// kind="roast" content session, returning the session ID (0 when persistence
+// is disabled or failed). Best effort: the critique is returned to the user
+// regardless.
+func (w *WebUseCase) saveRoastSession(ctx context.Context, userID int64, client domain.Client, draftText string, image []byte, lang string, critique *ports.DraftCritique) int64 {
+	metadata := map[string]any{
+		"critique":   critique.Text,
+		"draft_text": draftText,
+	}
+	if critique.CostUSD != nil {
+		metadata["cost_usd"] = *critique.CostUSD
+	}
+	if len(image) > 0 {
+		if len(image) <= maxRoastImageDataURLBytes {
+			metadata["image_data_url"] = "data:" + http.DetectContentType(image) + ";base64," + base64.StdEncoding.EncodeToString(image)
+		} else {
+			metadata["image_attached"] = true
+			metadata["image_bytes"] = len(image)
+		}
+	}
+	return w.saveContentSessionWithMetadata(ctx, domain.ContentSessionKindRoast, userID, client, draftText, lang, buildClientProfile(client), [3]ports.PostVariation{}, metadata)
 }
 
 // BulkPlanInput is the web request for a One-Click Month.

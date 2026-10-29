@@ -388,13 +388,13 @@ func TestWebRoastAndNewsjackValidation(t *testing.T) {
 	clients.clientsByID[3] = &domain.Client{ID: 3, UserID: 1, Name: "Shop", Language: "es", Material: "Shoes"}
 	w := NewWebUseCase(newFakeUserRepository(), clients, llm, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 
-	if _, err := w.RoastDraft(ctx, 1, 3, " ", nil, "", ""); !errors.Is(err, ErrInvalidInput) {
+	if _, _, err := w.RoastDraft(ctx, 1, 3, " ", nil, "", ""); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected invalid input, got %v", err)
 	}
-	if _, err := w.RoastDraft(ctx, 1, 3, "", make([]byte, maxDraftImageBytes+1), "", ""); !errors.Is(err, ErrInvalidInput) {
+	if _, _, err := w.RoastDraft(ctx, 1, 3, "", make([]byte, maxDraftImageBytes+1), "", ""); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected oversize rejection, got %v", err)
 	}
-	c, err := w.RoastDraft(ctx, 1, 3, "text", []byte("img"), "", "")
+	c, _, err := w.RoastDraft(ctx, 1, 3, "text", []byte("img"), "", "")
 	if err != nil || c.Text == "" || llm.critiques[0].lang != "es" {
 		t.Fatalf("roast: %v %+v", err, llm.critiques)
 	}

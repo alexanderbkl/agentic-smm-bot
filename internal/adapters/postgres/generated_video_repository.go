@@ -36,7 +36,7 @@ func (r *GeneratedVideoRepository) Create(ctx context.Context, video *domain.Gen
 		Provider:         video.Provider,
 		Prompt:           video.Prompt,
 		FilePath:         video.FilePath,
-		CostUSD:          video.CostUSD,
+		CostUsd:          video.CostUSD,
 		Status:           video.Status,
 	}
 
@@ -45,7 +45,7 @@ func (r *GeneratedVideoRepository) Create(ctx context.Context, video *domain.Gen
 	}
 
 	*video = *toDomainGeneratedVideo(record)
-	return recordUsage(ctx, r.db, record.UserID, domain.UsageKindVideo, record.Provider, record.CostUSD)
+	return recordUsage(ctx, r.db, record.UserID, domain.UsageKindVideo, record.Provider, record.CostUsd)
 }
 
 func (r *GeneratedVideoRepository) FindByID(ctx context.Context, id int64) (*domain.GeneratedVideo, error) {
@@ -114,9 +114,9 @@ func (r *GeneratedVideoRepository) UpdateResult(ctx context.Context, id int64, f
 		gv.Status.Value(status),
 	}
 	if costUSD != nil {
-		assigns = append(assigns, gv.CostUSD.Value(*costUSD))
+		assigns = append(assigns, gv.CostUsd.Value(*costUSD))
 	} else {
-		assigns = append(assigns, gv.CostUSD.Null())
+		assigns = append(assigns, gv.CostUsd.Null())
 	}
 
 	result, err := gv.WithContext(ctx).Where(gv.ID.Eq(id)).UpdateSimple(assigns...)
@@ -155,7 +155,7 @@ func toDomainGeneratedVideo(record *model.GeneratedVideo) *domain.GeneratedVideo
 		Provider:         record.Provider,
 		Prompt:           record.Prompt,
 		FilePath:         record.FilePath,
-		CostUSD:          record.CostUSD,
+		CostUSD:          record.CostUsd,
 		Status:           record.Status,
 	}
 }

@@ -135,10 +135,14 @@ to another user or client, `404` if it does not exist.
 
 ### Content sessions (history)
 
-`GET /api/v1/clients/{id}/content-sessions?limit=20&offset=0` →
+`GET /api/v1/clients/{id}/content-sessions?kind=&limit=20&offset=0` →
 `{ sessions: ContentSession[], total, limit, offset }`, newest first, where
-`ContentSession = { id, client_id, kind: "post_ideas" | "newsjack", topic, instructions, language, status: "active" | "completed", variations: PostVariation[], created_at, updated_at }`.
-`limit` defaults to 20 (max 100); `status` becomes `completed` once a variation is saved as a post draft.
+`ContentSession = { id, client_id, kind: "post_ideas" | "newsjack" | "roast" | "bulk_plan" | "standalone_media", topic, instructions, language, status: "active" | "completed", variations: PostVariation[], metadata: object, created_at, updated_at }`.
+`metadata` holds per-kind payloads that do not fit the variations array: roast sessions carry
+`{ critique, draft_text, image_data_url? | image_attached?, cost_usd? }`, and post-ideas/newsjack
+sessions accumulate an `alternates` array of variants replaced by `post_modify` (newest last, max 20).
+`limit` defaults to 20 (max 100); `kind` restricts the result to one flow; `status` becomes
+`completed` once a variation is saved as a post draft.
 `400` on a negative/non-numeric `limit`/`offset`, `403`/`404` as for other client-owned resources.
 
 ### ⚡ Newsjack (instant trend adapter)
@@ -151,8 +155,10 @@ is blank.
 
 ### 🔥 Roast My Draft (target audience simulator)
 
-`POST /api/v1/llm/roast` → `{ critique: string, cost_usd? }`. The LLM role-plays the client's target
-audience and gives harsh, constructive feedback. Accepts either:
+`POST /api/v1/llm/roast` → `{ critique: string, cost_usd?, session_id? }`. The LLM role-plays the client's target
+audience and gives harsh, constructive feedback. The critique and the draft input (text and, when ≤ 256 KB,
+the image as a base64 data URL) are persisted as a `kind: "roast"` content session returned as `session_id`
+(omitted when persistence is unavailable). Accepts either:
 
 - JSON: `{ client_id, draft_text?, image_base64?, language?, model? }` (`image_base64` may be a `data:` URI), or
 - `multipart/form-data`: fields `client_id`, `draft_text`, `language`, `model` plus an `image` file.

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { History, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Wallet } from "lucide-react";
+import { GraduationCap, History, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Wallet } from "lucide-react";
 import { SidebarMoreMenu } from "@/components/sidebar-more-menu";
 import { useAuth } from "@/contexts/auth-context";
 import { useClient } from "@/contexts/client-context";
@@ -27,8 +27,11 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
     router.replace("/login");
   };
 
+  const isNavActive = (href: string) => pathname === href || (href === "/tutorial" && pathname.startsWith("/tutorial/"));
+
   const navItems = [
     { href: "/", label: t("nav.contentEngine"), icon: MessageSquareText },
+    { href: "/tutorial", label: t("nav.tutorial"), icon: GraduationCap },
     { href: "/gallery", label: t("nav.posts"), icon: GalleryVerticalEnd },
     { href: "/referral", label: t("nav.referrals"), icon: Gift },
   ];
@@ -63,11 +66,11 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
         {navItems.map(({ href, label, icon: Icon }) => (
           <Link
             key={href}
-            aria-current={pathname === href ? "page" : undefined}
+            aria-current={isNavActive(href) ? "page" : undefined}
             className={cn(
               "flex min-h-11 items-center gap-3 rounded-[var(--radius-control)] border px-3 py-2 text-sm transition-colors",
               "[@media(max-height:560px)]:min-h-9 [@media(max-height:560px)]:py-1.5",
-              pathname === href
+              isNavActive(href)
                 ? "border-[var(--accent)] bg-background text-foreground"
                 : "border-transparent text-foreground/70 hover:border-border hover:bg-background hover:text-foreground",
             )}

@@ -10,6 +10,7 @@ export type Integrations = {
   contactTelegram: string;
   /** null until the backend has answered. */
   tiktokOAuthEnabled: boolean | null;
+  linkedinOAuthEnabled: boolean | null;
   botUsername: string;
 };
 
@@ -17,6 +18,7 @@ const FALLBACK: Integrations = {
   contactEmail: CONTACT_EMAIL,
   contactTelegram: CONTACT_TELEGRAM,
   tiktokOAuthEnabled: null,
+  linkedinOAuthEnabled: null,
   botUsername: BOT_USERNAME,
 };
 
@@ -27,6 +29,7 @@ function toIntegrations(response: IntegrationsResponse): Integrations {
     contactEmail: response.contact_email || FALLBACK.contactEmail,
     contactTelegram: (response.contact_telegram || FALLBACK.contactTelegram).replace(/^@/, ""),
     tiktokOAuthEnabled: Boolean(response.tiktok_oauth_enabled),
+    linkedinOAuthEnabled: Boolean(response.linkedin_oauth_enabled),
     // NEXT_PUBLIC_TELEGRAM_BOT_USERNAME wins when set; otherwise use the bot the backend is connected to.
     botUsername: process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || response.bot_username || FALLBACK.botUsername,
   };

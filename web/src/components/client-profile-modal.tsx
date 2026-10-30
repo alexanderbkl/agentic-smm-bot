@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, Camera, CheckCircle2, Link2, LoaderCircle, Mail, Music2, Send, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Briefcase, Camera, CheckCircle2, Link2, LoaderCircle, Mail, Music2, Send, X } from "lucide-react";
 import { useClient } from "@/contexts/client-context";
 import { useI18n } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
@@ -24,6 +24,9 @@ const FIELDS: { key: keyof ClientPayload; label: TranslationKey; placeholder: Tr
 
 // Warn this long before the TikTok refresh token (and thus the connection) expires.
 const TIKTOK_EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
+
+// Warn this long before the LinkedIn access token (~60 days, no refresh) expires.
+const LINKEDIN_EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
 
 const inputClass =
   "mt-1.5 w-full rounded-[var(--radius-control)] border border-border bg-input px-3 py-2 text-base text-foreground outline-none transition-colors focus:border-[var(--accent)] sm:text-sm";
@@ -65,7 +68,7 @@ export function ClientProfileModal({
 }) {
   const { t, language, timeZone } = useI18n();
   const { notify } = useToast();
-  const { updateClient, refreshClient, connectInstagram, getTikTokAuthorizeUrl } = useClient();
+  const { updateClient, refreshClient, connectInstagram, getTikTokAuthorizeUrl, getLinkedInAuthorizeUrl } = useClient();
   const integrations = useIntegrations();
   const [view, setViewState] = useState<ClientProfileView>(initialView);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -82,7 +85,9 @@ export function ClientProfileModal({
   const [isConnectingInstagram, setIsConnectingInstagram] = useState(false);
   const [tiktokError, setTikTokError] = useState<string | null>(null);
   const [isAuthorizingTikTok, setIsAuthorizingTikTok] = useState(false);
-  const isBusy = isSaving || isConnectingInstagram || isAuthorizingTikTok;
+  const [linkedinError, setLinkedInError] = useState<string | null>(null);
+  const [isAuthorizingLinkedIn, setIsAuthorizingLinkedIn] = useState(false);
+  const isBusy = isSaving || isConnectingInstagram || isAuthorizingTikTok || isAuthorizingLinkedIn;
 
   // Hydrate connection status/expiries from GET /clients/{id}.
   useEffect(() => {
@@ -167,6 +172,20 @@ export function ClientProfileModal({
     }
   };
 
+  const handleConnectLinkedIn = async () => {
+    setIsAuthorizingLinkedIn(true);
+    setLinkedInError(null);
+    try {
+      const url = await getLinkedInAuthorizeUrl(client.id);
+      window.location.assign(url);
+    } catch (error) {
+      setLinkedInError(
+        error instanceof ApiError && error.status === 501 ? t("linkedin.unavailable") : errorMessage(error, t("linkedin.authorizeFailed")),
+      );
+      setIsAuthorizingLinkedIn(false);
+    }
+  };
+
   const instagramConnected = Boolean(client.instagram_connected);
   const tiktokConnected = Boolean(client.tiktok_connected);
   const refreshExpiry = client.tiktok_refresh_token_expires_at ? new Date(client.tiktok_refresh_token_expires_at).getTime() : null;
@@ -175,6 +194,11 @@ export function ClientProfileModal({
   const tiktokExpired = refreshExpiry !== null && refreshExpiry <= now;
   const tiktokExpiringSoon = refreshExpiry !== null && !tiktokExpired && refreshExpiry - now < TIKTOK_EXPIRY_WARNING_MS;
   const tiktokOAuthDisabled = integrations.tiktokOAuthEnabled === false;
+  const linkedinConnected = Boolean(client.linkedin_connected);
+  const linkedinExpiry = client.linkedin_token_expires_at ? new Date(client.linkedin_token_expires_at).getTime() : null;
+  const linkedinExpired = linkedinExpiry !== null && linkedinExpiry <= now;
+  const linkedinExpiringSoon = linkedinExpiry !== null && !linkedinExpired && linkedinExpiry - now < LINKEDIN_EXPIRY_WARNING_MS;
+  const linkedinOAuthDisabled = integrations.linkedinOAuthEnabled === false;
   const formatDate = (value?: string) => formatInTimeZone(value, timeZone, language);
   const telegramContactUrl = `https://t.me/${integrations.contactTelegram}`;
 
@@ -337,6 +361,41 @@ export function ClientProfileModal({
                   </>
                 )}
                 {tiktokError ? <p className="mt-3 text-sm text-[var(--destructive)]" role="alert">{tiktokError}</p> : null}
+              </div>
+
+              <div className="rounded-[var(--radius)] border border-border bg-sidebar p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="flex items-center gap-2 text-sm font-medium">
+                    <Briefcase aria-hidden="true" className="h-4 w-4" />
+                    LinkedIn
+                  </p>
+                  <StatusBadge
+                    connected={linkedinConnected && !linkedinExpired}
+                    label={linkedinExpired ? t("connection.expired") : linkedinConnected ? t("connection.connected") : t("connection.notConnected")}
+                  />
+                </div>
+                <p className="mt-2 text-sm text-foreground/70">{t("linkedin.summary")}</p>
+                {linkedinConnected && client.linkedin_token_expires_at ? (
+                  <dl className="mt-3 text-xs text-foreground/70">
+                    <dt className="inline">{t("linkedin.accessExpires")}: </dt>
+                    <dd className="inline text-foreground">{formatDate(client.linkedin_token_expires_at)}</dd>
+                  </dl>
+                ) : null}
+                {linkedinExpired || linkedinExpiringSoon ? (
+                  <p className="mt-3 flex items-start gap-2 text-sm text-[var(--destructive)]" role="status">
+                    <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+                    {linkedinExpired ? t("linkedin.expired") : t("linkedin.expiringSoon")}
+                  </p>
+                ) : null}
+                {linkedinOAuthDisabled ? (
+                  <p className="mt-3 text-sm text-foreground/70">{t("linkedin.unavailable")}</p>
+                ) : (
+                  <button className={cn(primaryButtonClass, "mt-3 w-full sm:w-auto")} disabled={isBusy} onClick={() => void handleConnectLinkedIn()} type="button">
+                    {isAuthorizingLinkedIn ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Link2 aria-hidden="true" className="h-4 w-4" />}
+                    {linkedinConnected ? t("linkedin.reconnect") : t("linkedin.connect")}
+                  </button>
+                )}
+                {linkedinError ? <p className="mt-3 text-sm text-[var(--destructive)]" role="alert">{linkedinError}</p> : null}
               </div>
             </section>
           </div>

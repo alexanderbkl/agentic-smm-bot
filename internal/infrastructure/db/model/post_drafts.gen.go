@@ -32,6 +32,7 @@ type PostDraft struct {
 	CostUsd          *float64       `gorm:"column:cost_usd" json:"cost_usd"`
 	CaptionInstagram string         `gorm:"column:caption_instagram;not null" json:"caption_instagram"`
 	CaptionTiktok    string         `gorm:"column:caption_tiktok;not null" json:"caption_tiktok"`
+	CaptionLinkedin  string         `gorm:"column:caption_linkedin;not null" json:"caption_linkedin"`
 }
 
 // TableName PostDraft's table name

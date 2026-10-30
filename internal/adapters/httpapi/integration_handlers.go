@@ -8,10 +8,11 @@ import (
 )
 
 type integrationsResponse struct {
-	ContactEmail       string `json:"contact_email"`
-	ContactTelegram    string `json:"contact_telegram"`
-	TikTokOAuthEnabled bool   `json:"tiktok_oauth_enabled"`
-	BotUsername        string `json:"bot_username"`
+	ContactEmail         string `json:"contact_email"`
+	ContactTelegram      string `json:"contact_telegram"`
+	TikTokOAuthEnabled   bool   `json:"tiktok_oauth_enabled"`
+	LinkedInOAuthEnabled bool   `json:"linkedin_oauth_enabled"`
+	BotUsername          string `json:"bot_username"`
 }
 
 type instagramConnectRequest struct {
@@ -26,10 +27,11 @@ type tiktokAuthorizeResponse struct {
 func (s *Server) handleGetIntegrations(w http.ResponseWriter, r *http.Request, userID int64) {
 	in := s.webUseCase.GetIntegrations()
 	writeJSON(w, http.StatusOK, integrationsResponse{
-		ContactEmail:       in.ContactEmail,
-		ContactTelegram:    in.ContactTelegram,
-		TikTokOAuthEnabled: in.TikTokOAuthEnabled,
-		BotUsername:        in.BotUsername,
+		ContactEmail:         in.ContactEmail,
+		ContactTelegram:      in.ContactTelegram,
+		TikTokOAuthEnabled:   in.TikTokOAuthEnabled,
+		LinkedInOAuthEnabled: in.LinkedInOAuthEnabled,
+		BotUsername:          in.BotUsername,
 	})
 }
 
@@ -62,6 +64,24 @@ func (s *Server) handleTikTokAuthorize(w http.ResponseWriter, r *http.Request, u
 	if err != nil {
 		status := statusForOwnedResourceErr(err)
 		if errors.Is(err, application.ErrTikTokOAuthUnavailable) {
+			status = http.StatusNotImplemented
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, tiktokAuthorizeResponse{URL: link})
+}
+
+func (s *Server) handleLinkedInAuthorize(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid client id")
+		return
+	}
+	link, err := s.webUseCase.LinkedInAuthorizationURL(r.Context(), userID, id)
+	if err != nil {
+		status := statusForOwnedResourceErr(err)
+		if errors.Is(err, application.ErrLinkedInOAuthUnavailable) {
 			status = http.StatusNotImplemented
 		}
 		writeError(w, status, err.Error())

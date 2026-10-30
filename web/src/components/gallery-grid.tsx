@@ -102,14 +102,15 @@ export function GalleryGrid() {
     },
   });
 
-  const publishPost = async (postId: number, platform: "instagram" | "tiktok") => {
+  const publishPost = async (postId: number, platform: "instagram" | "tiktok" | "linkedin") => {
     setPublishingKey(`${postId}-${platform}`);
     try {
       const response = await apiFetch<{ media_id?: string }>(`/posts/${postId}/publish`, {
         method: "POST",
         body: JSON.stringify({ platform }),
       });
-      notify(t("post.published", { platform: platform === "instagram" ? "Instagram" : "TikTok", id: response?.media_id ?? "" }), "success");
+      const platformLabel = { instagram: "Instagram", tiktok: "TikTok", linkedin: "LinkedIn" }[platform];
+      notify(t("post.published", { platform: platformLabel, id: response?.media_id ?? "" }), "success");
     } catch (caughtError) {
       notify(caughtError instanceof ApiError ? caughtError.message : t("post.publishFailed"), "error");
     } finally {
@@ -356,6 +357,14 @@ export function GalleryGrid() {
                   <Rocket className="h-4 w-4" /> {t("post.publishTo", { platform: "TikTok" })}
                 </button>
                 <button
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                  disabled={publishingKey === `${post.id}-linkedin`}
+                  onClick={() => void publishPost(post.id, "linkedin")}
+                  type="button"
+                >
+                  <Rocket className="h-4 w-4" /> {t("post.publishTo", { platform: "LinkedIn" })}
+                </button>
+                <button
                   className={actionButton}
                   onClick={() => setSchedulePostId((current) => (current === post.id ? null : post.id))}
                   type="button"
@@ -423,6 +432,7 @@ function PlatformCaptionSnippets({ post }: { post: PostDraft }) {
   const entries = [
     { key: "instagram", label: "Instagram", text: captions.instagram },
     { key: "tiktok", label: "TikTok", text: captions.tiktok },
+    { key: "linkedin", label: "LinkedIn", text: captions.linkedin },
   ].filter((entry): entry is { key: string; label: string; text: string } => Boolean(entry.text));
   if (entries.length === 0) {
     return null;

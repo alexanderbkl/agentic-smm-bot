@@ -53,7 +53,7 @@ export function buildAuthenticatedMediaUrl(
 }
 
 /** Platform-specific captions (omni-channel); empty strings are treated as missing. */
-export function getPlatformCaptions(source: { caption_instagram?: unknown; caption_tiktok?: unknown }) {
+export function getPlatformCaptions(source: { caption_instagram?: unknown; caption_tiktok?: unknown; caption_linkedin?: unknown }) {
   const clean = (value: unknown) => (typeof value === "string" && value.trim().length > 0 ? value : undefined);
-  return { instagram: clean(source.caption_instagram), tiktok: clean(source.caption_tiktok) };
+  return { instagram: clean(source.caption_instagram), tiktok: clean(source.caption_tiktok), linkedin: clean(source.caption_linkedin) };
 }

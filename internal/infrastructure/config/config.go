@@ -56,6 +56,18 @@ type Config struct {
 	// JWTSecret when unset.
 	TikTokStateSecret string
 
+	// LinkedIn OAuth 2.0 (Sign In with LinkedIn using OpenID Connect +
+	// Share on LinkedIn) app credentials, from the LinkedIn developer
+	// portal. LinkedInRedirectURI must exactly match an authorized
+	// redirect URL of the app and point at cmd/webapi's
+	// /oauth/linkedin/callback.
+	LinkedInClientID     string
+	LinkedInClientSecret string
+	LinkedInRedirectURI  string
+	// LinkedInStateSecret signs the OAuth state parameter; defaults to
+	// JWTSecret when unset.
+	LinkedInStateSecret string
+
 	// ContactEmail and ContactTelegram tell users how to reach the
 	// developer, e.g. to be added as testers of the Meta app.
 	ContactEmail    string
@@ -138,6 +150,11 @@ func Load() Config {
 		TikTokClientSecret: getenv("TIKTOK_CLIENT_SECRET", ""),
 		TikTokRedirectURI:  getenv("TIKTOK_REDIRECT_URI", ""),
 		TikTokStateSecret:  getenv("TIKTOK_STATE_SECRET", getenv("JWT_SECRET", "")),
+
+		LinkedInClientID:     getenv("LINKEDIN_CLIENT_ID", ""),
+		LinkedInClientSecret: getenv("LINKEDIN_CLIENT_SECRET", ""),
+		LinkedInRedirectURI:  getenv("LINKEDIN_REDIRECT_URI", ""),
+		LinkedInStateSecret:  getenv("LINKEDIN_STATE_SECRET", getenv("JWT_SECRET", "")),
 
 		ContactEmail:    getenv("CONTACT_EMAIL", "asederado@gmail.com"),
 		ContactTelegram: getenv("CONTACT_TELEGRAM", "codingtheworldonelineatatime"),

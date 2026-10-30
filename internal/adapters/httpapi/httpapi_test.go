@@ -118,6 +118,9 @@ func (f *fakeClients) UpdateInstagramCredentials(ctx context.Context, id int64, 
 func (f *fakeClients) UpdateTikTokCredentials(ctx context.Context, id int64, openID, accessToken string, expiresAt *time.Time) error {
 	return nil
 }
+func (f *fakeClients) UpdateLinkedInCredentials(ctx context.Context, id int64, personURN, accessToken string, expiresAt *time.Time) error {
+	return nil
+}
 
 func newTestServer(t *testing.T) (*httpapi.Server, *fakeUsers, *fakeClients, *fakeLoginTokens) {
 	t.Helper()

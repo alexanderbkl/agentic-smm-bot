@@ -327,7 +327,7 @@ func (f *fakePublisher) PublishPost(context.Context, *domain.Client, ports.Publi
 
 type fakeJobs struct{ calls int }
 
-func (f *fakeJobs) EnqueuePublishPost(context.Context, *sql.Tx, int64, int64, time.Time) (int64, error) {
+func (f *fakeJobs) EnqueuePublishPost(context.Context, *sql.Tx, int64, int64, string, time.Time) (int64, error) {
 	f.calls++
 	return int64(f.calls), nil
 }

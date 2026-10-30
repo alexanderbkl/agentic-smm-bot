@@ -33,6 +33,7 @@ type ContentSessionVariation struct {
 	Caption          string   `json:"caption"`
 	CaptionInstagram string   `json:"caption_instagram"`
 	CaptionTikTok    string   `json:"caption_tiktok"`
+	CaptionLinkedIn  string   `json:"caption_linkedin"`
 	Hashtags         []string `json:"hashtags"`
 	ImagePrompt      string   `json:"image_prompt"`
 	CostUSD          *float64 `json:"cost_usd,omitempty"`

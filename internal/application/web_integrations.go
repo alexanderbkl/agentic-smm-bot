@@ -21,13 +21,26 @@ type TikTokWebAuthLinker interface {
 	WebLinkFor(clientID, chatID int64, lang string) string
 }
 
+// ErrLinkedInOAuthUnavailable is returned when the web UI asks for a
+// LinkedIn authorization link but LinkedIn OAuth isn't configured.
+var ErrLinkedInOAuthUnavailable = errors.New("linkedin oauth is not configured")
+
+// LinkedInWebAuthLinker builds LinkedIn OAuth links for authorizations
+// started from the web UI; implemented by linkedinoauth.Service.
+type LinkedInWebAuthLinker interface {
+	Enabled() bool
+	WebLinkFor(clientID, chatID int64, lang string) string
+}
+
 // Integrations describes the social-connection settings the web UI needs
 // to render its "Connect Instagram/TikTok" and "Buy credits" flows.
 type Integrations struct {
 	ContactEmail       string
 	ContactTelegram    string
 	TikTokOAuthEnabled bool
-	BotUsername        string
+	// LinkedInOAuthEnabled is true when the server has LinkedIn OAuth set up.
+	LinkedInOAuthEnabled bool
+	BotUsername          string
 }
 
 // SetIntegrations configures the TikTok OAuth linker (may be nil) and the
@@ -38,6 +51,33 @@ func (w *WebUseCase) SetIntegrations(tiktok TikTokWebAuthLinker, contactEmail, c
 	w.contactTelegram = strings.TrimPrefix(strings.TrimSpace(contactTelegram), "@")
 }
 
+// SetLinkedInOAuth enables the web UI's "Connect LinkedIn" flow (may be nil).
+func (w *WebUseCase) SetLinkedInOAuth(l LinkedInWebAuthLinker) {
+	w.linkedinLinker = l
+}
+
+func (w *WebUseCase) linkedinOAuthEnabled() bool {
+	return w.linkedinLinker != nil && w.linkedinLinker.Enabled()
+}
+
+// LinkedInAuthorizationURL returns the LinkedIn consent URL for connecting
+// a client the user owns. The callback stores the token, notifies the
+// user's Telegram chat and redirects the browser back to the web UI.
+func (w *WebUseCase) LinkedInAuthorizationURL(ctx context.Context, userID, clientID int64) (string, error) {
+	if !w.linkedinOAuthEnabled() {
+		return "", ErrLinkedInOAuthUnavailable
+	}
+	client, err := w.loadOwnedClient(ctx, userID, clientID)
+	if err != nil {
+		return "", err
+	}
+	user, err := w.users.FindByID(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	return w.linkedinLinker.WebLinkFor(client.ID, user.TelegramID, string(i18n.Normalize(user.PreferredLanguage))), nil
+}
+
 func (w *WebUseCase) tiktokOAuthEnabled() bool {
 	return w.tiktokLinker != nil && w.tiktokLinker.Enabled()
 }
@@ -45,10 +85,11 @@ func (w *WebUseCase) tiktokOAuthEnabled() bool {
 // GetIntegrations returns the public integration settings for the web UI.
 func (w *WebUseCase) GetIntegrations() Integrations {
 	return Integrations{
-		ContactEmail:       w.contactEmail,
-		ContactTelegram:    w.contactTelegram,
-		TikTokOAuthEnabled: w.tiktokOAuthEnabled(),
-		BotUsername:        w.botUsername,
+		ContactEmail:         w.contactEmail,
+		ContactTelegram:      w.contactTelegram,
+		TikTokOAuthEnabled:   w.tiktokOAuthEnabled(),
+		LinkedInOAuthEnabled: w.linkedinOAuthEnabled(),
+		BotUsername:          w.botUsername,
 	}
 }
 

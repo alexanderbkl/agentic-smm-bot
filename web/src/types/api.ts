@@ -27,6 +27,8 @@ export type Client = {
   tiktok_connected?: boolean;
   tiktok_token_expires_at?: string;
   tiktok_refresh_token_expires_at?: string;
+  linkedin_connected?: boolean;
+  linkedin_token_expires_at?: string;
   [key: string]: unknown;
 };
 
@@ -48,10 +50,15 @@ export type TikTokAuthorizeResponse = {
   url: string;
 };
 
+export type LinkedInAuthorizeResponse = {
+  url: string;
+};
+
 export type IntegrationsResponse = {
   contact_email: string;
   contact_telegram: string;
   tiktok_oauth_enabled: boolean;
+  linkedin_oauth_enabled?: boolean;
   bot_username: string;
 };
 
@@ -59,6 +66,7 @@ export type PostVariation = {
   caption?: string;
   caption_instagram?: string;
   caption_tiktok?: string;
+  caption_linkedin?: string;
   image_prompt?: string;
   hashtags?: string[];
   text?: string;
@@ -81,6 +89,7 @@ export type PostDraft = {
   caption: string;
   caption_instagram?: string;
   caption_tiktok?: string;
+  caption_linkedin?: string;
   hashtags: string[];
   status: string;
   scheduled_at?: string | null;

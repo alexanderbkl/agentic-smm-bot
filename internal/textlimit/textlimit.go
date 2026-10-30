@@ -9,6 +9,9 @@ const (
 	// TikTokTitle is the max video post title length (UTF-16 code units)
 	// accepted by TikTok's Content Posting API.
 	TikTokTitle = 2200
+	// LinkedInPost is the max post commentary length (characters) accepted
+	// by LinkedIn's Posts API.
+	LinkedInPost = 3000
 )
 
 const ellipsis = "…"

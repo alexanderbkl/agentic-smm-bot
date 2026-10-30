@@ -65,6 +65,7 @@ type WebUseCase struct {
 	botUsername string
 
 	tiktokLinker    TikTokWebAuthLinker
+	linkedinLinker  LinkedInWebAuthLinker
 	contactEmail    string
 	contactTelegram string
 
@@ -358,6 +359,7 @@ func (w *WebUseCase) SaveDraft(ctx context.Context, userID, clientID int64, vari
 
 		CaptionInstagram: strings.TrimSpace(variation.CaptionInstagram),
 		CaptionTikTok:    strings.TrimSpace(variation.CaptionTikTok),
+		CaptionLinkedIn:  strings.TrimSpace(variation.CaptionLinkedIn),
 	}
 	if err := w.postDrafts.Create(ctx, draft); err != nil {
 		return nil, fmt.Errorf("create draft: %w", err)
@@ -477,14 +479,22 @@ func (w *WebUseCase) checkPublishable(ctx context.Context, userID, draftID int64
 	scheduled := platform == platformScheduled
 	if scheduled {
 		platform = ports.PublisherInstagram
-		if !client.HasInstagramCredentials() && client.HasTikTokCredentials() {
+		switch {
+		case client.HasInstagramCredentials():
+		case client.HasTikTokCredentials():
 			platform = ports.PublisherTikTok
+		case client.HasLinkedInCredentials():
+			platform = ports.PublisherLinkedIn
 		}
 	}
 
 	switch platform {
 	case ports.PublisherTikTok:
 		if !client.HasTikTokCredentials() {
+			return nil, ErrPublishNotConfigured
+		}
+	case ports.PublisherLinkedIn:
+		if !client.HasLinkedInCredentials() {
 			return nil, ErrPublishNotConfigured
 		}
 	default:
@@ -507,7 +517,8 @@ func (w *WebUseCase) checkPublishable(ctx context.Context, userID, draftID int64
 	if err != nil {
 		return nil, fmt.Errorf("list images for post draft: %w", err)
 	}
-	if len(videos) == 0 && len(images) == 0 {
+	// LinkedIn is the only platform that can publish a text-only post.
+	if len(videos) == 0 && len(images) == 0 && platform != ports.PublisherLinkedIn {
 		return nil, ErrPublishMissingMedia
 	}
 	if platform == ports.PublisherTikTok && len(videos) == 0 && !scheduled {
@@ -517,7 +528,7 @@ func (w *WebUseCase) checkPublishable(ctx context.Context, userID, draftID int64
 	return &publishTarget{draft: draft, client: client, platform: platform, publisher: publisher, videos: videos, images: images}, nil
 }
 
-// PublishDraft publishes a saved post draft to Instagram or TikTok,
+// PublishDraft publishes a saved post draft to Instagram, TikTok or LinkedIn,
 // mirroring BotUseCase.publishPostDraft: it resolves a publicly reachable
 // media URL (via ports.ObjectStorage), calls the platform's
 // ports.SocialPublisher, and marks the draft published.
@@ -536,7 +547,7 @@ func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, pl
 			return "", fmt.Errorf("resolve public video url: %w", err)
 		}
 		opts.VideoURL = videoURL
-	} else {
+	} else if len(images) > 0 {
 		imageURL, err := w.resolvePublicImageURL(ctx, images[0])
 		if err != nil {
 			return "", fmt.Errorf("resolve public image url: %w", err)
@@ -581,7 +592,7 @@ func (w *WebUseCase) ScheduleDraft(ctx context.Context, userID, draftID int64, s
 	}
 
 	return w.postDrafts.Schedule(ctx, draftID, scheduledAt, chatID, func(ctx context.Context, tx *sql.Tx) (int64, error) {
-		return w.jobs.EnqueuePublishPost(ctx, tx, draftID, chatID, scheduledAt)
+		return w.jobs.EnqueuePublishPost(ctx, tx, draftID, chatID, "", scheduledAt)
 	})
 }
 

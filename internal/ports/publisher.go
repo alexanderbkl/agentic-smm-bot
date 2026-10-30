@@ -40,6 +40,7 @@ type SocialPublisher interface {
 const (
 	PublisherInstagram = "instagram"
 	PublisherTikTok    = "tiktok"
+	PublisherLinkedIn  = "linkedin"
 )
 
 // ErrPublisherAuthExpired indicates the publisher's access token is invalid or

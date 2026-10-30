@@ -44,6 +44,7 @@ func newPostDraft(db *gorm.DB, opts ...gen.DOOption) postDraft {
 	_postDraft.CostUsd = field.NewFloat64(tableName, "cost_usd")
 	_postDraft.CaptionInstagram = field.NewString(tableName, "caption_instagram")
 	_postDraft.CaptionTiktok = field.NewString(tableName, "caption_tiktok")
+	_postDraft.CaptionLinkedin = field.NewString(tableName, "caption_linkedin")
 
 	_postDraft.fillFieldMap()
 
@@ -72,6 +73,7 @@ type postDraft struct {
 	CostUsd          field.Float64
 	CaptionInstagram field.String
 	CaptionTiktok    field.String
+	CaptionLinkedin  field.String
 
 	fieldMap map[string]field.Expr
 }
@@ -106,6 +108,7 @@ func (p *postDraft) updateTableName(table string) *postDraft {
 	p.CostUsd = field.NewFloat64(table, "cost_usd")
 	p.CaptionInstagram = field.NewString(table, "caption_instagram")
 	p.CaptionTiktok = field.NewString(table, "caption_tiktok")
+	p.CaptionLinkedin = field.NewString(table, "caption_linkedin")
 
 	p.fillFieldMap()
 
@@ -132,7 +135,7 @@ func (p *postDraft) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (p *postDraft) fillFieldMap() {
-	p.fieldMap = make(map[string]field.Expr, 18)
+	p.fieldMap = make(map[string]field.Expr, 19)
 	p.fieldMap["id"] = p.ID
 	p.fieldMap["client_id"] = p.ClientID
 	p.fieldMap["user_id"] = p.UserID
@@ -151,6 +154,7 @@ func (p *postDraft) fillFieldMap() {
 	p.fieldMap["cost_usd"] = p.CostUsd
 	p.fieldMap["caption_instagram"] = p.CaptionInstagram
 	p.fieldMap["caption_tiktok"] = p.CaptionTiktok
+	p.fieldMap["caption_linkedin"] = p.CaptionLinkedin
 }
 
 func (p postDraft) clone(db *gorm.DB) postDraft {

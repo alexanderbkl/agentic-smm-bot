@@ -51,10 +51,11 @@ func NewEnqueuer(client *river.Client[*sql.Tx]) *Enqueuer {
 // EnqueuePublishPost inserts a publish_post job scheduled to run at
 // scheduledAt, using tx so the insert commits atomically with whatever
 // other change the caller is persisting in the same transaction.
-func (e *Enqueuer) EnqueuePublishPost(ctx context.Context, tx *sql.Tx, postDraftID, chatID int64, scheduledAt time.Time) (int64, error) {
+func (e *Enqueuer) EnqueuePublishPost(ctx context.Context, tx *sql.Tx, postDraftID, chatID int64, platform string, scheduledAt time.Time) (int64, error) {
 	result, err := e.client.InsertTx(ctx, tx, PublishPostArgs{
 		PostDraftID: postDraftID,
 		ChatID:      chatID,
+		Platform:    platform,
 	}, &river.InsertOpts{
 		Queue:       QueueDefault,
 		ScheduledAt: scheduledAt,

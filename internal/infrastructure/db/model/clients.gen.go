@@ -34,6 +34,9 @@ type Client struct {
 	TiktokRefreshToken          *string        `gorm:"column:tiktok_refresh_token" json:"tiktok_refresh_token"`
 	TiktokRefreshTokenExpiresAt *time.Time     `gorm:"column:tiktok_refresh_token_expires_at" json:"tiktok_refresh_token_expires_at"`
 	TiktokExpiryNotifiedAt      *time.Time     `gorm:"column:tiktok_expiry_notified_at" json:"tiktok_expiry_notified_at"`
+	LinkedinPersonUrn           *string        `gorm:"column:linkedin_person_urn" json:"linkedin_person_urn"`
+	LinkedinAccessToken         *string        `gorm:"column:linkedin_access_token" json:"linkedin_access_token"`
+	LinkedinTokenExpiresAt      *time.Time     `gorm:"column:linkedin_token_expires_at" json:"linkedin_token_expires_at"`
 }
 
 // TableName Client's table name

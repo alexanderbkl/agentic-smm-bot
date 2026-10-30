@@ -101,27 +101,31 @@ they return `501`.
 | DELETE | `/api/v1/clients/{id}` | —                                                                                 | `204`                                    |
 
 
-Client objects also include `instagram_connected`, `tiktok_connected`, and (when known) `tiktok_token_expires_at` / `tiktok_refresh_token_expires_at` (RFC 3339), so the UI can show when a TikTok connection needs renewing.
+Client objects also include `instagram_connected`, `tiktok_connected`, `linkedin_connected`, and (when known) `tiktok_token_expires_at` / `tiktok_refresh_token_expires_at` / `linkedin_token_expires_at` (RFC 3339), so the UI can show when a connection needs renewing. LinkedIn tokens last ~60 days and cannot be refreshed.
 
 ### Social connections (web client profile → **Edit client**)
 
 | Method | Path | Body | Notes |
 | ------ | ---- | ---- | ----- |
-| GET    | `/api/v1/integrations` | — | `{ contact_email, contact_telegram, tiktok_oauth_enabled, bot_username }` (from `CONTACT_EMAIL` / `CONTACT_TELEGRAM` / TikTok OAuth config); drives the connection guides |
+| GET    | `/api/v1/integrations` | — | `{ contact_email, contact_telegram, tiktok_oauth_enabled, linkedin_oauth_enabled, bot_username }` (from `CONTACT_EMAIL` / `CONTACT_TELEGRAM` / TikTok OAuth config); drives the connection guides |
 | PUT    | `/api/v1/clients/{id}/instagram` | `{ account_id, access_token }` | Stores Graph API credentials (numeric account ID + long-lived token) → updated `Client`; `400` on blank/non-numeric ID |
 | POST   | `/api/v1/clients/{id}/tiktok/authorize` | — | `{ url }` TikTok Login Kit authorization URL; `501` if `TIKTOK_*` OAuth settings are missing |
+| POST   | `/api/v1/clients/{id}/linkedin/authorize` | — | `{ url }` LinkedIn OAuth (OpenID Connect) authorization URL, scopes `openid profile email w_member_social`; `501` if `LINKEDIN_*` OAuth settings are missing |
 
 The web UI redirects the browser to the returned TikTok URL. Web-initiated OAuth `state` is tagged
 `web`, so after `GET /oauth/tiktok/callback` stores the `open_id` and tokens the backend redirects
 (`303`) to `{WEB_UI_BASE_URL}/?tiktok=connected|failed&client_id={id}`; the UI shows a toast, refreshes
 the client and reopens its profile. Telegram-initiated flows keep the HTML confirmation page.
+The LinkedIn flow works the same way via `GET /oauth/linkedin/callback`, storing `linkedin_person_urn`,
+the access token and `linkedin_token_expires_at`, and redirecting to `{WEB_UI_BASE_URL}/?linkedin=connected|failed&client_id={id}`.
 ## Content engine (`/create_post` wizard → chat UI)
 
 `POST /api/v1/llm/post-ideas` — `{ client_id, topic, language }` →
 `{ "session_id"?: number, "variations": [PostVariation, PostVariation, PostVariation] }`, where
-`PostVariation = { caption, caption_instagram, caption_tiktok, hashtags: string[], image_prompt, cost_usd? }`.
+`PostVariation = { caption, caption_instagram, caption_tiktok, caption_linkedin, hashtags: string[], image_prompt, cost_usd? }`.
 `caption_instagram` is the long, hashtag-heavy Instagram copy with an engagement prompt; `caption_tiktok`
-is a fast hook for on-screen text/voiceover with minimal hashtags; `caption` stays as the generic fallback.
+is a fast hook for on-screen text/voiceover with minimal hashtags; `caption_linkedin` is a professional
+post (2-line hook, short paragraphs, 3–5 hashtags, ≤3000 characters); `caption` stays as the generic fallback.
 Every successful generation is persisted as a content session (see below); `session_id` identifies it and
 is omitted only if persistence failed (the generated variations are still returned).
 
@@ -193,18 +197,18 @@ otherwise or after a restart; the drafts themselves persist).
 | Method | Path                         | Body                                                                 |
 | ------ | ---------------------------- | --------------------------------------------------------------------- |
 | GET    | `/api/v1/posts?client_id=`   | `{ "posts": PostDraft[] }`                                            |
-| POST   | `/api/v1/posts`               | `{ client_id, session_id?, variation_index, caption, caption_instagram?, caption_tiktok?, hashtags, image_prompt }` |
+| POST   | `/api/v1/posts`               | `{ client_id, session_id?, variation_index, caption, caption_instagram?, caption_tiktok?, caption_linkedin?, hashtags, image_prompt }` |
 | GET    | `/api/v1/posts/{id}`          | —                                                                      |
 | DELETE | `/api/v1/posts/{id}`          | `204`                                                                  |
-| POST   | `/api/v1/posts/{id}/publish`  | `{ "platform": "instagram" \| "tiktok" }` → `{ "media_id": string }`   |
+| POST   | `/api/v1/posts/{id}/publish`  | `{ "platform": "instagram" \| "tiktok" \| "linkedin" }` → `{ "media_id": string }`   |
 | POST   | `/api/v1/posts/{id}/schedule` | `{ "scheduled_at": ISO8601 }` → `204`                                  |
 | POST   | `/api/v1/posts/{id}/media`    | upload your own image/video (see below) → `201`                         |
 
 Publish/schedule error states (identical for JWT and API-token callers):
 
 - `422` — the client has no credentials for the target platform (publish: `platform`; schedule:
-  Instagram, or TikTok for TikTok-only clients), the draft has no saved image/video attached
-  (immediate TikTok publishing needs a video), or publishing/scheduling is not enabled on
+  Instagram, or TikTok/LinkedIn for clients connected only to those), the draft has no saved image/video attached
+  (immediate TikTok publishing needs a video; LinkedIn accepts text-only posts), or publishing/scheduling is not enabled on
   the server (no object storage / job queue).
 - `400` — `scheduled_at` missing / not in the future. (An unrecognized `platform` falls back to `instagram`.)
 - `409` — the draft is already published.
@@ -219,7 +223,7 @@ created. Accepts `multipart/form-data` with a single `file` field, or JSON `{ "f
 as videos (`400` otherwise; `413` above 50 MB). The media is attached to the draft immediately
 (`status: "saved"`, `provider: "user_upload"`, free) → `201 { "kind": "image"|"video", "image"|"video": … }`.
 
-Post drafts include `caption_instagram` and `caption_tiktok`. Publishing (immediate or scheduled) picks
+Post drafts include `caption_instagram`, `caption_tiktok` and `caption_linkedin`. Publishing (immediate or scheduled) picks
 the caption for the target platform and falls back to the generic `caption` when it is empty.
 
 ## Images (🎨 Generate Image)

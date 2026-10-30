@@ -35,6 +35,8 @@ type clientDTO struct {
 	TikTokConnected           bool       `json:"tiktok_connected"`
 	TikTokTokenExpiresAt      *time.Time `json:"tiktok_token_expires_at,omitempty"`
 	TikTokRefreshTokenExpires *time.Time `json:"tiktok_refresh_token_expires_at,omitempty"`
+	LinkedInConnected         bool       `json:"linkedin_connected"`
+	LinkedInTokenExpiresAt    *time.Time `json:"linkedin_token_expires_at,omitempty"`
 }
 
 func toClientDTO(c domain.Client) clientDTO {
@@ -52,6 +54,8 @@ func toClientDTO(c domain.Client) clientDTO {
 		TikTokConnected:           c.HasTikTokCredentials(),
 		TikTokTokenExpiresAt:      c.TikTokTokenExpiresAt,
 		TikTokRefreshTokenExpires: c.TikTokRefreshTokenExpiresAt,
+		LinkedInConnected:         c.HasLinkedInCredentials(),
+		LinkedInTokenExpiresAt:    c.LinkedInTokenExpiresAt,
 	}
 }
 
@@ -119,6 +123,7 @@ type postVariationDTO struct {
 	Caption          string   `json:"caption"`
 	CaptionInstagram string   `json:"caption_instagram,omitempty"`
 	CaptionTikTok    string   `json:"caption_tiktok,omitempty"`
+	CaptionLinkedIn  string   `json:"caption_linkedin,omitempty"`
 	Hashtags         []string `json:"hashtags"`
 	ImagePrompt      string   `json:"image_prompt,omitempty"`
 	CostUSD          *float64 `json:"cost_usd,omitempty"`
@@ -129,6 +134,7 @@ func toPostVariationDTO(v ports.PostVariation) postVariationDTO {
 		Caption:          v.Caption,
 		CaptionInstagram: v.CaptionInstagram,
 		CaptionTikTok:    v.CaptionTikTok,
+		CaptionLinkedIn:  v.CaptionLinkedIn,
 		Hashtags:         v.Hashtags,
 		ImagePrompt:      v.ImagePrompt,
 		CostUSD:          v.CostUSD,
@@ -176,6 +182,7 @@ func toContentSessionDTO(s domain.ContentSession) contentSessionDTO {
 			Caption:          v.Caption,
 			CaptionInstagram: v.CaptionInstagram,
 			CaptionTikTok:    v.CaptionTikTok,
+			CaptionLinkedIn:  v.CaptionLinkedIn,
 			Hashtags:         hashtags,
 			ImagePrompt:      v.ImagePrompt,
 			CostUSD:          v.CostUSD,
@@ -199,10 +206,12 @@ type postDraftDTO struct {
 	ClientID  int64  `json:"client_id"`
 	Variation int    `json:"variation_index"`
 	Caption   string `json:"caption"`
-	// CaptionInstagram/CaptionTikTok are the platform-specific variants
-	// (empty for drafts saved before the Omni-Channel Splitter).
+	// CaptionInstagram/CaptionTikTok/CaptionLinkedIn are the
+	// platform-specific variants (empty for drafts saved before the
+	// Omni-Channel Splitter).
 	CaptionInstagram string     `json:"caption_instagram"`
 	CaptionTikTok    string     `json:"caption_tiktok"`
+	CaptionLinkedIn  string     `json:"caption_linkedin"`
 	Hashtags         []string   `json:"hashtags"`
 	ImagePrompt      string     `json:"image_prompt,omitempty"`
 	CostUSD          *float64   `json:"cost_usd,omitempty"`
@@ -226,6 +235,7 @@ func toPostDraftDTO(d domain.PostDraft) postDraftDTO {
 		Caption:          d.Caption,
 		CaptionInstagram: d.CaptionInstagram,
 		CaptionTikTok:    d.CaptionTikTok,
+		CaptionLinkedIn:  d.CaptionLinkedIn,
 		Hashtags:         hashtags,
 		ImagePrompt:      d.ImagePrompt,
 		CostUSD:          d.CostUSD,
@@ -249,6 +259,7 @@ type createPostRequest struct {
 	Caption          string   `json:"caption"`
 	CaptionInstagram string   `json:"caption_instagram,omitempty"`
 	CaptionTikTok    string   `json:"caption_tiktok,omitempty"`
+	CaptionLinkedIn  string   `json:"caption_linkedin,omitempty"`
 	Hashtags         []string `json:"hashtags"`
 	ImagePrompt      string   `json:"image_prompt,omitempty"`
 	CostUSD          *float64 `json:"cost_usd,omitempty"`

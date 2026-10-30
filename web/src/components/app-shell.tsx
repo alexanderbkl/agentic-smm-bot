@@ -47,34 +47,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const sidebarVisible = isDocked ? !collapsed : drawerOpen;
 
-  // The TikTok OAuth callback redirects web-initiated flows back here with ?tiktok=connected|failed&client_id=N.
+  // The TikTok/LinkedIn OAuth callbacks redirect web-initiated flows back here with ?tiktok=connected|failed (or ?linkedin=...)&client_id=N.
   useEffect(() => {
     if (handledOAuthReturn.current || !isHydrated || !isAuthenticated) {
       return;
     }
     const params = new URLSearchParams(window.location.search);
-    const status = params.get("tiktok");
+    const provider = params.get("linkedin") ? "linkedin" : "tiktok";
+    const status = params.get(provider);
     if (status !== "connected" && status !== "failed") {
       return;
     }
     handledOAuthReturn.current = true;
     const clientId = Number(params.get("client_id")) || null;
-    params.delete("tiktok");
+    params.delete(provider);
     params.delete("client_id");
     const query = params.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
 
     if (status === "failed" || clientId === null) {
-      notify(t("tiktok.returnFailed"), "error");
+      notify(t(`${provider}.returnFailed`), "error");
       return;
     }
     selectClient(clientId);
     void refreshClient(clientId)
       .then((client) => {
-        notify(t("tiktok.returnConnected", { name: client.name }), "success");
+        notify(t(`${provider}.returnConnected`, { name: client.name }), "success");
         setProfileOpen(true);
       })
-      .catch(() => notify(t("tiktok.returnFailed"), "error"));
+      .catch(() => notify(t(`${provider}.returnFailed`), "error"));
   }, [isAuthenticated, isHydrated, notify, pathname, refreshClient, router, selectClient, t]);
 
   useEffect(() => {

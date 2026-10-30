@@ -13,9 +13,11 @@ import (
 // adapter layer.
 type JobEnqueuer interface {
 	// EnqueuePublishPost schedules a job to publish postDraftID at
-	// scheduledAt, notifying chatID with the outcome. tx must be the same
-	// *sql.Tx used to persist the caller's own change (e.g. marking the
+	// scheduledAt, notifying chatID with the outcome. platform selects the
+	// publisher (ports.PublisherInstagram/TikTok/LinkedIn); empty lets the
+	// worker pick one from the client's connected accounts. tx must be the
+	// same *sql.Tx used to persist the caller's own change (e.g. marking the
 	// draft as scheduled), so the enqueue commits or rolls back alongside
 	// it (transactional outbox pattern). It returns the enqueued job's ID.
-	EnqueuePublishPost(ctx context.Context, tx *sql.Tx, postDraftID, chatID int64, scheduledAt time.Time) (jobID int64, err error)
+	EnqueuePublishPost(ctx context.Context, tx *sql.Tx, postDraftID, chatID int64, platform string, scheduledAt time.Time) (jobID int64, err error)
 }

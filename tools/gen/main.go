@@ -129,16 +129,18 @@ func fail(format string, args ...interface{}) {
 	os.Exit(1)
 }
 
-// nullableInstagramFields renders the clients table's nullable Instagram
-// and TikTok credential columns as pointer types (instead of gen's default
-// zero-value scalars) so repository code can distinguish "not configured"
-// from a real zero value.
+// nullableInstagramFields renders the clients table's nullable Instagram,
+// TikTok and LinkedIn credential columns as pointer types (instead of
+// gen's default zero-value scalars) so repository code can distinguish
+// "not configured" from a real zero value.
 func nullableInstagramFields(f gen.Field) gen.Field {
 	switch f.ColumnName {
 	case "instagram_account_id", "instagram_access_token",
-		"tiktok_open_id", "tiktok_access_token", "tiktok_refresh_token":
+		"tiktok_open_id", "tiktok_access_token", "tiktok_refresh_token",
+		"linkedin_person_urn", "linkedin_access_token":
 		f.Type = "*string"
-	case "instagram_token_expires_at", "tiktok_token_expires_at", "tiktok_refresh_token_expires_at", "tiktok_expiry_notified_at":
+	case "instagram_token_expires_at", "tiktok_token_expires_at", "tiktok_refresh_token_expires_at", "tiktok_expiry_notified_at",
+		"linkedin_token_expires_at":
 		f.Type = "*time.Time"
 	}
 	return f

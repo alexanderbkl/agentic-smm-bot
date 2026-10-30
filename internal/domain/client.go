@@ -48,8 +48,34 @@ type Client struct {
 	TikTokRefreshToken *string
 	// TikTokRefreshTokenExpiresAt records when TikTokRefreshToken expires.
 	TikTokRefreshTokenExpiresAt *time.Time
-	CreatedAt                   time.Time
-	UpdatedAt                   time.Time
+	// LinkedInPersonURN is the member's URN ("urn:li:person:{sub}"), the
+	// author used when publishing through LinkedIn's Posts API. Nil means
+	// LinkedIn publishing hasn't been configured for this client yet.
+	LinkedInPersonURN *string
+	// LinkedInAccessToken is the OAuth access token (valid ~60 days)
+	// authorized with the w_member_social scope.
+	LinkedInAccessToken *string
+	// LinkedInTokenExpiresAt records when LinkedInAccessToken expires.
+	// LinkedIn issues no refresh token to standard apps, so the member
+	// must reconnect after this time.
+	LinkedInTokenExpiresAt *time.Time
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
+// HasLinkedInCredentials reports whether the client has both a LinkedIn
+// person URN and access token configured, i.e. is ready to publish via
+// ports.SocialPublisher.
+func (c Client) HasLinkedInCredentials() bool {
+	return c.LinkedInPersonURN != nil && *c.LinkedInPersonURN != "" &&
+		c.LinkedInAccessToken != nil && *c.LinkedInAccessToken != ""
+}
+
+// LinkedInTokens is the result of a LinkedIn OAuth token exchange.
+type LinkedInTokens struct {
+	PersonURN            string
+	AccessToken          string
+	AccessTokenExpiresAt time.Time
 }
 
 // HasInstagramCredentials reports whether the client has both an Instagram

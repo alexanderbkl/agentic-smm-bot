@@ -228,6 +228,9 @@ type BotUseCase struct {
 	// TikTok OAuth authorization link instead of asking for raw
 	// credentials (see SetTikTokOAuth).
 	tiktokLinker TikTokAuthLinker
+	// linkedinLinker, when enabled, lets "Connect LinkedIn" send the user a
+	// LinkedIn OAuth authorization link (see SetLinkedInOAuth).
+	linkedinLinker LinkedInAuthLinker
 	// contactEmail/contactTelegram tell users how to reach the developer
 	// (see SetContact).
 	contactEmail    string
@@ -241,6 +244,13 @@ type BotUseCase struct {
 // TikTokAuthLinker builds TikTok OAuth authorization links; implemented by
 // tiktokoauth.Service.
 type TikTokAuthLinker interface {
+	Enabled() bool
+	LinkFor(clientID, chatID int64, lang string) string
+}
+
+// LinkedInAuthLinker builds LinkedIn OAuth authorization links; implemented
+// by linkedinoauth.Service.
+type LinkedInAuthLinker interface {
 	Enabled() bool
 	LinkFor(clientID, chatID int64, lang string) string
 }
@@ -517,6 +527,11 @@ func (u *BotUseCase) SetSupportRepository(support ports.SupportRepository) {
 // SetTikTokOAuth enables the OAuth-based "Connect TikTok" flow.
 func (u *BotUseCase) SetTikTokOAuth(l TikTokAuthLinker) {
 	u.tiktokLinker = l
+}
+
+// SetLinkedInOAuth enables the OAuth-based "Connect LinkedIn" flow.
+func (u *BotUseCase) SetLinkedInOAuth(l LinkedInAuthLinker) {
+	u.linkedinLinker = l
 }
 
 // SetContact configures the developer contact details shown in the

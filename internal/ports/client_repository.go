@@ -23,4 +23,8 @@ type ClientRepository interface {
 	// credentials used by ports.SocialPublisher to publish on behalf of
 	// this client, mirroring UpdateInstagramCredentials.
 	UpdateTikTokCredentials(ctx context.Context, id int64, openID string, accessToken string, expiresAt *time.Time) error
+	// UpdateLinkedInCredentials persists the LinkedIn person URN and OAuth
+	// access token used by ports.SocialPublisher to publish on behalf of
+	// this client.
+	UpdateLinkedInCredentials(ctx context.Context, id int64, personURN string, accessToken string, expiresAt *time.Time) error
 }

@@ -1518,8 +1518,10 @@ func (u *BotUseCase) HandleWizardPhoto(ctx context.Context, chatID int64, fileID
 
 	data, err := u.tg.DownloadFile(fileID)
 	if err != nil {
+		log.Printf("image wizard: download photo failed for chat %d: %v", chatID, err)
 		return true, fmt.Errorf("download wizard photo: %w", err)
 	}
+	log.Printf("image wizard: received photo for chat %d (%d bytes)", chatID, len(data))
 
 	state.images = append(state.images, ports.ImageInput{
 		Data:     data,
@@ -1588,7 +1590,8 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 	}
 
 	u.runAsync(func() {
-		u.finishImageWizardAsync(ctx, chatID, state, provider, prompt)
+		// The request ctx may be cancelled once the update handler returns.
+		u.finishImageWizardAsync(context.Background(), chatID, state, provider, prompt)
 	})
 	return nil
 }
@@ -1597,12 +1600,14 @@ func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state 
 // call and persistence/reply, run on a background goroutine by
 // finishImageWizard (see runAsync).
 func (u *BotUseCase) finishImageWizardAsync(ctx context.Context, chatID int64, state *imageWizardState, provider ports.ImageProvider, prompt string) {
+	log.Printf("edit image: start chat=%d client=%d provider=%s photos=%d prompt_len=%d", chatID, state.clientID, provider.Name(), len(state.images), len(prompt))
 	asset, err := provider.EditImage(ctx, ports.ImageEditRequest{
 		Prompt: prompt,
 		Lang:   string(state.lang),
 		Images: state.images,
 	})
 	if err != nil {
+		log.Printf("edit image: provider %s failed for chat %d: %v", provider.Name(), chatID, err)
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, prompt, err); handledErr == nil {
 			return
 		}
@@ -1610,8 +1615,10 @@ func (u *BotUseCase) finishImageWizardAsync(ctx context.Context, chatID int64, s
 		return
 	}
 
+	log.Printf("edit image: provider returned %d bytes (ext %q) for chat %d", len(asset.Data), asset.Extension, chatID)
 	absPath, err := u.imageStore.Save(asset.Data, asset.Extension)
 	if err != nil {
+		log.Printf("edit image: save image for chat %d: %v", chatID, err)
 		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed"))
 		return
 	}
@@ -1627,6 +1634,7 @@ func (u *BotUseCase) finishImageWizardAsync(ctx context.Context, chatID int64, s
 		Status:         domain.ImageStatusCached,
 	}
 	if err := u.generatedImages.Create(ctx, record); err != nil {
+		log.Printf("edit image: persist generated image for chat %d: %v", chatID, err)
 		_ = u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generation_failed"))
 		return
 	}
@@ -1640,7 +1648,9 @@ func (u *BotUseCase) finishImageWizardAsync(ctx context.Context, chatID int64, s
 			{Text: i18n.T(state.lang, "button.generate_video") + priceSuffix(estimateVideoCostUSD(ports.VideoProviderWan25, 0)), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, record.ID, ports.VideoProviderWan25)},
 		},
 	}
-	_ = u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows)
+	if err := u.tg.SendPhotoWithInlineKeyboard(chatID, asset.Data, filepath.Base(absPath), caption, rows); err != nil {
+		log.Printf("edit image: send photo to chat %d: %v", chatID, err)
+	}
 }
 
 // keepImage handles cbImgKeep taps: it persists the post draft the image

@@ -373,6 +373,7 @@ func (u *BotUseCase) finishStandaloneImageWizard(ctx context.Context, chatID int
 		Lang:   string(state.lang),
 	})
 	if err != nil {
+		log.Printf("generate standalone image: provider %s failed for chat %d: %v", provider.Name(), chatID, err)
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, state.lang, prompt, err); handledErr == nil {
 			return
 		}

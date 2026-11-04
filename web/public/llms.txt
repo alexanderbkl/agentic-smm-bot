@@ -1,6 +1,6 @@
 # Agentic SMM API
 
-> Agentic SMM is an AI social media manager (Telegram bot + web app). Its REST API lets scripts and AI agents do everything the bot can: manage clients (brands), generate AI post ideas, images and videos, attach media to drafts, and publish or schedule to Instagram and TikTok.
+> Agentic SMM is an AI social media manager (Telegram bot + web app). Its REST API lets scripts and AI agents do everything the bot can: manage clients (brands), generate AI post ideas, images and videos, attach media to drafts, and publish or schedule to Instagram, TikTok and LinkedIn.
 
 - Base URL: `/api/v1` on this origin. JSON in, JSON out. Errors are always `{ "error": string }`.
 - Auth: send `Authorization: Bearer <token>`. Use a personal API token (`smm_live_` + 64 hex chars, created in the web app under Settings → API tokens) or a 24 h web session JWT.
@@ -20,7 +20,8 @@
 - [Authentication](/docs/authentication): JWT vs `smm_live_` API tokens, header-only rules
 - [API tokens](/docs/tokens): `POST/GET /api/v1/settings/tokens`, `DELETE /api/v1/settings/tokens/{id}`, 25-token limit, raw token shown once
 - [Endpoints overview](/docs/endpoints): `/images/edit`, `/posts/{id}/media`, publish/schedule error contract
-- [Clients](/docs/endpoints/clients): clients, Instagram/TikTok connections
+- [Instagram](/docs/platforms/instagram), [TikTok](/docs/platforms/tiktok), [LinkedIn](/docs/platforms/linkedin): connect an account (Graph API token, Login Kit OAuth, LinkedIn OAuth) and publish
+- [Clients](/docs/endpoints/clients): clients, Instagram/TikTok/LinkedIn connections
 - [Content engine](/docs/endpoints/content-engine): post ideas, modify, newsjack, roast, bulk month plan
 - [Posts](/docs/endpoints/posts): drafts, publish, schedule
 - [Images](/docs/endpoints/images) and [Videos](/docs/endpoints/videos): async generation, keep/discard, media streaming

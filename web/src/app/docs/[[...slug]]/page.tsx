@@ -41,7 +41,7 @@ function jsonLd(page: DocsPage) {
         "@id": `${base}/docs#api`,
         name: "Agentic SMM REST API",
         description:
-          "REST API for an AI social media manager: clients, AI post ideas, images, videos, Instagram/TikTok publishing and scheduling. Authenticate with a Bearer smm_live_ API token.",
+          "REST API for an AI social media manager: clients, AI post ideas, images, videos, Instagram/TikTok/LinkedIn publishing and scheduling. Authenticate with a Bearer smm_live_ API token.",
         documentation: `${base}/docs`,
         termsOfService: `${base}/terms`,
         endpointUrl: `${base}/api/v1`,

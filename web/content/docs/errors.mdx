@@ -19,7 +19,7 @@ Every error response has the same shape:
 | `409` | Conflict | The post is already published |
 | `413` | Payload Too Large | Image over 10 MB, or upload over 50 MB |
 | `422` | Unprocessable Entity | Publish or schedule without platform credentials or saved media, or with the feature disabled |
-| `501` | Not Implemented | A feature is not configured on this server (API tokens, TikTok OAuth) |
+| `501` | Not Implemented | A feature is not configured on this server (API tokens, TikTok or LinkedIn OAuth) |
 | `500` | Internal Server Error | Unexpected failure. Retry with backoff |
 
 <Callout type="info">

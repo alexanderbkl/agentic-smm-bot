@@ -335,16 +335,16 @@ const paths = {
     }),
   },
   "/api/v1/clients/{id}/instagram": {
-    put: op(T.clients, "connectInstagram", "Store Instagram Graph API credentials", undefined, { 200: ok("Updated client", ref("Client")), ...OWNED }, { parameters: [idParam("Client ID")], requestBody: body(ref("InstagramConnectRequest")) }),
+    put: op(T.clients, "connectInstagram", "Store Instagram Graph API credentials", "Stores the numeric Instagram Business/Creator account ID and a long-lived Meta Graph API access token (about 60 days). Returns 400 when `account_id` is blank or non-numeric. Setup guide: /docs/platforms/instagram.", { 200: ok("Updated client", ref("Client")), ...OWNED }, { parameters: [idParam("Client ID")], requestBody: body(ref("InstagramConnectRequest")) }),
   },
   "/api/v1/clients/{id}/tiktok/authorize": {
-    post: op(T.clients, "authorizeTikTok", "Start TikTok Login Kit OAuth", "Returns the authorization URL to redirect the user to.", { 200: ok("Authorization URL", ref("URLResponse")), 501: res("NotImplemented"), ...OWNED }, { parameters: [idParam("Client ID")] }),
+    post: op(T.clients, "authorizeTikTok", "Start TikTok Login Kit OAuth", "Returns the TikTok authorization URL to redirect the user to. The callback stores the open_id and tokens (the refresh token lasts about 365 days) and redirects to the web UI with `?tiktok=connected|failed&client_id={id}`. Returns 501 when TikTok OAuth is not configured. Setup guide: /docs/platforms/tiktok.", { 200: ok("Authorization URL", ref("URLResponse")), 501: res("NotImplemented"), ...OWNED }, { parameters: [idParam("Client ID")] }),
   },
   "/api/v1/clients/{id}/linkedin/authorize": {
-    post: op(T.clients, "authorizeLinkedIn", "Start LinkedIn OAuth", "Returns the authorization URL (scopes openid, profile, email, w_member_social) to redirect the user to. The callback at `GET /oauth/linkedin/callback` stores the 60-day token, notifies Telegram and redirects to the web UI with `?linkedin=connected&client_id={id}`.", { 200: ok("Authorization URL", ref("URLResponse")), 501: res("NotImplemented"), ...OWNED }, { parameters: [idParam("Client ID")] }),
+    post: op(T.clients, "authorizeLinkedIn", "Start LinkedIn OAuth", "Returns the authorization URL (scopes openid, profile, email, w_member_social) to redirect the user to. The callback at `GET /oauth/linkedin/callback` stores the 60-day token, notifies Telegram and redirects to the web UI with `?linkedin=connected|failed&client_id={id}`. LinkedIn tokens cannot be refreshed, so reconnect before `linkedin_token_expires_at`. Returns 501 when LinkedIn OAuth is not configured. Setup guide: /docs/platforms/linkedin.", { 200: ok("Authorization URL", ref("URLResponse")), 501: res("NotImplemented"), ...OWNED }, { parameters: [idParam("Client ID")] }),
   },
   "/api/v1/integrations": {
-    get: op(T.clients, "getIntegrations", "Integration/contact settings", undefined, { 200: ok("Integrations", ref("Integrations")), ...COMMON }),
+    get: op(T.clients, "getIntegrations", "Integration/contact settings", "Returns the operator contact details and whether TikTok and LinkedIn OAuth are enabled on this server, so clients know which connection flows are available.", { 200: ok("Integrations", ref("Integrations")), ...COMMON }),
   },
   "/api/v1/llm/post-ideas": {
     post: op(T.content, "generatePostIdeas", "Generate 3 post variations", undefined, { 200: ok("Variations", ref("PostIdeasResponse")), ...GENERATION }, { requestBody: body(ref("PostIdeasRequest")) }),

@@ -433,6 +433,7 @@ func (p *bulkPlanner) buildItem(ctx context.Context, req bulkPlanRequest, index 
 		Caption:          caption,
 		CaptionInstagram: concept.CaptionInstagram,
 		CaptionTikTok:    concept.CaptionTikTok,
+		CaptionLinkedIn:  concept.CaptionLinkedIn,
 		Hashtags:         strings.Join(concept.Hashtags, " "),
 		ImagePrompt:      concept.ImagePrompt,
 		Status:           domain.PostDraftStatusDraft,
@@ -516,7 +517,7 @@ func (p *bulkPlanner) scheduleItems(ctx context.Context, req bulkPlanRequest, it
 		at := times[n]
 		draftID := items[i].PostDraftID
 		err := p.postDrafts.Schedule(ctx, draftID, at, req.chatID, func(ctx context.Context, tx *sql.Tx) (int64, error) {
-			return p.jobs.EnqueuePublishPost(ctx, tx, draftID, req.chatID, at)
+			return p.jobs.EnqueuePublishPost(ctx, tx, draftID, req.chatID, "", at)
 		})
 		if err != nil {
 			log.Printf("bulk plan: schedule draft %d: %v", draftID, err)

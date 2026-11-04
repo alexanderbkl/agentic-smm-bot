@@ -46,6 +46,9 @@ func newClient(db *gorm.DB, opts ...gen.DOOption) client {
 	_client.TiktokRefreshToken = field.NewString(tableName, "tiktok_refresh_token")
 	_client.TiktokRefreshTokenExpiresAt = field.NewTime(tableName, "tiktok_refresh_token_expires_at")
 	_client.TiktokExpiryNotifiedAt = field.NewTime(tableName, "tiktok_expiry_notified_at")
+	_client.LinkedinPersonUrn = field.NewString(tableName, "linkedin_person_urn")
+	_client.LinkedinAccessToken = field.NewString(tableName, "linkedin_access_token")
+	_client.LinkedinTokenExpiresAt = field.NewTime(tableName, "linkedin_token_expires_at")
 
 	_client.fillFieldMap()
 
@@ -76,6 +79,9 @@ type client struct {
 	TiktokRefreshToken          field.String
 	TiktokRefreshTokenExpiresAt field.Time
 	TiktokExpiryNotifiedAt      field.Time
+	LinkedinPersonUrn           field.String
+	LinkedinAccessToken         field.String
+	LinkedinTokenExpiresAt      field.Time
 
 	fieldMap map[string]field.Expr
 }
@@ -112,6 +118,9 @@ func (c *client) updateTableName(table string) *client {
 	c.TiktokRefreshToken = field.NewString(table, "tiktok_refresh_token")
 	c.TiktokRefreshTokenExpiresAt = field.NewTime(table, "tiktok_refresh_token_expires_at")
 	c.TiktokExpiryNotifiedAt = field.NewTime(table, "tiktok_expiry_notified_at")
+	c.LinkedinPersonUrn = field.NewString(table, "linkedin_person_urn")
+	c.LinkedinAccessToken = field.NewString(table, "linkedin_access_token")
+	c.LinkedinTokenExpiresAt = field.NewTime(table, "linkedin_token_expires_at")
 
 	c.fillFieldMap()
 
@@ -136,7 +145,7 @@ func (c *client) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (c *client) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 20)
+	c.fieldMap = make(map[string]field.Expr, 23)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["user_id"] = c.UserID
 	c.fieldMap["name"] = c.Name
@@ -157,6 +166,9 @@ func (c *client) fillFieldMap() {
 	c.fieldMap["tiktok_refresh_token"] = c.TiktokRefreshToken
 	c.fieldMap["tiktok_refresh_token_expires_at"] = c.TiktokRefreshTokenExpiresAt
 	c.fieldMap["tiktok_expiry_notified_at"] = c.TiktokExpiryNotifiedAt
+	c.fieldMap["linkedin_person_urn"] = c.LinkedinPersonUrn
+	c.fieldMap["linkedin_access_token"] = c.LinkedinAccessToken
+	c.fieldMap["linkedin_token_expires_at"] = c.LinkedinTokenExpiresAt
 }
 
 func (c client) clone(db *gorm.DB) client {

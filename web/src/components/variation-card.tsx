@@ -18,7 +18,7 @@ function serializeVariation(caption: string, hashtags: string[], imagePrompt: un
   return `Caption: ${caption}\nHashtags: ${hashtags.join(" ")}\nImage prompt: ${typeof imagePrompt === "string" ? imagePrompt : ""}`;
 }
 
-type CaptionTab = "general" | "instagram" | "tiktok";
+type CaptionTab = "general" | "instagram" | "tiktok" | "linkedin";
 
 type VariationCardProps = {
   client: Client;
@@ -64,6 +64,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
     { key: "general", label: t("variation.captionGeneral"), text: caption },
     ...(platformCaptions.instagram ? [{ key: "instagram" as const, label: "Instagram", text: platformCaptions.instagram }] : []),
     ...(platformCaptions.tiktok ? [{ key: "tiktok" as const, label: "TikTok", text: platformCaptions.tiktok }] : []),
+    ...(platformCaptions.linkedin ? [{ key: "linkedin" as const, label: "LinkedIn", text: platformCaptions.linkedin }] : []),
   ];
   const activeCaption = captionTabs.find((tab) => tab.key === captionTab) ?? captionTabs[0];
   const imageReady = image?.status === "cached" || image?.status === "saved";
@@ -130,6 +131,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
           hashtags,
           ...(platformCaptions.instagram ? { caption_instagram: platformCaptions.instagram } : {}),
           ...(platformCaptions.tiktok ? { caption_tiktok: platformCaptions.tiktok } : {}),
+          ...(platformCaptions.linkedin ? { caption_linkedin: platformCaptions.linkedin } : {}),
         }),
       });
       setDraft(created);

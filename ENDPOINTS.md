@@ -42,6 +42,10 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
   **🚀 Publish to TikTok** (`post_publish_tiktok`) button, implemented by
   `internal/adapters/publisher/tiktok.go` (TikTok Content Posting API v2, submit-then-poll, mirroring
   the Instagram adapter). See "TikTok publishing" below.
+- Added **LinkedIn publishing**: **🔗 Connect LinkedIn** (`client_connect_linkedin`, OAuth only) and
+  **🚀 Publish to LinkedIn** (`post_publish_linkedin`), implemented by
+  `internal/adapters/linkedinoauth` and `internal/adapters/publisher/linkedin.go` (LinkedIn REST
+  `/rest/posts`, `/rest/images` and `/rest/videos`). See "LinkedIn publishing" below.
 - Image/video generation (`img_gen`, `client_img_edit`/`client_img_from_examples` prompts, the
   standalone video/image-to-video wizards, and the new standalone image wizard) now runs in a
   background goroutine: the handler replies with **"⏳ Generating…"** immediately so the Telegram
@@ -311,6 +315,29 @@ Content Posting API only accepts video uploads, unlike Instagram which also acce
    `platform` field so it can be extended to schedule TikTok publishes in the future (see
    `internal/adapters/jobs/publish_post.go`).
 
+### LinkedIn publishing (per-client)
+
+1. **🔗 Connect LinkedIn** (`client_connect_linkedin`, `startLinkedInWizard`): when `LINKEDIN_CLIENT_ID`,
+   `LINKEDIN_CLIENT_SECRET` and `LINKEDIN_REDIRECT_URI` are set, the bot sends a **💼 Authorize with
+   LinkedIn** URL button (OpenID Connect authorization-code flow, scopes `openid profile email
+   w_member_social`; a signed 30-minute `state` binds client + chat). LinkedIn redirects to
+   `GET /oauth/linkedin/callback` on `cmd/webapi` (`internal/adapters/linkedinoauth`), which exchanges the
+   code, reads `sub` from `/v2/userinfo`, stores `linkedin_person_urn` (`urn:li:person:{sub}`), the access
+   token and `linkedin_token_expires_at` (`ClientRepository.UpdateLinkedInCredentials`) and messages the
+   chat. LinkedIn tokens last ~60 days and cannot be refreshed, so the profile shows the expiry and the
+   user reconnects. Without OAuth configured the bot replies that LinkedIn isn't configured.
+2. Saved drafts show a **💼 LinkedIn** caption snippet (`caption_linkedin`) and, when the client has
+   LinkedIn credentials, a **🚀 Publish to LinkedIn** (`post_publish_linkedin`) button — also for
+   text-only drafts, since LinkedIn is the only platform that can publish without media.
+3. `publishPostDraft` with `platform=linkedin` uses `draft.CaptionFor("linkedin")` (`caption_linkedin`,
+   falling back to `caption` + hashtags). The adapter (`LinkedIn-Version` header, default `202510`)
+   publishes text via `POST /rest/posts`, images via `/rest/images?action=initializeUpload`, and videos via
+   4MB-chunked `/rest/videos` uploads with `finalizeUpload` and polling for `AVAILABLE`. Commentary is
+   capped at 3000 characters.
+4. Scheduled posts use the River `publish_post` job: it publishes to Instagram, or to TikTok/LinkedIn for
+   clients connected only to those (LinkedIn has no native scheduling API, so the job fires the publisher
+   at the scheduled UTC time).
+
 ---
 
 ## Inline keyboard callback actions
@@ -349,6 +376,8 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `client_connect_tiktok` | client ID | `startTikTokWizard` | Starts the 2-step wizard that collects and persists the client's TikTok `open_id` and Content Posting API access token (see "TikTok publishing" above). |
 | `post_publish` | post draft ID | `publishPostDraft` (platform `instagram`) | Publishes the post draft to Instagram via `SocialPublisher`: an attached video takes precedence and is published as a Reel, otherwise the first attached image is published as a photo post; marks the draft `published` on success (see "Instagram publishing" above). |
 | `post_publish_tiktok` | post draft ID | `publishPostDraft` (platform `tiktok`) | Publishes the post draft's attached video to TikTok via `SocialPublisher` (video-only; the button/post requires an attached video); marks the draft `published` on success (see "TikTok publishing" above). |
+| `client_connect_linkedin` | client ID | `startLinkedInWizard` | Sends the **💼 Authorize with LinkedIn** OAuth URL button (or a "not configured" message when `LINKEDIN_*` settings are missing). |
+| `post_publish_linkedin` | post draft ID | `publishPostDraft` (platform `linkedin`) | Publishes the draft to LinkedIn via `SocialPublisher` using `caption_linkedin`; text-only drafts are allowed. |
 | `post_schedule` | post draft ID | `startScheduleWizard` | Starts the "Schedule Post" wizard, prompting for a future `YYYY-MM-DD HH:MM` (UTC) date/time; on confirmation the draft is marked `scheduled` and a `publish_post` job is enqueued to publish it (video-as-Reel or image) at that time. |
 | `client_img_from_examples` | client ID | `startImageWizard` (mode `imageWizardModeFromExamples`) | Starts the "Generate from photos" wizard, asking for up to `ports.MaxEditImages` (5) example photos plus a prompt (see "Image generation from examples / image editing" above). |
 | `client_img_edit` | client ID | `startImageWizard` (mode `imageWizardModeEdit`) | Starts the "Edit a photo" wizard, asking for 1 photo plus a prompt describing the edit. |
@@ -380,6 +409,7 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 - **🗓 One-Click Month** → `client_bulk_month:<id>` → theme or **Skip** (`bulk_skip:<id>`) → background bulk plan + auto-scheduling
 - **🔗 Connect Instagram** → `client_connect_instagram:<id>` → Instagram credentials wizard
 - **🔗 Connect TikTok** → `client_connect_tiktok:<id>` → TikTok credentials wizard
+- **🔗 Connect LinkedIn** → `client_connect_linkedin:<id>` → LinkedIn OAuth authorization button
 - **⬅️ Back to clients** → `client_list`
 
 ### Post variation sub-actions (nested under each generated variation)
@@ -412,6 +442,8 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
   video) → `post_publish:<postDraftID>`
 - **🚀 Publish to TikTok** (only while the post isn't `published`; TikTok requires an attached
   video) → `post_publish_tiktok:<postDraftID>`
+- **🚀 Publish to LinkedIn** (only while the post isn't `published` and the client has LinkedIn
+  connected; media is optional) → `post_publish_linkedin:<postDraftID>`
 - **🕒 Schedule Post** (only while the post isn't `published`/`scheduled` and has an attached image
   or video) → `post_schedule:<postDraftID>`
 

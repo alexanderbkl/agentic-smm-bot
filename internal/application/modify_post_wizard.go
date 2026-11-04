@@ -122,22 +122,24 @@ func (u *BotUseCase) finishModifyPostVariationWizard(ctx context.Context, chatID
 // serializePostVariation renders a PostVariation as plain text for the
 // "Original post variation" section of ModifyPostIdea's prompt.
 func serializePostVariation(variation ports.PostVariation) string {
-	return fmt.Sprintf("Caption: %s\nInstagram caption: %s\nTikTok caption: %s\nHashtags: %s\nImage prompt: %s",
+	return fmt.Sprintf("Caption: %s\nInstagram caption: %s\nTikTok caption: %s\nLinkedIn caption: %s\nHashtags: %s\nImage prompt: %s",
 		variation.Caption,
 		variation.CaptionInstagram,
 		variation.CaptionTikTok,
+		variation.CaptionLinkedIn,
 		strings.TrimSpace(strings.Join(variation.Hashtags, " ")),
 		variation.ImagePrompt,
 	)
 }
 
 // formatVariationCaptions renders a variation's copy for Telegram: the
-// Instagram and TikTok variants when the LLM produced them (Omni-Channel
-// Splitter), otherwise the generic caption.
+// Instagram, TikTok and LinkedIn variants when the LLM produced them
+// (Omni-Channel Splitter), otherwise the generic caption.
 func formatVariationCaptions(variation ports.PostVariation) string {
 	ig := strings.TrimSpace(variation.CaptionInstagram)
 	tt := strings.TrimSpace(variation.CaptionTikTok)
-	if ig == "" && tt == "" {
+	li := strings.TrimSpace(variation.CaptionLinkedIn)
+	if ig == "" && tt == "" && li == "" {
 		return variation.Caption
 	}
 	var parts []string
@@ -147,6 +149,9 @@ func formatVariationCaptions(variation ports.PostVariation) string {
 	if tt != "" {
 		parts = append(parts, "🎵 TikTok:\n"+tt)
 	}
+	if li != "" {
+		parts = append(parts, "💼 LinkedIn:\n"+li)
+	}
 	return strings.Join(parts, "\n\n")
 }
 
@@ -155,7 +160,8 @@ func formatVariationCaptions(variation ports.PostVariation) string {
 func formatDraftCaptions(draft domain.PostDraft, snippetLen int) string {
 	ig := strings.TrimSpace(draft.CaptionInstagram)
 	tt := strings.TrimSpace(draft.CaptionTikTok)
-	if ig == "" && tt == "" {
+	li := strings.TrimSpace(draft.CaptionLinkedIn)
+	if ig == "" && tt == "" && li == "" {
 		return draft.Caption
 	}
 	var parts []string
@@ -164,6 +170,9 @@ func formatDraftCaptions(draft domain.PostDraft, snippetLen int) string {
 	}
 	if tt != "" {
 		parts = append(parts, "🎵 TikTok: "+shortText(tt, snippetLen))
+	}
+	if li != "" {
+		parts = append(parts, "💼 LinkedIn: "+shortText(li, snippetLen))
 	}
 	return strings.Join(parts, "\n\n")
 }

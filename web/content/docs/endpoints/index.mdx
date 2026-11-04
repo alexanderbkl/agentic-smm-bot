@@ -47,7 +47,7 @@ curl -s -X POST "$BASE/api/v1/posts/42/media" -H "Authorization: Bearer $SMM_TOK
 
 ## Publish and schedule errors
 
-`POST /api/v1/posts/{id}/publish` (`{ "platform": "instagram" | "tiktok" }`) and `POST /api/v1/posts/{id}/schedule` (`{ "scheduled_at": RFC 3339 }`) validate everything up front. External callers get a clear error immediately instead of a failed background job.
+`POST /api/v1/posts/{id}/publish` (`{ "platform": "instagram" | "tiktok" | "linkedin" }`) and `POST /api/v1/posts/{id}/schedule` (`{ "scheduled_at": RFC 3339 }`) validate everything up front. External callers get a clear error immediately instead of a failed background job.
 
 | Status | When |
 | --- | --- |
@@ -57,5 +57,5 @@ curl -s -X POST "$BASE/api/v1/posts/42/media" -H "Authorization: Bearer $SMM_TOK
 | `403` / `404` | The draft belongs to another user, or doesn't exist |
 
 <Callout type="info" title="Which platform does schedule use?">
-  Scheduled posts go to **Instagram**, or to **TikTok** when the client has only TikTok connected. An unrecognized `platform` on `/publish` falls back to `instagram`. Publishing uses the platform-specific caption (`caption_instagram` or `caption_tiktok`) and falls back to `caption` when it is empty.
+  Scheduled posts go to **Instagram**, or to **TikTok** / **LinkedIn** when the client has only that platform connected. An unrecognized `platform` on `/publish` falls back to `instagram`. Publishing uses the platform-specific caption (`caption_instagram`, `caption_tiktok` or `caption_linkedin`) and falls back to `caption` when it is empty.
 </Callout>

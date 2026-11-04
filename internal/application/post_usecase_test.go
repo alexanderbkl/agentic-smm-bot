@@ -193,6 +193,17 @@ func (f *fakeClientRepository) UpdateTikTokCredentials(ctx context.Context, id i
 	return nil
 }
 
+func (f *fakeClientRepository) UpdateLinkedInCredentials(ctx context.Context, id int64, personURN string, accessToken string, expiresAt *time.Time) error {
+	c, ok := f.clientsByID[id]
+	if !ok {
+		return domain.ErrClientNotFound
+	}
+	c.LinkedInPersonURN = &personURN
+	c.LinkedInAccessToken = &accessToken
+	c.LinkedInTokenExpiresAt = expiresAt
+	return nil
+}
+
 type fakePostDraftRepository struct {
 	draftsByID map[int64]*domain.PostDraft
 	nextID     int64
@@ -276,7 +287,7 @@ type fakeEnqueuedJob struct {
 	scheduledAt time.Time
 }
 
-func (f *fakeJobEnqueuer) EnqueuePublishPost(ctx context.Context, tx *sql.Tx, postDraftID, chatID int64, scheduledAt time.Time) (int64, error) {
+func (f *fakeJobEnqueuer) EnqueuePublishPost(ctx context.Context, tx *sql.Tx, postDraftID, chatID int64, platform string, scheduledAt time.Time) (int64, error) {
 	if f.err != nil {
 		return 0, f.err
 	}

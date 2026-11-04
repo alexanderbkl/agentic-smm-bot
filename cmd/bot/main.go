@@ -13,6 +13,7 @@ import (
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/jobs"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/linkedinoauth"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/linkpreview"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/llm"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
@@ -81,9 +82,16 @@ func main() {
 		StateSecret:  cfg.TikTokStateSecret,
 	}, postgres.NewClientRepository(db))
 	tiktokPublisher.SetTokenRefresher(tiktokOAuth)
+	linkedinOAuth := linkedinoauth.NewService(linkedinoauth.Config{
+		ClientID:     cfg.LinkedInClientID,
+		ClientSecret: cfg.LinkedInClientSecret,
+		RedirectURI:  cfg.LinkedInRedirectURI,
+		StateSecret:  cfg.LinkedInStateSecret,
+	}, postgres.NewClientRepository(db))
 	publishers := map[string]ports.SocialPublisher{
 		ports.PublisherInstagram: socialPublisher,
 		ports.PublisherTikTok:    tiktokPublisher,
+		ports.PublisherLinkedIn:  publisher.NewLinkedInAdapter(""),
 	}
 
 	sqlDB, err := db.DB()
@@ -142,6 +150,7 @@ func main() {
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetLinkPreviewer(linkpreview.New())
 	useCase.SetTikTokOAuth(tiktokOAuth)
+	useCase.SetLinkedInOAuth(linkedinOAuth)
 	if tiktokOAuth.Enabled() {
 		notifier := &tiktokoauth.ExpiryNotifier{
 			Store: postgres.NewClientRepository(db),

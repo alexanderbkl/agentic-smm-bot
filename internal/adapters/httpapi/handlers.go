@@ -201,6 +201,7 @@ func (s *Server) handleCreatePost(w http.ResponseWriter, r *http.Request, userID
 		Caption:          req.Caption,
 		CaptionInstagram: req.CaptionInstagram,
 		CaptionTikTok:    req.CaptionTikTok,
+		CaptionLinkedIn:  req.CaptionLinkedIn,
 		Hashtags:         req.Hashtags,
 		ImagePrompt:      req.ImagePrompt,
 		CostUSD:          req.CostUSD,

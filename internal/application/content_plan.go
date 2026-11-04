@@ -488,7 +488,8 @@ func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanS
 		draft := &domain.PostDraft{
 			ClientID: p.clientID, UserID: p.userID, Caption: s.variation.Caption,
 			CaptionInstagram: s.variation.CaptionInstagram, CaptionTikTok: s.variation.CaptionTikTok,
-			Hashtags: strings.Join(s.variation.Hashtags, " "), ImagePrompt: s.variation.ImagePrompt, Status: "draft",
+			CaptionLinkedIn: s.variation.CaptionLinkedIn,
+			Hashtags:        strings.Join(s.variation.Hashtags, " "), ImagePrompt: s.variation.ImagePrompt, Status: "draft",
 		}
 		if p.llm != "" {
 			name := p.llm
@@ -505,7 +506,7 @@ func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanS
 		}
 		at := s.at
 		err := u.postDrafts.Schedule(ctx, draft.ID, at, chatID, func(ctx context.Context, tx *sql.Tx) (int64, error) {
-			return u.jobs.EnqueuePublishPost(ctx, tx, draft.ID, chatID, at)
+			return u.jobs.EnqueuePublishPost(ctx, tx, draft.ID, chatID, "", at)
 		})
 		if err != nil {
 			return fmt.Errorf("schedule plan draft: %w", err)
@@ -640,6 +641,7 @@ func (u *BotUseCase) handlePlanText(ctx context.Context, chatID int64, text stri
 		// publishing falls back to it on every platform.
 		s.variation.CaptionInstagram = ""
 		s.variation.CaptionTikTok = ""
+		s.variation.CaptionLinkedIn = ""
 		s.generated = true
 		s.keep = true
 		return true, u.sendPlanSlot(chatID, p, p.awaitSlot)

@@ -51,7 +51,7 @@ const schemas = {
       name: str(),
       material: str("Brand/business description"),
       goals: str(),
-      platform: str("Primary platform, e.g. instagram or tiktok"),
+      platform: str("Primary platform, e.g. instagram, tiktok or linkedin"),
       language: str("Content language code"),
       status: str(),
       created_at: time(),
@@ -59,12 +59,14 @@ const schemas = {
       tiktok_connected: bool(),
       tiktok_token_expires_at: time(),
       tiktok_refresh_token_expires_at: time(),
+      linkedin_connected: bool(),
+      linkedin_token_expires_at: time(),
     },
     ["id", "name", "material", "goals", "platform", "language", "status", "created_at", "instagram_connected", "tiktok_connected"],
   ),
   ClientInput: obj({ name: str(), material: str(), goals: str(), platform: str(), language: str() }),
   ClientList: obj({ clients: arr(ref("Client")) }, ["clients"]),
-  Integrations: obj({ contact_email: str(), contact_telegram: str(), tiktok_oauth_enabled: bool(), bot_username: str() }),
+  Integrations: obj({ contact_email: str(), contact_telegram: str(), tiktok_oauth_enabled: bool(), linkedin_oauth_enabled: bool(), bot_username: str() }),
   InstagramConnectRequest: obj({ account_id: str("Numeric Instagram Business account ID", { pattern: "^[0-9]+$" }), access_token: str("Long-lived Graph API token") }, ["account_id", "access_token"]),
   URLResponse: obj({ url: str(undefined, { format: "uri" }) }, ["url"]),
   PostVariation: obj(
@@ -72,6 +74,7 @@ const schemas = {
       caption: str("Generic caption (fallback)"),
       caption_instagram: str("Long, hashtag-heavy Instagram copy"),
       caption_tiktok: str("Short hook for TikTok"),
+      caption_linkedin: str("Professional LinkedIn post: 2-line hook, short paragraphs, <=3000 chars"),
       hashtags: arr(str()),
       image_prompt: str(),
       cost_usd: num(),
@@ -160,6 +163,7 @@ const schemas = {
       caption: str(),
       caption_instagram: str(),
       caption_tiktok: str(),
+      caption_linkedin: str(),
       hashtags: { type: ["array", "null"], items: str() },
       image_prompt: str(),
       cost_usd: num(),
@@ -169,14 +173,14 @@ const schemas = {
       images: arr(ref("Media")),
       videos: arr(ref("Media")),
     },
-    ["id", "client_id", "variation_index", "caption", "caption_instagram", "caption_tiktok", "status", "created_at", "images", "videos"],
+    ["id", "client_id", "variation_index", "caption", "caption_instagram", "caption_tiktok", "caption_linkedin", "status", "created_at", "images", "videos"],
   ),
   PostList: obj({ posts: arr(ref("PostDraft")) }, ["posts"]),
   CreatePostRequest: obj(
-    { client_id: int(), variation_index: { type: "integer" }, caption: str(), caption_instagram: str(), caption_tiktok: str(), hashtags: arr(str()), image_prompt: str(), cost_usd: num() },
+    { client_id: int(), variation_index: { type: "integer" }, caption: str(), caption_instagram: str(), caption_tiktok: str(), caption_linkedin: str(), hashtags: arr(str()), image_prompt: str(), cost_usd: num() },
     ["client_id", "caption"],
   ),
-  PublishRequest: obj({ platform: str("Unrecognized values fall back to instagram", { enum: ["instagram", "tiktok"], default: "instagram" }) }),
+  PublishRequest: obj({ platform: str("Unrecognized values fall back to instagram", { enum: ["instagram", "tiktok", "linkedin"], default: "instagram" }) }),
   PublishResponse: obj({ media_id: str("Platform media/publish ID") }, ["media_id"]),
   ScheduleRequest: obj({ scheduled_at: time("Must be in the future") }, ["scheduled_at"]),
   UploadMediaJSON: obj({ file_base64: str("Image (PNG/JPEG/WebP/GIF) or video (MP4/WebM) ≤ 50 MB; base64 or data: URI") }, ["file_base64"]),
@@ -254,7 +258,7 @@ const responses = {
   NotFound: errorResponse("Resource not found."),
   Conflict: errorResponse("The post draft is already published."),
   PayloadTooLarge: errorResponse("Upload exceeds the size limit."),
-  UnprocessableEntity: errorResponse("Cannot publish/schedule: missing platform credentials, no attached media (TikTok publishing needs a video), or publishing/scheduling not configured on the server."),
+  UnprocessableEntity: errorResponse("Cannot publish/schedule: missing platform credentials, no attached media (TikTok publishing needs a video; LinkedIn accepts text-only posts), or publishing/scheduling not configured on the server."),
   NotImplemented: errorResponse("Feature not configured on this server."),
   InternalError: errorResponse("Unexpected server error."),
 };
@@ -264,7 +268,7 @@ const T = { auth: "Authentication", tokens: "API tokens", clients: "Clients", co
 const TAG_DESCRIPTIONS = {
   [T.auth]: "Web session login via the Telegram bot's one-time link.",
   [T.tokens]: "Create, list and revoke personal API tokens (session JWT only).",
-  [T.clients]: "Brands/businesses you manage, plus Instagram/TikTok connections.",
+  [T.clients]: "Brands/businesses you manage, plus Instagram/TikTok/LinkedIn connections.",
   [T.content]: "AI post ideas, modifications, ⚡ newsjacking, 🔥 roasts and 🗓 bulk monthly planning.",
   [T.posts]: "Saved post drafts: media uploads, publishing and scheduling.",
   [T.images]: "Asynchronous AI image generation and photo editing.",
@@ -336,6 +340,9 @@ const paths = {
   "/api/v1/clients/{id}/tiktok/authorize": {
     post: op(T.clients, "authorizeTikTok", "Start TikTok Login Kit OAuth", "Returns the authorization URL to redirect the user to.", { 200: ok("Authorization URL", ref("URLResponse")), 501: res("NotImplemented"), ...OWNED }, { parameters: [idParam("Client ID")] }),
   },
+  "/api/v1/clients/{id}/linkedin/authorize": {
+    post: op(T.clients, "authorizeLinkedIn", "Start LinkedIn OAuth", "Returns the authorization URL (scopes openid, profile, email, w_member_social) to redirect the user to. The callback at `GET /oauth/linkedin/callback` stores the 60-day token, notifies Telegram and redirects to the web UI with `?linkedin=connected&client_id={id}`.", { 200: ok("Authorization URL", ref("URLResponse")), 501: res("NotImplemented"), ...OWNED }, { parameters: [idParam("Client ID")] }),
+  },
   "/api/v1/integrations": {
     get: op(T.clients, "getIntegrations", "Integration/contact settings", undefined, { 200: ok("Integrations", ref("Integrations")), ...COMMON }),
   },
@@ -376,7 +383,7 @@ const paths = {
     delete: op(T.posts, "deletePost", "Delete a post draft", undefined, { 204: ok("Deleted"), ...OWNED }),
   },
   "/api/v1/posts/{id}/publish": {
-    post: op(T.posts, "publishPost", "Publish now to Instagram or TikTok", "Picks the platform-specific caption, falling back to `caption`.", {
+    post: op(T.posts, "publishPost", "Publish now to Instagram, TikTok or LinkedIn", "Picks the platform-specific caption, falling back to `caption`.", {
       200: ok("Published", ref("PublishResponse")),
       409: res("Conflict"),
       422: res("UnprocessableEntity"),
@@ -388,7 +395,7 @@ const paths = {
       T.posts,
       "schedulePost",
       "Schedule for later publishing",
-      "Publishes to Instagram, or TikTok for TikTok-only clients. Credentials and media are validated up front (422); a past time returns 400. The token owner's Telegram chat is notified when the job runs.",
+      "Publishes to Instagram, or TikTok/LinkedIn for clients connected only to those (LinkedIn fires at the exact UTC time, as it has no native scheduling API). Credentials and media are validated up front (422); a past time returns 400. The token owner's Telegram chat is notified when the job runs.",
       { 204: ok("Scheduled"), 409: res("Conflict"), 422: res("UnprocessableEntity"), ...OWNED },
       { parameters: [idParam("Post draft ID")], requestBody: body(ref("ScheduleRequest")) },
     ),
@@ -495,7 +502,7 @@ const spec = {
   info: {
     title: "Agentic SMM REST API",
     version: "1.0.0",
-    summary: "AI social media manager: clients, AI post ideas, image/video generation, Instagram/TikTok publishing and scheduling.",
+    summary: "AI social media manager: clients, AI post ideas, image/video generation, Instagram/TikTok/LinkedIn publishing and scheduling.",
     description:
       "Everything the Agentic SMM Telegram bot can do, over HTTP. Authenticate with `Authorization: Bearer <token>` using either a web session JWT " +
       "(from `POST /api/v1/auth/exchange`) or a long-lived personal API token (`smm_live_` + 64 hex chars, created at `POST /api/v1/settings/tokens`). " +

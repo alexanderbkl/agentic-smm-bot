@@ -1,0 +1,82 @@
+---
+title: Connect and publish to TikTok
+description: Connect a TikTok account with Login Kit (OAuth 2.0) and publish videos through the TikTok Content Posting API with Agentic SMM, including token renewal and unaudited-app limits.
+---
+
+TikTok connects through **Login Kit (OAuth 2.0)**: nobody types IDs or tokens. Publishing uses the **Content Posting API** and always needs a **video**.
+
+## Connect
+
+### Telegram
+
+Open the client, tap **🔗 Connect TikTok**, then **Authorize with TikTok** and approve in the browser.
+
+### Web app
+
+**Edit client → Connect TikTok**. After approval you return to the app with `?tiktok=connected` (or `failed`).
+
+### REST API
+
+```bash
+curl -X POST https://YOUR_HOST/api/v1/clients/12/tiktok/authorize \
+  -H "Authorization: Bearer $SMM_TOKEN"
+# {"url":"https://www.tiktok.com/v2/auth/authorize/?..."}
+```
+
+Open `url` in a browser logged in as the TikTok account. The callback stores the account's `open_id` and tokens, then redirects with `?tiktok=connected|failed&client_id=12`. `501` means TikTok OAuth is not configured on the server (`tiktok_oauth_enabled` is `false` in `GET /api/v1/integrations`).
+
+Verify with `GET /api/v1/clients/{id}`: `tiktok_connected` is `true`.
+
+## Token renewal
+
+- The access token (about 24 hours) is refreshed automatically before each post.
+- The refresh token lasts about **365 days**. `tiktok_refresh_token_expires_at` shows the date.
+- The bot warns you 7 days before expiry and again when it expires. To renew, connect TikTok again.
+
+## Publish
+
+```bash
+curl -X POST https://YOUR_HOST/api/v1/posts/345/publish \
+  -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" -d '{"platform":"tiktok"}'
+```
+
+- The draft needs a saved **video**. [Generate one from an image](/docs/endpoints/videos) or [upload your own](/docs/endpoints#upload-your-own-media-to-a-draft). Without it you get `422 post draft has no media to publish`.
+- The video is pulled from its public URL (`PULL_FROM_URL`), and the server polls TikTok until processing finishes.
+- The title is `caption_tiktok` (short hook), truncated to **2,200 characters**. It falls back to `caption` plus hashtags.
+- Scheduling with `POST /api/v1/posts/{id}/schedule` goes to TikTok when it is the client's only connected platform.
+
+<Callout type="warn" title="Unaudited apps post privately">
+  Until TikTok audits the app, every post is forced to `SELF_ONLY` (visible only to you), and the account must be added as a sandbox target user. After the audit, posts can be public.
+</Callout>
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `501` from `/tiktok/authorize` | TikTok OAuth is not configured on this server. |
+| `422` on publish | No TikTok credentials, or the draft has no saved video. |
+| Posts are private | The app is unaudited. This is a TikTok restriction. |
+| Publishing fails after the connection expired | The refresh token expired. Connect TikTok again. |
+| Authorization fails with a redirect error | The redirect URI does not exactly match the one registered in TikTok. |
+
+## Self-hosting setup
+
+1. In [developers.tiktok.com](https://developers.tiktok.com) add **Login Kit** and the **Content Posting API** with scopes `user.info.basic` and `video.publish`.
+2. Register a public HTTPS **Redirect URI** that points to the API server, for example `https://api.example.com/oauth/tiktok/callback`. It must match exactly.
+3. Verify the domain or URL prefix of your media host under Content Posting API → URL properties, because publishing pulls from URL.
+4. Set these environment variables on both the bot and the web API:
+
+```bash
+TIKTOK_CLIENT_KEY=...
+TIKTOK_CLIENT_SECRET=...
+TIKTOK_REDIRECT_URI=https://api.example.com/oauth/tiktok/callback
+TIKTOK_STATE_SECRET=...   # optional, defaults to JWT_SECRET
+```
+
+5. For the audit, use `https://YOUR_WEB_HOST/terms` and `https://YOUR_WEB_HOST/privacy` as the Terms of Service and Privacy Policy URLs.
+
+## Related
+
+- [Clients endpoints](/docs/endpoints/clients)
+- [Instagram](/docs/platforms/instagram) and [LinkedIn](/docs/platforms/linkedin)

@@ -1,0 +1,87 @@
+---
+title: Connect and publish to LinkedIn
+description: Connect a client's LinkedIn profile with OAuth (OpenID Connect), then publish text, image or video posts from Telegram, the web app or the Agentic SMM REST API.
+---
+
+LinkedIn is the only platform that accepts **text-only** posts, so a draft needs no image or video. Publishing uses the LinkedIn REST API (`/rest/posts`, `/rest/images`, `/rest/videos`) and posts to the member's personal profile.
+
+## What you need
+
+- A LinkedIn account for the client (the member who will author the posts).
+- A server with LinkedIn OAuth configured. Check `GET /api/v1/integrations`: `linkedin_oauth_enabled` must be `true`. Otherwise authorizing returns `501`.
+
+## Connect LinkedIn
+
+### Telegram
+
+Open the client, tap **🔗 Connect LinkedIn**, then **💼 Authorize with LinkedIn** and approve in the browser. The bot confirms in the chat.
+
+### Web app
+
+**Edit client → Connect LinkedIn**. You are redirected to LinkedIn and then back to the app with `?linkedin=connected` (or `failed`), and the client refreshes.
+
+### REST API
+
+```bash
+curl -X POST https://YOUR_HOST/api/v1/clients/12/linkedin/authorize \
+  -H "Authorization: Bearer $SMM_TOKEN"
+# {"url":"https://www.linkedin.com/oauth/v2/authorization?..."}
+```
+
+Open `url` in a browser logged in as the member. After approval, the callback `GET /oauth/linkedin/callback` stores the credentials and redirects to the web app with `?linkedin=connected|failed&client_id=12`.
+
+The flow uses the authorization-code grant with scopes `openid profile email w_member_social`. A signed `state` valid for 30 minutes binds the request to your client, so finish the flow within that time.
+
+Confirm the result with `GET /api/v1/clients/{id}`: `linkedin_connected` is `true` and `linkedin_token_expires_at` shows the expiry (RFC 3339).
+
+## Token expiry
+
+LinkedIn access tokens last about **60 days** and cannot be refreshed. Before they expire, repeat the connect step; the new token replaces the old one. The Telegram client profile and `linkedin_token_expires_at` show the date.
+
+## Publish
+
+```bash
+curl -X POST https://YOUR_HOST/api/v1/posts/345/publish \
+  -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" -d '{"platform":"linkedin"}'
+```
+
+- The post uses `caption_linkedin` (a professional post with a 2-line hook and short paragraphs). If it is empty, it falls back to `caption` plus hashtags.
+- Text is capped at **3000 characters** and truncated with an ellipsis. LinkedIn reserved characters are escaped automatically.
+- An attached image is uploaded as an image post. An attached video is uploaded in 4 MB chunks, and the server waits until LinkedIn reports it as available.
+- With no media, the post is published as plain text.
+
+See [Posts](/docs/endpoints/posts) for the full publish contract.
+
+## Schedule
+
+`POST /api/v1/posts/{id}/schedule` publishes to LinkedIn when LinkedIn is the client's only connected platform (a client with Instagram connected schedules to Instagram). LinkedIn has no native scheduling API, so the server publishes at the exact UTC `scheduled_at` time.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `501` from `/linkedin/authorize` | LinkedIn OAuth is not configured on this server. |
+| `422` on publish | The client has no LinkedIn credentials. Connect it first. |
+| `409` on publish | The draft is already published. |
+| Publishing fails after about 60 days | The token expired. Reconnect LinkedIn. |
+
+## Self-hosting setup
+
+1. In the [LinkedIn developer portal](https://www.linkedin.com/developers/apps) create an app and add the products **Sign In with LinkedIn using OpenID Connect** and **Share on LinkedIn**.
+2. Add an authorized redirect URL that points to the API server, for example `https://api.example.com/oauth/linkedin/callback`. It must match `LINKEDIN_REDIRECT_URI` exactly.
+3. Set these environment variables on both the bot and the web API:
+
+```bash
+LINKEDIN_CLIENT_ID=...
+LINKEDIN_CLIENT_SECRET=...
+LINKEDIN_REDIRECT_URI=https://api.example.com/oauth/linkedin/callback
+LINKEDIN_STATE_SECRET=...   # optional, defaults to JWT_SECRET
+```
+
+Set `WEB_UI_BASE_URL` on the web API so the web flow can redirect back to the app.
+
+## Related
+
+- [Clients endpoints](/docs/endpoints/clients)
+- [Instagram](/docs/platforms/instagram) and [TikTok](/docs/platforms/tiktok)

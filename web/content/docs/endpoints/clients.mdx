@@ -1,6 +1,6 @@
 ---
 title: Clients
-description: Create, update and delete Agentic SMM clients (brands) and connect Instagram and TikTok accounts over the REST API.
+description: Create, update and delete Agentic SMM clients (brands) and connect Instagram, TikTok and LinkedIn accounts over the REST API.
 ---
 
 A **client** is a brand or business you create content for. Every post, image and video belongs to a client.
@@ -24,4 +24,6 @@ Client objects include `instagram_connected`, `tiktok_connected` and `linkedin_c
 | POST | `/api/v1/clients/{id}/tiktok/authorize` | — | `{ url }` (TikTok Login Kit). `501` if TikTok OAuth is not configured |
 | POST | `/api/v1/clients/{id}/linkedin/authorize` | — | `{ url }` (LinkedIn OAuth). `501` if LinkedIn OAuth is not configured |
 
-Open the TikTok `url` in a browser to authorize. After the callback, the user is redirected to the web app with `?tiktok=connected|failed&client_id={id}`.
+Step-by-step guides: [Instagram](/docs/platforms/instagram), [TikTok](/docs/platforms/tiktok), [LinkedIn](/docs/platforms/linkedin).
+
+Open the TikTok `url` in a browser to authorize. After the callback, the user is redirected to the web app with `?tiktok=connected|failed&client_id={id}`. The LinkedIn callback redirects with `?linkedin=connected|failed&client_id={id}`.

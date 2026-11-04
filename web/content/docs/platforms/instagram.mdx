@@ -1,0 +1,78 @@
+---
+title: Connect and publish to Instagram
+description: Step-by-step guide to connect an Instagram Business or Creator account through the Meta Graph API, get a long-lived token, and publish feed posts and Reels with Agentic SMM.
+---
+
+Instagram publishing uses Meta's **Graph API**. Each client needs two values: the numeric **Instagram account ID** and a **long-lived access token**. Images are published as feed posts and videos as **Reels**.
+
+## Requirements
+
+- The Instagram account is a **Business or Creator** account linked to a Facebook Page.
+- A Meta app at [developers.facebook.com](https://developers.facebook.com/apps) with the Instagram Graph API and Facebook Login.
+- While the Meta app is in **Development mode**, the account owner must hold a role in the app (admin, developer or tester). A live app needs `instagram_basic`, `instagram_content_publish` and `pages_show_list` approved.
+- Media must be reachable on a public HTTPS URL. Agentic SMM handles this for generated and uploaded media.
+
+<Callout type="info" title="Don't want to set this up?">
+  Ask the operator of your Agentic SMM server to add your account to the Meta app and generate the token. The contact details are returned by `GET /api/v1/integrations` (`contact_email`, `contact_telegram`) and shown in the app when you tap Connect Instagram.
+</Callout>
+
+## Get the account ID and token
+
+1. Open the [Graph API Explorer](https://developers.facebook.com/tools/explorer/), select your app, and generate a user token with `instagram_basic`, `instagram_content_publish`, `pages_show_list` and `pages_read_engagement`.
+2. Call `GET /me/accounts` and pick the Facebook Page ID.
+3. Call `GET /{page-id}?fields=instagram_business_account`. The `instagram_business_account.id` is your **account ID** (digits only, not the @username).
+4. Exchange the short-lived token for a long-lived one (about 60 days):
+
+```text
+GET /oauth/access_token?grant_type=fb_exchange_token&client_id={app-id}&client_secret={app-secret}&fb_exchange_token={short-lived-token}
+```
+
+## Connect
+
+### Telegram
+
+Open the client, tap **🔗 Connect Instagram**, then send the account ID followed by the token.
+
+### Web app
+
+**Edit client → Connect Instagram**, paste both values and save.
+
+### REST API
+
+```bash
+curl -X PUT https://YOUR_HOST/api/v1/clients/12/instagram \
+  -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"account_id":"17841400000000000","access_token":"EAAG..."}'
+```
+
+The response is the updated `Client` with `instagram_connected: true`. A blank or non-numeric `account_id` returns `400`.
+
+## Publish
+
+```bash
+curl -X POST https://YOUR_HOST/api/v1/posts/345/publish \
+  -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" -d '{"platform":"instagram"}'
+# {"media_id":"1789..."}
+```
+
+- The draft needs a **saved** image or video. An image becomes a feed post, a video becomes a Reel.
+- The caption is `caption_instagram` (long, hashtag-heavy), truncated to Instagram's **2,200 character** limit. It falls back to `caption` plus hashtags.
+- `POST /api/v1/posts/{id}/schedule` publishes at the given RFC 3339 time. Instagram is the default scheduling target.
+
+See [Posts](/docs/endpoints/posts) for the full contract.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| "Instagram access token is invalid or has expired" | The token lasts about 60 days. Generate a new long-lived token and connect again. |
+| `422` on publish | The client has no Instagram credentials, or the draft has no saved media. |
+| `400` when connecting | `account_id` is blank or not numeric. Use the numeric ID, not the username. |
+| Permission errors from Meta | The account is not a role-holder of the app in Development mode, or the account is not Business/Creator. |
+
+## Related
+
+- [Clients endpoints](/docs/endpoints/clients)
+- [TikTok](/docs/platforms/tiktok) and [LinkedIn](/docs/platforms/linkedin)

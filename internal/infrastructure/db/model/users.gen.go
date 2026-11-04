@@ -28,8 +28,8 @@ type User struct {
 	Role               string         `gorm:"column:role;not null;default:user" json:"role"`
 	CreditBalanceUsd   float64        `gorm:"column:credit_balance_usd;not null" json:"credit_balance_usd"`
 	Timezone           string         `gorm:"column:timezone;not null" json:"timezone"`
-	ReferralCode       string         `gorm:"column:referral_code" json:"referral_code"`
-	ReferredByUserID   int64          `gorm:"column:referred_by_user_id" json:"referred_by_user_id"`
+	ReferralCode       *string        `gorm:"column:referral_code" json:"referral_code"`
+	ReferredByUserID   *int64         `gorm:"column:referred_by_user_id" json:"referred_by_user_id"`
 	SignupBonusGranted bool           `gorm:"column:signup_bonus_granted;not null" json:"signup_bonus_granted"`
 	ReferralBalanceUsd float64        `gorm:"column:referral_balance_usd;not null" json:"referral_balance_usd"`
 }

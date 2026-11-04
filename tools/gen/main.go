@@ -113,6 +113,14 @@ func main() {
 			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableAPITokenFields)))
 			continue
 		}
+		if tableName == "users" {
+			// users.referral_code and referred_by_user_id are nullable.
+			// Render them as pointers so Create() leaves them NULL instead
+			// of inserting "" / 0, which violates the unique referral_code
+			// index and the referred_by_user_id foreign key.
+			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableUserReferralFields)))
+			continue
+		}
 		tableModels = append(tableModels, g.GenerateModel(tableName))
 	}
 
@@ -245,4 +253,16 @@ func sanitizeGeneratedQuery(dir string) error {
 	}
 
 	return nil
+}
+
+// nullableUserReferralFields renders users' nullable referral columns as
+// pointer types so new users are inserted with NULL rather than zero values.
+func nullableUserReferralFields(f gen.Field) gen.Field {
+	switch f.ColumnName {
+	case "referral_code":
+		f.Type = "*string"
+	case "referred_by_user_id":
+		f.Type = "*int64"
+	}
+	return f
 }

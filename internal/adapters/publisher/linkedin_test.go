@@ -37,7 +37,7 @@ func newLinkedInFake(t *testing.T, videoSize int) *linkedInFake {
 	f := &linkedInFake{puts: map[string][]byte{}, statuses: []string{"PROCESSING", "AVAILABLE"}}
 	mux := http.NewServeMux()
 	checkHeaders := func(r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("LinkedIn-Version") != "202510" {
+		if r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("LinkedIn-Version") != "202610" {
 			t.Errorf("bad headers on %s: %v", r.URL.Path, r.Header)
 		}
 	}

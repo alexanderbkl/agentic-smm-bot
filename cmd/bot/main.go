@@ -91,7 +91,7 @@ func main() {
 	publishers := map[string]ports.SocialPublisher{
 		ports.PublisherInstagram: socialPublisher,
 		ports.PublisherTikTok:    tiktokPublisher,
-		ports.PublisherLinkedIn:  publisher.NewLinkedInAdapter(""),
+		ports.PublisherLinkedIn:  publisher.NewLinkedInAdapter(cfg.LinkedInAPIVersion),
 	}
 
 	sqlDB, err := db.DB()

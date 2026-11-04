@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
@@ -99,7 +98,6 @@ func (r *ContentSessionRepository) UpdateVariations(ctx context.Context, id int6
 	result, err := s.WithContext(ctx).Where(s.ID.Eq(id)).UpdateSimple(
 		s.Instructions.Value(instructions),
 		s.Variations.Value(encoded),
-		s.UpdatedAt.Value(time.Now()),
 	)
 	if err != nil {
 		return fmt.Errorf("update content session variations: %w", err)
@@ -118,7 +116,6 @@ func (r *ContentSessionRepository) UpdateMetadata(ctx context.Context, id int64,
 	s := r.q.ContentEngineSession
 	result, err := s.WithContext(ctx).Where(s.ID.Eq(id)).UpdateSimple(
 		s.Metadata.Value(encoded),
-		s.UpdatedAt.Value(time.Now()),
 	)
 	if err != nil {
 		return fmt.Errorf("update content session metadata: %w", err)
@@ -133,7 +130,6 @@ func (r *ContentSessionRepository) UpdateStatus(ctx context.Context, id int64, s
 	s := r.q.ContentEngineSession
 	result, err := s.WithContext(ctx).Where(s.ID.Eq(id)).UpdateSimple(
 		s.Status.Value(status),
-		s.UpdatedAt.Value(time.Now()),
 	)
 	if err != nil {
 		return fmt.Errorf("update content session status: %w", err)

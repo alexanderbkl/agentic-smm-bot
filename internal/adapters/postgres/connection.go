@@ -9,7 +9,7 @@ import (
 )
 
 func NewGormDB(cfg config.Config) (*gorm.DB, error) {
-	db, err := gorm.Open(postgres.Open(cfg.DSN()), &gorm.Config{})
+	db, err := gorm.Open(postgres.New(postgres.Config{DSN: cfg.DSN(), PreferSimpleProtocol: true}), &gorm.Config{})
 	if err != nil {
 		return nil, fmt.Errorf("connect postgres with gorm: %w", err)
 	}

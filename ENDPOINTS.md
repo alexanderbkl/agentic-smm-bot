@@ -330,7 +330,7 @@ Content Posting API only accepts video uploads, unlike Instagram which also acce
    LinkedIn credentials, a **🚀 Publish to LinkedIn** (`post_publish_linkedin`) button — also for
    text-only drafts, since LinkedIn is the only platform that can publish without media.
 3. `publishPostDraft` with `platform=linkedin` uses `draft.CaptionFor("linkedin")` (`caption_linkedin`,
-   falling back to `caption` + hashtags). The adapter (`LinkedIn-Version` header, default `202510`)
+   falling back to `caption` + hashtags). The adapter (`LinkedIn-Version` header, default `202610`)
    publishes text via `POST /rest/posts`, images via `/rest/images?action=initializeUpload`, and videos via
    4MB-chunked `/rest/videos` uploads with `finalizeUpload` and polling for `AVAILABLE`. Commentary is
    capped at 3000 characters.

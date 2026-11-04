@@ -68,7 +68,9 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
   ];
   const activeCaption = captionTabs.find((tab) => tab.key === captionTab) ?? captionTabs[0];
   const imageReady = image?.status === "cached" || image?.status === "saved";
+  const videoReady = video?.status === "cached" || video?.status === "saved";
   const hasKeptMedia = image?.status === "saved" || video?.status === "saved";
+  const hasMedia = hasKeptMedia || imageReady || videoReady;
 
   usePolling({
     enabled: image?.status === "generating",
@@ -270,6 +272,27 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
     }
   };
 
+  // Lets publish/schedule work straight after generation: saves the draft and
+  // attaches any not-yet-kept media before the publish request.
+  const ensureDraft = async () => {
+    const savedDraft = await saveDraft({ silent: true });
+    if (image?.status === "cached") {
+      await apiFetch<void>(`/images/${image.id}/keep`, {
+        method: "POST",
+        body: JSON.stringify({ post_draft_id: savedDraft.id }),
+      });
+      setImage((current) => (current ? { ...current, status: "saved", post_draft_id: savedDraft.id } : current));
+    }
+    if (video?.status === "cached") {
+      await apiFetch<void>(`/videos/${video.id}/keep`, {
+        method: "POST",
+        body: JSON.stringify({ post_draft_id: savedDraft.id }),
+      });
+      setVideo((current) => (current ? { ...current, status: "saved", post_draft_id: savedDraft.id } : current));
+    }
+    return savedDraft.id;
+  };
+
   const keepVideo = async () => {
     if (!video) {
       return;
@@ -396,14 +419,15 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
 
       {actionError ? <p className="mt-3 text-sm text-[var(--destructive)]">{actionError}</p> : null}
 
-      {draft ? (
+      {draft || hasMedia ? (
         <PostActions
           ref={postActionsRef}
           client={client}
-          hasMedia={hasKeptMedia}
+          ensureDraft={ensureDraft}
+          hasMedia={hasMedia}
           mode={postActionMode}
           onModeChange={setPostActionMode}
-          postId={draft.id}
+          postId={draft?.id ?? 0}
         />
       ) : null}
 

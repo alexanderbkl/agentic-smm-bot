@@ -46,3 +46,16 @@ const (
 // ErrPublisherAuthExpired indicates the publisher's access token is invalid or
 // expired and the user must reconnect the account.
 var ErrPublisherAuthExpired = errors.New("publisher access token invalid or expired")
+
+// PlatformLabel returns the user-facing name of a publisher platform,
+// defaulting to Instagram for empty/unknown values (legacy jobs).
+func PlatformLabel(platform string) string {
+	switch platform {
+	case PublisherTikTok:
+		return "TikTok"
+	case PublisherLinkedIn:
+		return "LinkedIn"
+	default:
+		return "Instagram"
+	}
+}

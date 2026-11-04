@@ -80,7 +80,9 @@ type ModerationExplanationRequest struct {
 // instructions to one previously generated post variation instead of
 // regenerating all 3 from scratch.
 const ModifyPostIdeaJSONContract = `Modify the given post variation per the user's instructions and
-return exactly one updated post variation as a JSON object.
+return exactly one updated post variation as a single flat JSON object
+(NOT wrapped in "variations" and NOT an array; ignore any earlier instruction to return 3 variations).
+Apply the user's instructions faithfully and keep every field filled in.
 Schema:
 { "caption": "...", "caption_instagram": "...", "caption_tiktok": "...", "caption_linkedin": "...", "hashtags": ["...", "..."], "image_prompt": "..." }
 ` + PlatformCaptionsGuidance + `

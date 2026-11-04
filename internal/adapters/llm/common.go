@@ -38,11 +38,27 @@ func buildModifyUserPrompt(originalText, userInstructions string) string {
 // shape ModifyPostIdea's callers ask the LLM to return), mirroring
 // parsePostIdeasResponse's decode of the 3-variation shape.
 func parsePostVariationResponse(raw string) (*ports.PostVariation, error) {
-	var dto variationDTO
-	if err := json.Unmarshal([]byte(stripJSONFences(raw)), &dto); err != nil {
+	// The client system prompt asks for 3 variations, so models sometimes
+	// wrap the edited one in {"variations":[...]} or a bare array.
+	var dto struct {
+		variationDTO
+		Variations []variationDTO `json:"variations"`
+	}
+	body := stripJSONFences(raw)
+	if strings.HasPrefix(body, "[") {
+		if err := json.Unmarshal([]byte(body), &dto.Variations); err != nil {
+			return nil, fmt.Errorf("decode llm json response: %w", err)
+		}
+	} else if err := json.Unmarshal([]byte(body), &dto); err != nil {
 		return nil, fmt.Errorf("decode llm json response: %w", err)
 	}
-	v := dto.toPort()
+	v := dto.variationDTO.toPort()
+	if v.Caption == "" && v.CaptionLinkedIn == "" && v.ImagePrompt == "" && len(dto.Variations) > 0 {
+		v = dto.Variations[0].toPort()
+	}
+	if v.Caption == "" && v.CaptionInstagram == "" && v.CaptionTikTok == "" && v.CaptionLinkedIn == "" {
+		return nil, fmt.Errorf("llm returned an empty post variation")
+	}
 	return &v, nil
 }
 

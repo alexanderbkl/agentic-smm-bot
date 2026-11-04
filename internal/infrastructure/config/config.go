@@ -44,6 +44,7 @@ type Config struct {
 	VideosStorageDir   string
 
 	InstagramAPIVersion string
+	LinkedInAPIVersion  string
 
 	// TikTok Login Kit / Content Posting API app credentials, from the
 	// TikTok developer portal. TikTokRedirectURI must exactly match a
@@ -145,6 +146,7 @@ func Load() Config {
 		VideosStorageDir: getenv("VIDEOS_STORAGE_DIR", "../videos"),
 
 		InstagramAPIVersion: getenv("INSTAGRAM_API_VERSION", "v19.0"),
+		LinkedInAPIVersion:  getenv("LINKEDIN_API_VERSION", ""),
 
 		TikTokClientKey:    getenv("TIKTOK_CLIENT_KEY", ""),
 		TikTokClientSecret: getenv("TIKTOK_CLIENT_SECRET", ""),

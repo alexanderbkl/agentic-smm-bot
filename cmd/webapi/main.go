@@ -91,7 +91,7 @@ func main() {
 	}, postgres.NewClientRepository(db))
 
 	publishers := map[string]ports.SocialPublisher{
-		ports.PublisherLinkedIn:  publisher.NewLinkedInAdapter(""),
+		ports.PublisherLinkedIn:  publisher.NewLinkedInAdapter(cfg.LinkedInAPIVersion),
 		ports.PublisherInstagram: publisher.NewInstagramAdapter(cfg.InstagramAPIVersion),
 		ports.PublisherTikTok:    tiktokPublisher,
 	}

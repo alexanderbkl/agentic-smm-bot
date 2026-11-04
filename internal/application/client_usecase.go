@@ -2509,16 +2509,16 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 	switch platform {
 	case ports.PublisherTikTok:
 		if !client.HasTikTokCredentials() {
-			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials", ports.PlatformLabel(platform)))
 		}
 	case ports.PublisherLinkedIn:
 		if !client.HasLinkedInCredentials() {
-			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials", ports.PlatformLabel(platform)))
 		}
 	default:
 		platform = ports.PublisherInstagram
 		if !client.HasInstagramCredentials() {
-			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials", ports.PlatformLabel(platform)))
 		}
 	}
 
@@ -2571,8 +2571,9 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 		if errors.Is(err, ports.ErrPublisherAuthExpired) {
 			failKey = "post.publish_token_expired"
 		}
+		log.Printf("publish post to %s failed for post draft %d (chat %d): %v", platform, postID, chatID, err)
 		return errors.Join(
-			u.tg.SendMessage(chatID, i18n.T(lang, failKey)),
+			u.tg.SendMessage(chatID, i18n.T(lang, failKey, ports.PlatformLabel(platform))),
 			fmt.Errorf("publish post to %s: %w", platform, err),
 		)
 	}
@@ -2581,7 +2582,7 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 		return fmt.Errorf("update post draft status: %w", err)
 	}
 
-	return u.tg.SendMessage(chatID, i18n.T(lang, "post.published", mediaID))
+	return u.tg.SendMessage(chatID, i18n.T(lang, "post.published", ports.PlatformLabel(platform), mediaID))
 }
 
 // startScheduleWizard begins the "Schedule Post" conversation for a saved

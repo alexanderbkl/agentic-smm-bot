@@ -25,6 +25,8 @@ type PostActionsProps = {
   postId: number;
   client: Client;
   hasMedia: boolean;
+  /** Creates the draft and attaches generated media on demand; returns the post draft ID to act on. */
+  ensureDraft?: () => Promise<number>;
   mode: PostActionMode;
   onModeChange: (mode: PostActionMode) => void;
 };
@@ -33,7 +35,7 @@ const chip =
   "inline-flex min-h-11 items-center gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-sm transition-colors disabled:opacity-60";
 
 export const PostActions = forwardRef<HTMLDivElement, PostActionsProps>(function PostActions(
-  { postId, client, hasMedia, mode, onModeChange },
+  { postId, client, hasMedia, ensureDraft, mode, onModeChange },
   ref,
 ) {
   const { t, timeZone, language } = useI18n();
@@ -48,7 +50,8 @@ export const PostActions = forwardRef<HTMLDivElement, PostActionsProps>(function
   const publish = async (platform: Platform) => {
     setPublishing(platform);
     try {
-      const response = await apiFetch<{ media_id?: string }>(`/posts/${postId}/publish`, {
+      const id = ensureDraft ? await ensureDraft() : postId;
+      const response = await apiFetch<{ media_id?: string }>(`/posts/${id}/publish`, {
         method: "POST",
         body: JSON.stringify({ platform }),
       });
@@ -69,7 +72,8 @@ export const PostActions = forwardRef<HTMLDivElement, PostActionsProps>(function
     }
     setIsScheduling(true);
     try {
-      await apiFetch<void>(`/posts/${postId}/schedule`, {
+      const id = ensureDraft ? await ensureDraft() : postId;
+      await apiFetch<void>(`/posts/${id}/schedule`, {
         method: "POST",
         body: JSON.stringify({ scheduled_at: iso }),
       });

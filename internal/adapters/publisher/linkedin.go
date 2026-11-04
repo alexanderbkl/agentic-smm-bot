@@ -23,7 +23,7 @@ const (
 	// defaultLinkedInAPIVersion is the LinkedIn-Version (YYYYMM) header
 	// sent with every REST call. LinkedIn sunsets versions after about a
 	// year, so it is configurable (LINKEDIN_API_VERSION).
-	defaultLinkedInAPIVersion = "202510"
+	defaultLinkedInAPIVersion = "202610"
 
 	maxLinkedInImageBytes = 50 << 20
 	maxLinkedInVideoBytes = 1 << 30

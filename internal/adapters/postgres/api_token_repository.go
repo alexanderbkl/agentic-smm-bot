@@ -77,7 +77,7 @@ func (r *APITokenRepository) GetByHash(ctx context.Context, tokenHash string) (*
 
 func (r *APITokenRepository) UpdateLastUsed(ctx context.Context, id int64, usedAt time.Time) error {
 	t := r.q.APIToken
-	if _, err := t.WithContext(ctx).Where(t.ID.Eq(id)).UpdateSimple(t.LastUsedAt.Value(usedAt), t.UpdatedAt.Value(usedAt)); err != nil {
+	if _, err := t.WithContext(ctx).Where(t.ID.Eq(id)).UpdateSimple(t.LastUsedAt.Value(usedAt)); err != nil {
 		return fmt.Errorf("update api token last used: %w", err)
 	}
 	return nil

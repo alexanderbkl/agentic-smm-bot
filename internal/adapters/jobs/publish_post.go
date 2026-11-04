@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,7 +86,7 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 
 	draft, err := w.PostDrafts.FindByID(ctx, job.Args.PostDraftID)
 	if err != nil {
-		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed", ports.PlatformLabel(job.Args.Platform)))
 		return fmt.Errorf("find post draft %d: %w", job.Args.PostDraftID, err)
 	}
 
@@ -103,7 +104,7 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 
 	client, err := w.Clients.FindByID(ctx, draft.ClientID)
 	if err != nil {
-		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed", ports.PlatformLabel(job.Args.Platform)))
 		return fmt.Errorf("find client %d: %w", draft.ClientID, err)
 	}
 
@@ -124,18 +125,18 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 	switch platform {
 	case ports.PublisherTikTok:
 		if !client.HasTikTokCredentials() {
-			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials"))
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials", ports.PlatformLabel(job.Args.Platform)))
 			return fmt.Errorf("client %d has no tiktok credentials", client.ID)
 		}
 	case ports.PublisherLinkedIn:
 		if !client.HasLinkedInCredentials() {
-			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials"))
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials", ports.PlatformLabel(job.Args.Platform)))
 			return fmt.Errorf("client %d has no linkedin credentials", client.ID)
 		}
 	default:
 		platform = ports.PublisherInstagram
 		if !client.HasInstagramCredentials() {
-			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials"))
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials", ports.PlatformLabel(job.Args.Platform)))
 			return fmt.Errorf("client %d has no instagram credentials", client.ID)
 		}
 	}
@@ -148,13 +149,13 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 
 	videos, err := w.GeneratedVideos.ListByPostDraftID(ctx, draft.ID)
 	if err != nil {
-		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed", ports.PlatformLabel(job.Args.Platform)))
 		return fmt.Errorf("list videos for post draft %d: %w", draft.ID, err)
 	}
 
 	images, err := w.GeneratedImages.ListByPostDraftID(ctx, draft.ID)
 	if err != nil {
-		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed", ports.PlatformLabel(job.Args.Platform)))
 		return fmt.Errorf("list images for post draft %d: %w", draft.ID, err)
 	}
 
@@ -171,14 +172,14 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 	if len(videos) > 0 {
 		videoURL, err := w.resolvePublicVideoURL(ctx, draft.ID, videos[0])
 		if err != nil {
-			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed", ports.PlatformLabel(job.Args.Platform)))
 			return fmt.Errorf("resolve public video url: %w", err)
 		}
 		opts.VideoURL = videoURL
 	} else if len(images) > 0 {
 		imageURL, err := w.resolvePublicImageURL(ctx, draft.ID, images[0])
 		if err != nil {
-			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed", ports.PlatformLabel(job.Args.Platform)))
 			return fmt.Errorf("resolve public image url: %w", err)
 		}
 		opts.ImageURL = imageURL
@@ -194,7 +195,8 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 		if errors.Is(err, ports.ErrPublisherAuthExpired) {
 			failKey = "post.publish_token_expired"
 		}
-		w.notify(job.Args.ChatID, i18n.T(lang, failKey))
+		log.Printf("publish_post job failed for post draft %d (chat %d) on %s: %v", job.Args.PostDraftID, job.Args.ChatID, platform, err)
+		w.notify(job.Args.ChatID, i18n.T(lang, failKey, ports.PlatformLabel(platform)))
 		return fmt.Errorf("publish post to %s: %w", platform, err)
 	}
 
@@ -202,7 +204,7 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 		return fmt.Errorf("update post draft status: %w", err)
 	}
 
-	w.notify(job.Args.ChatID, i18n.T(lang, "post.published", mediaID))
+	w.notify(job.Args.ChatID, i18n.T(lang, "post.published", ports.PlatformLabel(platform), mediaID))
 	return nil
 }
 

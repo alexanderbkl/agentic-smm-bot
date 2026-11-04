@@ -52,6 +52,7 @@ type variationDTO struct {
 	Caption          string   `json:"caption"`
 	CaptionInstagram string   `json:"caption_instagram"`
 	CaptionTikTok    string   `json:"caption_tiktok"`
+	CaptionLinkedIn  string   `json:"caption_linkedin"`
 	Hashtags         []string `json:"hashtags"`
 	ImagePrompt      string   `json:"image_prompt"`
 }
@@ -61,6 +62,7 @@ func (d variationDTO) toPort() ports.PostVariation {
 		Caption:          strings.TrimSpace(d.Caption),
 		CaptionInstagram: strings.TrimSpace(d.CaptionInstagram),
 		CaptionTikTok:    strings.TrimSpace(d.CaptionTikTok),
+		CaptionLinkedIn:  strings.TrimSpace(d.CaptionLinkedIn),
 		Hashtags:         d.Hashtags,
 		ImagePrompt:      strings.TrimSpace(d.ImagePrompt),
 	}

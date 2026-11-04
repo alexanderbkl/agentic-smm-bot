@@ -180,6 +180,31 @@ func (r *ClientRepository) UpdateTikTokOAuthTokens(ctx context.Context, id int64
 	return nil
 }
 
+// UpdateLinkedInCredentials persists the LinkedIn member URN, access token
+// and its expiry used to publish on behalf of the client.
+func (r *ClientRepository) UpdateLinkedInCredentials(ctx context.Context, id int64, personURN string, accessToken string, expiresAt *time.Time) error {
+	c := r.q.Client
+	assigns := []field.AssignExpr{
+		c.LinkedinPersonUrn.Value(personURN),
+		c.LinkedinAccessToken.Value(accessToken),
+	}
+	if expiresAt != nil {
+		assigns = append(assigns, c.LinkedinTokenExpiresAt.Value(*expiresAt))
+	} else {
+		assigns = append(assigns, c.LinkedinTokenExpiresAt.Null())
+	}
+
+	result, err := c.WithContext(ctx).Where(c.ID.Eq(id)).UpdateSimple(assigns...)
+	if err != nil {
+		return fmt.Errorf("update client linkedin credentials: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrClientNotFound
+	}
+
+	return nil
+}
+
 // ListTikTokRefreshExpiring returns clients with an OAuth refresh token
 // that expires at or before the given time and whose owner hasn't been
 // notified yet.
@@ -227,6 +252,9 @@ func toDomainClient(m *model.Client) *domain.Client {
 		TikTokTokenExpiresAt:        m.TiktokTokenExpiresAt,
 		TikTokRefreshToken:          m.TiktokRefreshToken,
 		TikTokRefreshTokenExpiresAt: m.TiktokRefreshTokenExpiresAt,
+		LinkedInPersonURN:           m.LinkedinPersonUrn,
+		LinkedInAccessToken:         m.LinkedinAccessToken,
+		LinkedInTokenExpiresAt:      m.LinkedinTokenExpiresAt,
 		CreatedAt:                   m.CreatedAt,
 		UpdatedAt:                   m.UpdatedAt,
 	}

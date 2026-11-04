@@ -11,13 +11,13 @@ import { cn } from "@/lib/utils";
 import type { Client } from "@/types/api";
 
 export type PostActionMode = "publish" | "schedule" | null;
-type Platform = "instagram" | "tiktok";
+type Platform = "instagram" | "tiktok" | "linkedin";
 
-const PLATFORM_LABELS: Record<Platform, string> = { instagram: "Instagram", tiktok: "TikTok" };
+const PLATFORM_LABELS: Record<Platform, string> = { instagram: "Instagram", tiktok: "TikTok", linkedin: "LinkedIn" };
 
-/** Platforms with a connected account; falls back to both when the client reports none. */
+/** Platforms with a connected account; falls back to Instagram/TikTok when the client reports none. */
 export function publishPlatforms(client: Client): { platforms: Platform[]; noneConnected: boolean } {
-  const connected = (["instagram", "tiktok"] as const).filter((platform) => client[`${platform}_connected`] === true);
+  const connected = (["instagram", "tiktok", "linkedin"] as const).filter((platform) => client[`${platform}_connected`] === true);
   return connected.length > 0 ? { platforms: [...connected], noneConnected: false } : { platforms: ["instagram", "tiktok"], noneConnected: true };
 }
 
@@ -123,7 +123,7 @@ export const PostActions = forwardRef<HTMLDivElement, PostActionsProps>(function
               <button
                 key={platform}
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
-                disabled={publishing !== null || !hasMedia}
+                disabled={publishing !== null || (!hasMedia && platform !== "linkedin")}
                 onClick={() => void publish(platform)}
                 type="button"
               >

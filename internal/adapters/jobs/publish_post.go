@@ -36,10 +36,14 @@ type PublishPostArgs struct {
 	PostDraftID int64 `json:"post_draft_id"`
 	ChatID      int64 `json:"chat_id"`
 	// Platform selects which ports.SocialPublisher (keyed by
-	// ports.PublisherInstagram/ports.PublisherTikTok) to publish through.
-	// Left empty for jobs enqueued before this field existed, in which
-	// case the worker defaults to ports.PublisherInstagram for backward
-	// compatibility with already-persisted River jobs.
+	// ports.PublisherInstagram/ports.PublisherTikTok/ports.PublisherLinkedIn)
+	// to publish through. LinkedIn has no native scheduling API for
+	// personal profiles, so a job scheduled for LinkedIn simply fires the
+	// publisher at the user-chosen UTC time.
+	// Left empty for jobs enqueued before this field existed (or without an
+	// explicit platform), in which case the worker defaults to
+	// ports.PublisherInstagram unless the client only has TikTok/LinkedIn
+	// connected.
 	Platform string `json:"platform,omitempty"`
 }
 
@@ -106,10 +110,14 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 	platform := job.Args.Platform
 	if platform == "" {
 		// Jobs enqueued without an explicit platform publish to Instagram,
-		// unless the client is only connected to TikTok.
+		// unless the client is only connected to TikTok or LinkedIn.
 		platform = ports.PublisherInstagram
-		if !client.HasInstagramCredentials() && client.HasTikTokCredentials() {
+		switch {
+		case client.HasInstagramCredentials():
+		case client.HasTikTokCredentials():
 			platform = ports.PublisherTikTok
+		case client.HasLinkedInCredentials():
+			platform = ports.PublisherLinkedIn
 		}
 	}
 
@@ -118,6 +126,11 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 		if !client.HasTikTokCredentials() {
 			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials"))
 			return fmt.Errorf("client %d has no tiktok credentials", client.ID)
+		}
+	case ports.PublisherLinkedIn:
+		if !client.HasLinkedInCredentials() {
+			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials"))
+			return fmt.Errorf("client %d has no linkedin credentials", client.ID)
 		}
 	default:
 		platform = ports.PublisherInstagram
@@ -145,7 +158,8 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 		return fmt.Errorf("list images for post draft %d: %w", draft.ID, err)
 	}
 
-	if len(videos) == 0 && len(images) == 0 {
+	// LinkedIn is the only platform that can publish a text-only post.
+	if len(videos) == 0 && len(images) == 0 && platform != ports.PublisherLinkedIn {
 		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_media"))
 		return fmt.Errorf("post draft %d has no attached images or videos", draft.ID)
 	}
@@ -161,7 +175,7 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 			return fmt.Errorf("resolve public video url: %w", err)
 		}
 		opts.VideoURL = videoURL
-	} else {
+	} else if len(images) > 0 {
 		imageURL, err := w.resolvePublicImageURL(ctx, draft.ID, images[0])
 		if err != nil {
 			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed"))

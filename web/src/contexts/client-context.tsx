@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { ACTIVE_CLIENT_STORAGE_KEY } from "@/lib/auth";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/contexts/auth-context";
-import type { Client, ClientListResponse, ClientPayload, InstagramConnectPayload, TikTokAuthorizeResponse } from "@/types/api";
+import type { Client, ClientListResponse, ClientPayload, InstagramConnectPayload, LinkedInAuthorizeResponse, TikTokAuthorizeResponse } from "@/types/api";
 
 type ClientContextValue = {
   clients: Client[];
@@ -21,6 +21,8 @@ type ClientContextValue = {
   connectInstagram: (clientId: number, payload: InstagramConnectPayload) => Promise<Client>;
   /** Returns the TikTok OAuth consent URL for the client. */
   getTikTokAuthorizeUrl: (clientId: number) => Promise<string>;
+  /** Returns the LinkedIn OAuth consent URL for the client. */
+  getLinkedInAuthorizeUrl: (clientId: number) => Promise<string>;
 };
 
 function replaceClient(clients: Client[], updated: Client) {
@@ -140,6 +142,11 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
     return response.url;
   }, []);
 
+  const getLinkedInAuthorizeUrl = useCallback(async (clientId: number) => {
+    const response = await apiFetch<LinkedInAuthorizeResponse>(`/clients/${clientId}/linkedin/authorize`, { method: "POST" });
+    return response.url;
+  }, []);
+
   useEffect(() => {
     if (!isHydrated) {
       return;
@@ -168,6 +175,7 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
       refreshClient,
       connectInstagram,
       getTikTokAuthorizeUrl,
+      getLinkedInAuthorizeUrl,
     }),
     [
       activeClient,
@@ -176,6 +184,7 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
       connectInstagram,
       createClient,
       deleteClient,
+      getLinkedInAuthorizeUrl,
       getTikTokAuthorizeUrl,
       isLoading,
       refreshClient,

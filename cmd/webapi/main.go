@@ -18,6 +18,7 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/httpapi"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/jobs"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/linkedinoauth"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/linkpreview"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/llm"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
@@ -81,7 +82,16 @@ func main() {
 	tiktokPublisher := publisher.NewTikTokAdapter()
 	tiktokPublisher.SetTokenRefresher(tiktokOAuth)
 
+	linkedinOAuth := linkedinoauth.NewService(linkedinoauth.Config{
+		ClientID:     cfg.LinkedInClientID,
+		ClientSecret: cfg.LinkedInClientSecret,
+		RedirectURI:  cfg.LinkedInRedirectURI,
+		StateSecret:  cfg.LinkedInStateSecret,
+		WebReturnURL: cfg.WebUIBaseURL,
+	}, postgres.NewClientRepository(db))
+
 	publishers := map[string]ports.SocialPublisher{
+		ports.PublisherLinkedIn:  publisher.NewLinkedInAdapter(""),
 		ports.PublisherInstagram: publisher.NewInstagramAdapter(cfg.InstagramAPIVersion),
 		ports.PublisherTikTok:    tiktokPublisher,
 	}
@@ -149,6 +159,7 @@ func main() {
 	webUseCase.SetUsageRepository(postgres.NewUsageRepository(db))
 	webUseCase.SetAccounts(postgres.NewAccountRepository(db), cfg.AdminTelegramIDs)
 	webUseCase.SetIntegrations(tiktokOAuth, cfg.ContactEmail, cfg.ContactTelegram)
+	webUseCase.SetLinkedInOAuth(linkedinOAuth)
 
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret)
 	server := httpapi.NewServer(webUseCase, tokens, cfg.WebAPICORSOrigin)
@@ -170,6 +181,22 @@ func main() {
 		}))
 	} else {
 		log.Printf("TikTok OAuth callback disabled: set TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET and TIKTOK_REDIRECT_URI")
+	}
+	if linkedinOAuth.Enabled() {
+		rootMux.Handle("GET /oauth/linkedin/callback", linkedinOAuth.CallbackHandler(func(st linkedinoauth.State, success bool) {
+			if tg == nil {
+				return
+			}
+			key := "client.linkedin_oauth_failed"
+			if success {
+				key = "client.linkedin_oauth_success"
+			}
+			if err := tg.SendMessage(st.ChatID, i18n.T(i18n.Normalize(st.Lang), key)); err != nil {
+				log.Printf("linkedin oauth notify failed: %v", err)
+			}
+		}))
+	} else {
+		log.Printf("LinkedIn OAuth callback disabled: set LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET and LINKEDIN_REDIRECT_URI")
 	}
 	rootMux.Handle("/", server.Handler())
 

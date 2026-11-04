@@ -205,6 +205,11 @@ const (
 	// cbPostPublishTikTok triggers publishing a saved post draft to TikTok,
 	// mirroring cbPostPublish (which targets Instagram).
 	cbPostPublishTikTok = "post_publish_tiktok"
+	// cbClientConnectLinkedIn sends the LinkedIn OAuth authorization link.
+	cbClientConnectLinkedIn = "client_connect_linkedin"
+	// cbPostPublishLinkedIn publishes a saved post draft to LinkedIn
+	// (text-only posts are allowed).
+	cbPostPublishLinkedIn = "post_publish_linkedin"
 	// cbSetLanguage is the callback action used by the /language picker;
 	// unlike the other actions above its payload is a language code, not a
 	// numeric client ID.
@@ -505,6 +510,28 @@ func (u *BotUseCase) startTikTokWizard(ctx context.Context, chatID int64, tgUser
 	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.tiktok.prompt_account"))
 }
 
+// startLinkedInWizard sends the LinkedIn OAuth authorization button, like
+// startTikTokWizard does for TikTok. LinkedIn has no manual-credentials
+// fallback, so an unconfigured server just says so.
+func (u *BotUseCase) startLinkedInWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+
+	if u.linkedinLinker == nil || !u.linkedinLinker.Enabled() {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.linkedin.not_configured", u.contactEmail, u.contactTelegram))
+	}
+
+	rows := [][]ports.InlineButton{{{
+		Text: i18n.T(lang, "button.linkedin_authorize"),
+		URL:  u.linkedinLinker.LinkFor(client.ID, chatID, string(lang)),
+	}}}
+	text := i18n.T(lang, "wizard.linkedin.start") + "\n\n" +
+		i18n.T(lang, "wizard.linkedin.oauth_intro", u.contactEmail, u.contactTelegram)
+	return u.tg.SendMessageWithInlineKeyboard(chatID, text, rows)
+}
+
 // finishTikTokWizard persists the collected TikTok Content Posting API
 // credentials for the client, letting publishPostDraft publish to it
 // afterwards, mirroring finishInstagramWizard.
@@ -707,6 +734,20 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.publishPostDraft(ctx, cb.ChatID, cb.TelegramUser, id, ports.PublisherTikTok)
+	case cbPostPublishLinkedIn:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.publishPostDraft(ctx, cb.ChatID, cb.TelegramUser, id, ports.PublisherLinkedIn)
+	case cbClientConnectLinkedIn:
+		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.startLinkedInWizard(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbClientConnectInstagram:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -844,6 +885,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.generate_standalone_video") + priceSuffix(estimateVideoCostUSD(ports.VideoProviderWan25, 0)), CallbackData: fmt.Sprintf("%s:%d", cbClientVideoStandalone, client.ID)}},
 		{{Text: i18n.T(lang, "button.connect_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectInstagram, client.ID)}},
 		{{Text: i18n.T(lang, "button.connect_tiktok"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectTikTok, client.ID)}},
+		{{Text: i18n.T(lang, "button.connect_linkedin"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectLinkedIn, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
 	}
 
@@ -1274,10 +1316,11 @@ func (u *BotUseCase) createPostDraftFromCache(ctx context.Context, chatID int64,
 		ImagePrompt: variation.ImagePrompt,
 		Status:      "draft",
 		CostUSD:     cache.costUSD,
-		// Omni-Channel Splitter: both platform variants are saved
+		// Omni-Channel Splitter: every platform variant is saved
 		// automatically alongside the generic caption.
 		CaptionInstagram: variation.CaptionInstagram,
 		CaptionTikTok:    variation.CaptionTikTok,
+		CaptionLinkedIn:  variation.CaptionLinkedIn,
 	}
 	if cache.llm != "" {
 		llmName := cache.llm
@@ -2167,7 +2210,7 @@ func (u *BotUseCase) replyPostNotFound(chatID int64, lang i18n.Language, err err
 // attached to it, each with its own delete action so users can review and
 // clean up what's been generated for a client's posts at any time.
 func (u *BotUseCase) sendClientPosts(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
-	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
 	if err != nil {
 		return u.replyClientNotFound(chatID, lang, err)
 	}
@@ -2182,7 +2225,7 @@ func (u *BotUseCase) sendClientPosts(ctx context.Context, chatID int64, tgUser T
 	}
 
 	for _, draft := range drafts {
-		if err := u.sendPostDraftWithMedia(ctx, chatID, lang, draft); err != nil {
+		if err := u.sendPostDraftWithMedia(ctx, chatID, lang, draft, client.HasLinkedInCredentials()); err != nil {
 			return err
 		}
 	}
@@ -2207,7 +2250,7 @@ type postMediaItem struct {
 // isn't already published) and a delete button that removes the draft and
 // all of its attached images/videos (both the DB rows and the files on
 // disk).
-func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, lang i18n.Language, draft domain.PostDraft) error {
+func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, lang i18n.Language, draft domain.PostDraft, linkedinConnected bool) error {
 	images, err := u.generatedImages.ListByPostDraftID(ctx, draft.ID)
 	if err != nil {
 		return fmt.Errorf("list images for post draft: %w", err)
@@ -2223,7 +2266,13 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 		{{Text: i18n.T(lang, "button.delete_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostRemove, draft.ID)}},
 	}
 
+	linkedinButton := ports.InlineButton{Text: i18n.T(lang, "button.publish_linkedin"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublishLinkedIn, draft.ID)}
+
 	if len(images) == 0 && len(videos) == 0 {
+		// A text-only draft can still go to LinkedIn.
+		if linkedinConnected && draft.Status != domain.PostDraftStatusPublished {
+			return u.tg.SendMessageWithInlineKeyboard(chatID, text, append([][]ports.InlineButton{{linkedinButton}}, deleteRow...))
+		}
 		return u.tg.SendMessageWithInlineKeyboard(chatID, text, deleteRow)
 	}
 
@@ -2236,6 +2285,9 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 		publishRow := []ports.InlineButton{
 			{Text: i18n.T(lang, "button.publish_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublish, draft.ID)},
 			{Text: i18n.T(lang, "button.publish_tiktok"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublishTikTok, draft.ID)},
+		}
+		if linkedinConnected {
+			publishRow = append(publishRow, linkedinButton)
 		}
 		managementRow := []ports.InlineButton{}
 		if draft.Status != domain.PostDraftStatusScheduled {
@@ -2459,6 +2511,10 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 		if !client.HasTikTokCredentials() {
 			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
 		}
+	case ports.PublisherLinkedIn:
+		if !client.HasLinkedInCredentials() {
+			return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_credentials"))
+		}
 	default:
 		platform = ports.PublisherInstagram
 		if !client.HasInstagramCredentials() {
@@ -2481,7 +2537,8 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 		return fmt.Errorf("list images for post draft: %w", err)
 	}
 
-	if len(videos) == 0 && len(images) == 0 {
+	// LinkedIn is the only platform that can publish a text-only post.
+	if len(videos) == 0 && len(images) == 0 && platform != ports.PublisherLinkedIn {
 		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_media"))
 	}
 
@@ -2496,7 +2553,7 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 			return fmt.Errorf("resolve public video url: %w", err)
 		}
 		opts.VideoURL = videoURL
-	} else {
+	} else if len(images) > 0 {
 		imageURL, err := u.resolvePublicImageURL(ctx, images[0])
 		if err != nil {
 			return fmt.Errorf("resolve public image url: %w", err)
@@ -2607,7 +2664,7 @@ func parseScheduleTime(text string, loc *time.Location) (time.Time, error) {
 // with no job behind it, or vice versa.
 func (u *BotUseCase) finishScheduleWizard(ctx context.Context, chatID int64, state *scheduleWizardState, scheduledAt time.Time) error {
 	err := u.postDrafts.Schedule(ctx, state.postDraftID, scheduledAt, chatID, func(ctx context.Context, tx *sql.Tx) (int64, error) {
-		return u.jobs.EnqueuePublishPost(ctx, tx, state.postDraftID, chatID, scheduledAt)
+		return u.jobs.EnqueuePublishPost(ctx, tx, state.postDraftID, chatID, "", scheduledAt)
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrPostDraftNotFound) {
@@ -2751,7 +2808,20 @@ func currentFieldValue(client domain.Client, field clientWizardField) string {
 func formatClientProfile(lang i18n.Language, c domain.Client) string {
 	return i18n.T(lang, "client.profile",
 		c.Name, orDash(c.Material), orDash(c.Goals), orDash(c.Platform), orDash(c.Language), c.Status) +
-		i18n.T(lang, "client.profile_connections", instagramStatus(lang, c), tiktokStatus(lang, c))
+		i18n.T(lang, "client.profile_connections", instagramStatus(lang, c), tiktokStatus(lang, c)) +
+		i18n.T(lang, "client.profile_linkedin", linkedinStatus(lang, c))
+}
+
+// linkedinStatus describes the LinkedIn connection and when its (non
+// refreshable, ~60-day) access token expires.
+func linkedinStatus(lang i18n.Language, c domain.Client) string {
+	if !c.HasLinkedInCredentials() {
+		return i18n.T(lang, "client.connection_none")
+	}
+	if c.LinkedInTokenExpiresAt == nil {
+		return i18n.T(lang, "client.linkedin_status_noexpiry")
+	}
+	return i18n.T(lang, "client.linkedin_status", c.LinkedInTokenExpiresAt.UTC().Format("2006-01-02 15:04 UTC"))
 }
 
 func instagramStatus(lang i18n.Language, c domain.Client) string {

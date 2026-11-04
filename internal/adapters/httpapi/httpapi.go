@@ -63,6 +63,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/clients/{id}/content-sessions", s.auth(s.handleListContentSessions))
 	mux.Handle("PUT /api/v1/clients/{id}/instagram", s.auth(s.handleConnectInstagram))
 	mux.Handle("POST /api/v1/clients/{id}/tiktok/authorize", s.auth(s.handleTikTokAuthorize))
+	mux.Handle("POST /api/v1/clients/{id}/linkedin/authorize", s.auth(s.handleLinkedInAuthorize))
 	mux.Handle("GET /api/v1/integrations", s.auth(s.handleGetIntegrations))
 
 	mux.Handle("POST /api/v1/llm/post-ideas", s.auth(s.handlePostIdeas))

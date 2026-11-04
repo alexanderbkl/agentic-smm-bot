@@ -16,7 +16,7 @@ const PostIdeasJSONContract = `Generate exactly 3 distinct post variations as a 
 Schema:
 {
   "variations": [
-    { "caption": "...", "caption_instagram": "...", "caption_tiktok": "...", "hashtags": ["...", "..."], "image_prompt": "..." },
+    { "caption": "...", "caption_instagram": "...", "caption_tiktok": "...", "caption_linkedin": "...", "hashtags": ["...", "..."], "image_prompt": "..." },
     ...
   ]
 }
@@ -29,6 +29,7 @@ const PlatformCaptionsGuidance = `Field rules:
 - "caption": the generic post copy (used as a fallback).
 - "caption_instagram": Instagram version: a longer narrative (story/value), line breaks for readability, ends with an engagement prompt (question or call to action). Do NOT include hashtags inside it; put 10-20 relevant hashtags (mix of broad and niche) in "hashtags".
 - "caption_tiktok": TikTok version: a fast scroll-stopping hook in the first line, short punchy sentences optimized for on-screen text/voiceover, max ~150 characters, with at most 3 hashtags inline at the end.
+- "caption_linkedin": LinkedIn version (professional yet engaging, Taplio style): the first 2 lines are a strong hook that earns the "see more" click; then short 1-2 sentence paragraphs separated by blank lines (narrow feed readability), concrete insight or story, ends with a question or call to action inviting comments. Up to ~1300 characters (hard limit 3000), no emojis spam (at most 2), and 3-5 targeted hashtags on the last line.
 - "hashtags": Instagram hashtags, each starting with #.
 - "image_prompt": a detailed visual description for an image generator.`
 
@@ -42,8 +43,11 @@ type PostVariation struct {
 	// CaptionTikTok is a short hook optimized for on-screen text/voiceover
 	// with minimal inline hashtags.
 	CaptionTikTok string
-	Hashtags      []string
-	ImagePrompt   string
+	// CaptionLinkedIn is a professional-tone version with a 2-line hook,
+	// short paragraphs and a few targeted hashtags (limit 3000 chars).
+	CaptionLinkedIn string
+	Hashtags        []string
+	ImagePrompt     string
 	// CostUSD is the generation cost for this variation when known (e.g.
 	// after ModifyPostIdea), or nil.
 	CostUSD *float64
@@ -78,7 +82,7 @@ type ModerationExplanationRequest struct {
 const ModifyPostIdeaJSONContract = `Modify the given post variation per the user's instructions and
 return exactly one updated post variation as a JSON object.
 Schema:
-{ "caption": "...", "caption_instagram": "...", "caption_tiktok": "...", "hashtags": ["...", "..."], "image_prompt": "..." }
+{ "caption": "...", "caption_instagram": "...", "caption_tiktok": "...", "caption_linkedin": "...", "hashtags": ["...", "..."], "image_prompt": "..." }
 ` + PlatformCaptionsGuidance + `
 Return ONLY valid JSON. No markdown fences, no extra text.`
 

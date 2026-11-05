@@ -256,6 +256,15 @@ func (f *fakePostDraftRepository) UpdateStatus(ctx context.Context, id int64, st
 	return nil
 }
 
+func (f *fakePostDraftRepository) UpdateContent(ctx context.Context, id int64, caption, captionInstagram, captionTikTok, captionLinkedIn, hashtags string) error {
+	d, ok := f.draftsByID[id]
+	if !ok {
+		return domain.ErrPostDraftNotFound
+	}
+	d.Caption, d.CaptionInstagram, d.CaptionTikTok, d.CaptionLinkedIn, d.Hashtags = caption, captionInstagram, captionTikTok, captionLinkedIn, hashtags
+	return nil
+}
+
 func (f *fakePostDraftRepository) Schedule(ctx context.Context, id int64, scheduledAt time.Time, chatID int64, enqueue func(ctx context.Context, tx *sql.Tx) (int64, error)) error {
 	d, ok := f.draftsByID[id]
 	if !ok {

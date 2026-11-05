@@ -136,6 +136,17 @@ func (m *fullDrafts) Delete(_ context.Context, id int64) error {
 	delete(m.rows, id)
 	return nil
 }
+func (m *fullDrafts) UpdateContent(_ context.Context, id int64, caption, ig, tt, li, hashtags string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.rows[id]
+	if !ok {
+		return domain.ErrPostDraftNotFound
+	}
+	d.Caption, d.CaptionInstagram, d.CaptionTikTok, d.CaptionLinkedIn, d.Hashtags = caption, ig, tt, li, hashtags
+	return nil
+}
+
 func (m *fullDrafts) UpdateStatus(_ context.Context, id int64, status string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

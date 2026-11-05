@@ -190,7 +190,9 @@ func (u *BotUseCase) handlePlanCallback(ctx context.Context, chatID int64, tgUse
 			return u.sendPlanSlot(chatID, plan, i)
 		}
 	case "save":
-		return u.savePlan(ctx, chatID, plan)
+		return u.savePlan(ctx, chatID, plan, false)
+	case "savem":
+		return u.savePlan(ctx, chatID, plan, true)
 	}
 	return nil
 }
@@ -274,9 +276,13 @@ func (u *BotUseCase) askPlanKind(ctx context.Context, chatID int64, tgUser Teleg
 	})
 	var kinds []ports.InlineButton
 	for _, k := range planKinds {
-		kinds = append(kinds, ports.InlineButton{Text: planKindIcon(k) + " " + i18n.T(lang, "plan.type_"+k), CallbackData: fmt.Sprintf("%s:ctype:%s", cbPlan, k)})
+		kinds = append(kinds, ports.InlineButton{Text: planKindIcon(k) + " " + i18n.T(lang, "plan.choose_type_"+k), CallbackData: fmt.Sprintf("%s:ctype:%s", cbPlan, k)})
 	}
-	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "plan.choose_type"), [][]ports.InlineButton{kinds})
+	var kindRows [][]ports.InlineButton
+	for _, b := range kinds {
+		kindRows = append(kindRows, []ports.InlineButton{b})
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "plan.choose_type"), kindRows)
 }
 
 func (u *BotUseCase) askPlanPerDay(chatID int64, plan *contentPlanState) error {
@@ -363,6 +369,7 @@ func (u *BotUseCase) sendPlanOverview(chatID int64, p *contentPlanState, page in
 	rows = append(rows,
 		[]ports.InlineButton{{Text: i18n.T(p.lang, "plan.generate_all"), CallbackData: cbPlan + ":all"}},
 		[]ports.InlineButton{{Text: i18n.T(p.lang, "plan.save"), CallbackData: cbPlan + ":save"}},
+		[]ports.InlineButton{{Text: i18n.T(p.lang, "plan.save_media"), CallbackData: cbPlan + ":savem"}},
 	)
 	return u.tg.SendMessageWithInlineKeyboard(chatID, b.String(), rows)
 }
@@ -451,7 +458,9 @@ func (s *planSlot) needsGeneratedMedia() bool {
 }
 
 // savePlan stores every kept, generated slot as a draft scheduled at its slot time.
-func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanState) error {
+// When withMedia is false, media that would need generating is skipped
+// (user-uploaded media is still attached).
+func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanState, withMedia bool) error {
 	if u.jobs == nil {
 		return u.tg.SendMessage(chatID, i18n.T(p.lang, "post.schedule_not_configured"))
 	}
@@ -462,7 +471,7 @@ func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanS
 	now := time.Now().UTC()
 	toGenerate := 0
 	for i := range p.slots {
-		if sl := &p.slots[i]; sl.generated && sl.keep && sl.at.After(now) && sl.needsGeneratedMedia() {
+		if sl := &p.slots[i]; sl.generated && sl.keep && sl.at.After(now) && withMedia && sl.needsGeneratedMedia() {
 			toGenerate++
 		}
 	}
@@ -477,7 +486,7 @@ func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanS
 		if !s.generated || !s.keep || !s.at.After(time.Now().UTC()) {
 			continue
 		}
-		if s.needsGeneratedMedia() {
+		if withMedia && s.needsGeneratedMedia() {
 			done++
 			key := "plan.media_progress"
 			if s.kind == domain.UsageKindVideo {
@@ -498,7 +507,9 @@ func (u *BotUseCase) savePlan(ctx context.Context, chatID int64, p *contentPlanS
 		if err := u.postDrafts.Create(ctx, draft); err != nil {
 			return fmt.Errorf("create plan draft: %w", err)
 		}
-		if err := u.attachPlanMedia(ctx, chatID, p, s, draft); err != nil {
+		if !withMedia && s.needsGeneratedMedia() {
+			// text-only draft; media can be added later
+		} else if err := u.attachPlanMedia(ctx, chatID, p, s, draft); err != nil {
 			_ = u.deletePostDraftAssets(ctx, draft.ID)
 			_ = u.postDrafts.Delete(ctx, draft.ID)
 			failed++

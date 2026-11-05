@@ -19,6 +19,9 @@ type PostDraftRepository interface {
 	// UpdateStatus sets the post draft's status (e.g. to
 	// domain.PostDraftStatusPublished after a successful publish).
 	UpdateStatus(ctx context.Context, id int64, status string) error
+	// UpdateContent overwrites the draft's copy: the generic and
+	// per-platform captions and the hashtags.
+	UpdateContent(ctx context.Context, id int64, caption, captionInstagram, captionTikTok, captionLinkedIn, hashtags string) error
 	// Schedule transactionally marks the draft as
 	// domain.PostDraftStatusScheduled, records when it should be
 	// published and which chat to notify, and enqueues a background job

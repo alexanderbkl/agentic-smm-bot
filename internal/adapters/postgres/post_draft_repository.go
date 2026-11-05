@@ -99,6 +99,24 @@ func (r *PostDraftRepository) UpdateStatus(ctx context.Context, id int64, status
 	return nil
 }
 
+func (r *PostDraftRepository) UpdateContent(ctx context.Context, id int64, caption, captionInstagram, captionTikTok, captionLinkedIn, hashtags string) error {
+	p := r.q.PostDraft
+	result, err := p.WithContext(ctx).Where(p.ID.Eq(id)).UpdateSimple(
+		p.Caption.Value(caption),
+		p.CaptionInstagram.Value(captionInstagram),
+		p.CaptionTiktok.Value(captionTikTok),
+		p.CaptionLinkedin.Value(captionLinkedIn),
+		p.Hashtags.Value(hashtags),
+	)
+	if err != nil {
+		return fmt.Errorf("update post draft content: %w", err)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrPostDraftNotFound
+	}
+	return nil
+}
+
 func toDomainPostDraft(m *model.PostDraft) *domain.PostDraft {
 	return &domain.PostDraft{
 		ID:               m.ID,

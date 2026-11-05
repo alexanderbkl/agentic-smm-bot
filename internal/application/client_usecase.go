@@ -154,8 +154,11 @@ const (
 	// single cached post variation, locking its variationIndex so a
 	// free-text follow-up edits just that variation instead of
 	// regenerating all 3 (unlike cbPostRegen).
-	cbPostModify        = "post_modify"
-	cbPostRemove        = "post_remove"
+	cbPostModify = "post_modify"
+	cbPostRemove = "post_remove"
+	// cbPostEdit opens the edit menu of a saved, unpublished draft
+	// (payload "draftID" or "draftID:action", see post_edit_wizard.go).
+	cbPostEdit          = "post_edit"
 	cbPostRemoveConfirm = "post_remove_confirm"
 	cbImgGenerate       = "img_gen"
 	cbImgKeep           = "img_keep"
@@ -366,6 +369,9 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 			return handled, err
 		}
 		if handled, err := u.handlePostMediaUploadWizardText(ctx, chatID, text); handled || err != nil {
+			return handled, err
+		}
+		if handled, err := u.handleEditPostWizardText(ctx, chatID, text); handled || err != nil {
 			return handled, err
 		}
 		if handled, err := u.handleModifyPostVariationWizardText(ctx, chatID, text); handled || err != nil {
@@ -662,6 +668,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.sendPostRemoveConfirmation(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbPostEdit:
+		err = u.handlePostEditCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRemoveConfirm:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -1556,6 +1564,9 @@ func (u *BotUseCase) HandleWizardPhoto(ctx context.Context, chatID int64, fileID
 		if handled, err := u.handlePlanMedia(ctx, chatID, fileID, false); handled || err != nil {
 			return handled, err
 		}
+		if handled, err := u.handleEditPostWizardMedia(ctx, chatID, fileID, false); handled || err != nil {
+			return handled, err
+		}
 		return u.handlePostMediaUploadWizardPhoto(ctx, chatID, fileID)
 	}
 
@@ -2262,8 +2273,12 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 	}
 
 	text := i18n.T(lang, "post.list_caption", draft.Status, formatDraftCaptions(draft, 280), strings.TrimSpace(draft.Hashtags))
+	editButton := ports.InlineButton{Text: i18n.T(lang, "button.edit_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostEdit, draft.ID)}
 	deleteRow := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.delete_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostRemove, draft.ID)}},
+	}
+	if draft.Status != domain.PostDraftStatusPublished {
+		deleteRow = [][]ports.InlineButton{{editButton}, deleteRow[0]}
 	}
 
 	linkedinButton := ports.InlineButton{Text: i18n.T(lang, "button.publish_linkedin"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublishLinkedIn, draft.ID)}
@@ -2296,7 +2311,7 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 				CallbackData: fmt.Sprintf("%s:%d", cbPostSchedule, draft.ID),
 			})
 		}
-		managementRow = append(managementRow, ports.InlineButton{
+		managementRow = append(managementRow, editButton, ports.InlineButton{
 			Text:         i18n.T(lang, "button.delete_post"),
 			CallbackData: fmt.Sprintf("%s:%d", cbPostRemove, draft.ID),
 		})

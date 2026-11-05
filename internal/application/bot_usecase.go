@@ -198,6 +198,11 @@ type BotUseCase struct {
 	postMediaUploadWizardsMu sync.Mutex
 	postMediaUploadWizards   map[int64]*postMediaUploadWizardState
 
+	editPostWizardsMu sync.Mutex
+	// editPostWizards holds in-progress "Edit post" text/media changes on
+	// saved post drafts, keyed by chat.
+	editPostWizards map[int64]*editPostWizardState
+
 	modifyPostVariationWizardsMu sync.Mutex
 	// modifyPostVariationWizards holds in-progress "✏️ Modify with
 	// instructions" conversations (collecting free-text edit instructions
@@ -326,6 +331,7 @@ func NewBotUseCase(
 		imageToVideoWizards:    make(map[int64]*imageToVideoWizardState),
 		postMediaUploadWizards: make(map[int64]*postMediaUploadWizardState),
 
+		editPostWizards:            make(map[int64]*editPostWizardState),
 		modifyPostVariationWizards: make(map[int64]*modifyPostVariationWizardState),
 	}
 }

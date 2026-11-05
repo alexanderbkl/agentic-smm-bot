@@ -201,6 +201,9 @@ func (u *BotUseCase) HandleWizardVideo(ctx context.Context, chatID int64, fileID
 	if handled, err := u.handlePostMediaUploadWizardVideo(ctx, chatID, fileID); handled || err != nil {
 		return handled, err
 	}
+	if handled, err := u.handleEditPostWizardMedia(ctx, chatID, fileID, true); handled || err != nil {
+		return handled, err
+	}
 	if handled, err := u.handlePlanMedia(ctx, chatID, fileID, true); handled || err != nil {
 		return handled, err
 	}

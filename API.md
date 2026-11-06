@@ -52,6 +52,15 @@ There is no username/password login. Instead:
 Request: `{ "token": string }` — Response: `{ "access_token": string, "expires_at": string }`.
 `401` if the token is invalid, expired, or already used.
 
+### `POST /api/v1/auth/telegram`
+
+Telegram Login Widget sign-in. Request: the widget's signed payload
+`{ id, first_name?, last_name?, username?, photo_url?, auth_date, hash }` — Response: same as
+`/auth/exchange`. The HMAC-SHA256 `hash` is verified with `TELEGRAM_BOT_TOKEN` and `auth_date` must
+be under 1 hour old. `401` if the signature is invalid/expired or the user never started the bot;
+`501` if `TELEGRAM_BOT_TOKEN` is not set on the web API. The site's domain must be registered with
+BotFather (`/setdomain`).
+
 ### Personal API tokens (external providers / scripts)
 
 For server-to-server integrations (Zapier, n8n, cron scripts, webhooks…) a user can mint long-lived

@@ -32,6 +32,9 @@ type Server struct {
 	// apiTokens, when set, enables personal API token authentication and
 	// the /api/v1/settings/tokens management routes.
 	apiTokens *application.APITokenUseCase
+	// telegramBotToken, when set, enables POST /api/v1/auth/telegram
+	// (Telegram Login Widget); the widget payload is signed with it.
+	telegramBotToken string
 }
 
 // NewServer constructs a Server. corsOrigin may be empty to disable CORS.
@@ -45,6 +48,12 @@ func (s *Server) SetAPITokens(apiTokens *application.APITokenUseCase) {
 	s.apiTokens = apiTokens
 }
 
+// SetTelegramLogin enables Telegram Login Widget sign-in using the bot token
+// that is linked to the website via BotFather /setdomain.
+func (s *Server) SetTelegramLogin(botToken string) {
+	s.telegramBotToken = botToken
+}
+
 // Handler returns the fully-routed http.Handler for this Server, ready to
 // be passed to http.Server.Handler (see cmd/webapi/main.go).
 func (s *Server) Handler() http.Handler {
@@ -52,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Unauthenticated.
 	mux.HandleFunc("POST /api/v1/auth/exchange", s.handleAuthExchange)
+	mux.HandleFunc("POST /api/v1/auth/telegram", s.handleAuthTelegram)
 	mux.HandleFunc("GET /api/v1/healthz", s.handleHealthz)
 
 	// Authenticated JSON API.

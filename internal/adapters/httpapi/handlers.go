@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/auth"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
@@ -32,6 +34,58 @@ func (s *Server) handleAuthExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	writeJSON(w, http.StatusOK, authExchangeResponse{AccessToken: accessToken, ExpiresAt: expiresAt})
+}
+
+// handleAuthTelegram signs a user in from a Telegram Login Widget payload.
+// Only users who already started the bot can sign in.
+func (s *Server) handleAuthTelegram(w http.ResponseWriter, r *http.Request) {
+	if s.telegramBotToken == "" {
+		writeError(w, http.StatusNotImplemented, "telegram login is not configured")
+		return
+	}
+
+	var raw map[string]any
+	if err := decodeJSON(r, &raw); err != nil || len(raw) == 0 {
+		writeError(w, http.StatusBadRequest, "telegram login data is required")
+		return
+	}
+	fields := make(map[string]string, len(raw))
+	for k, v := range raw {
+		switch val := v.(type) {
+		case string:
+			fields[k] = val
+		case float64:
+			fields[k] = strconv.FormatInt(int64(val), 10)
+		case bool:
+			fields[k] = strconv.FormatBool(val)
+		default:
+			writeError(w, http.StatusBadRequest, "invalid telegram login data")
+			return
+		}
+	}
+
+	telegramID, err := auth.VerifyTelegramWidget(s.telegramBotToken, fields, time.Now())
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	user, err := s.webUseCase.FindUserByTelegramID(r.Context(), telegramID)
+	if err != nil {
+		if errors.Is(err, domain.ErrUserNotFound) {
+			writeError(w, http.StatusUnauthorized, "no account found: open the Telegram bot and press Start first")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to look up user")
+		return
+	}
+
+	accessToken, expiresAt, err := s.tokens.Issue(user.ID, user.TelegramID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to issue access token")
+		return
+	}
 	writeJSON(w, http.StatusOK, authExchangeResponse{AccessToken: accessToken, ExpiresAt: expiresAt})
 }
 

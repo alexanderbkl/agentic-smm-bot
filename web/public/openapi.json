@@ -146,6 +146,51 @@
         }
       }
     },
+    "/api/v1/auth/telegram": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "operationId": "telegramWidgetLogin",
+        "summary": "Sign in with the Telegram Login Widget",
+        "description": "Verifies the widget's signed payload (HMAC with the bot token, auth_date under 1 hour old) and returns a 24-hour web session JWT. The user must already have started the bot.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramLoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session JWT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthExchangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
     "/api/v1/settings/tokens": {
       "get": {
         "tags": [
@@ -2438,6 +2483,42 @@
         },
         "required": [
           "token"
+        ]
+      },
+      "TelegramLoginRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Telegram user ID"
+          },
+          "first_name": {
+            "type": "string"
+          },
+          "last_name": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "photo_url": {
+            "type": "string"
+          },
+          "auth_date": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time of authentication"
+          },
+          "hash": {
+            "type": "string",
+            "description": "HMAC-SHA256 signature of the other fields, keyed with SHA-256(bot token)"
+          }
+        },
+        "required": [
+          "id",
+          "auth_date",
+          "hash"
         ]
       },
       "AuthExchangeResponse": {

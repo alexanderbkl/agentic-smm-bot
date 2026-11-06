@@ -49,6 +49,8 @@ curl -s -X POST "$BASE/api/v1/auth/exchange" \
 # → { "access_token": "eyJ...", "expires_at": "2030-01-01T10:00:00Z" }
 ```
 
+Alternatively, the login page offers the Telegram Login Widget, which posts its signed payload to `POST /api/v1/auth/telegram` and returns the same response (`401` if the user never started the bot).
+
 3. Send the JWT as `Authorization: Bearer eyJ…`. Elements like `<img>` and `<video>` can't set headers, so the media endpoints alone also accept a JWT (never an API token) in `?access_token=`.
 
 ## Errors

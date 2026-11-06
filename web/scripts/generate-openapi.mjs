@@ -44,6 +44,7 @@ const modelFields = {
 const schemas = {
   Error: obj({ error: str("Human-readable error message") }, ["error"]),
   AuthExchangeRequest: obj({ token: str("One-time login token from the Telegram bot's 🌐 Web UI Login link") }, ["token"]),
+  TelegramLoginRequest: obj({ id: int("Telegram user ID"), first_name: str(), last_name: str(), username: str(), photo_url: str(), auth_date: int("Unix time of authentication"), hash: str("HMAC-SHA256 signature of the other fields, keyed with SHA-256(bot token)") }, ["id", "auth_date", "hash"]),
   AuthExchangeResponse: obj({ access_token: str("24-hour HMAC-SHA256 JWT (web session)"), expires_at: time() }, ["access_token", "expires_at"]),
   Client: obj(
     {
@@ -290,6 +291,15 @@ const paths = {
       401: res("Unauthorized"),
       500: res("InternalError"),
     }, { security: [], requestBody: body(ref("AuthExchangeRequest")) }),
+  },
+  "/api/v1/auth/telegram": {
+    post: op(T.auth, "telegramWidgetLogin", "Sign in with the Telegram Login Widget", "Verifies the widget's signed payload (HMAC with the bot token, auth_date under 1 hour old) and returns a 24-hour web session JWT. The user must already have started the bot.", {
+      200: ok("Session JWT", ref("AuthExchangeResponse")),
+      400: res("BadRequest"),
+      401: res("Unauthorized"),
+      500: res("InternalError"),
+      501: res("NotImplemented"),
+    }, { security: [], requestBody: body(ref("TelegramLoginRequest")) }),
   },
   "/api/v1/settings/tokens": {
     get: op(T.tokens, "listAPITokens", "List API tokens", "Session JWT only. Never includes the raw token or its hash.", { 200: ok("Tokens", ref("APITokenList")), 403: res("Forbidden"), 501: res("NotImplemented"), ...COMMON }, { security: SESSION_ONLY }),

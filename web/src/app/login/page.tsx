@@ -10,6 +10,47 @@ import { ApiError, publicApiFetch } from "@/lib/api";
 import { BOT_URL, BOT_USERNAME } from "@/lib/public-routes";
 import type { AuthExchangeResponse } from "@/types/api";
 
+type TelegramWidgetUser = Record<string, string | number>;
+
+declare global {
+  interface Window {
+    onTelegramAuth?: (user: TelegramWidgetUser) => void;
+  }
+}
+
+function TelegramLoginWidget({ onAuth }: { onAuth: (user: TelegramWidgetUser) => void }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const onAuthRef = useRef(onAuth);
+
+  useEffect(() => {
+    onAuthRef.current = onAuth;
+  }, [onAuth]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) {
+      return;
+    }
+
+    window.onTelegramAuth = (user) => onAuthRef.current(user);
+    const script = document.createElement("script");
+    script.async = true;
+    script.src = "https://telegram.org/js/telegram-widget.js?22";
+    script.setAttribute("data-telegram-login", BOT_USERNAME);
+    script.setAttribute("data-size", "large");
+    script.setAttribute("data-onauth", "onTelegramAuth(user)");
+    script.setAttribute("data-request-access", "write");
+    container.appendChild(script);
+
+    return () => {
+      delete window.onTelegramAuth;
+      container.replaceChildren();
+    };
+  }, []);
+
+  return <div className="flex min-h-12 justify-center" ref={containerRef} />;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -20,6 +61,24 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const queryToken = searchParams.get("token");
   const autoExchangeStartedRef = useRef(false);
+
+  const loginWithTelegram = useCallback(async (user: TelegramWidgetUser) => {
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const response = await publicApiFetch<AuthExchangeResponse>("/auth/telegram", {
+        method: "POST",
+        body: JSON.stringify(user),
+      });
+      login(response.access_token);
+      notify("Login successful.", "success");
+      router.replace("/");
+    } catch (caughtError) {
+      setError(caughtError instanceof ApiError ? caughtError.message : "Telegram login failed. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }, [login, notify, router]);
 
   const exchangeToken = useCallback(async (value: string) => {
     setIsSubmitting(true);
@@ -86,7 +145,19 @@ export default function LoginPage() {
           <span className="shrink-0 font-medium text-[var(--accent)]">Open bot →</span>
         </a>
 
-        <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
+        <div className="mt-6 space-y-3">
+          <p className="text-sm font-medium text-foreground">Sign in with Telegram</p>
+          <TelegramLoginWidget onAuth={(user) => void loginWithTelegram(user)} />
+          <p className="text-center text-xs text-foreground/60">You need to have started the bot at least once.</p>
+        </div>
+
+        <div className="my-6 flex items-center gap-3 text-xs uppercase tracking-wider text-foreground/50">
+          <span className="h-px flex-1 bg-border" />
+          or use a link
+          <span className="h-px flex-1 bg-border" />
+        </div>
+
+        <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)}>
           <label className="block text-sm font-medium text-foreground" htmlFor="token">
             One-time token
           </label>

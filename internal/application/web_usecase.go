@@ -150,6 +150,12 @@ func (w *WebUseCase) ExchangeLoginToken(ctx context.Context, tokenStr string) (*
 	return user, nil
 }
 
+// FindUserByTelegramID returns the registered user with the given Telegram
+// ID, or domain.ErrUserNotFound. Used by Telegram Login Widget sign-in.
+func (w *WebUseCase) FindUserByTelegramID(ctx context.Context, telegramID int64) (*domain.User, error) {
+	return w.users.FindByTelegramID(ctx, telegramID)
+}
+
 // --- Clients ---------------------------------------------------------
 
 // ClientInput carries the client onboarding wizard fields (Name →

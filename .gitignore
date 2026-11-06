@@ -25,3 +25,6 @@ coverage.html
 .idea/
 .DS_Store
 Thumbs.db
+
+# Compiled bot binary
+/bot

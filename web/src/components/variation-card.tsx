@@ -1,10 +1,13 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { Expand, Image as ImageIcon, LoaderCircle, Pencil, RefreshCcw, Save, Trash2, Video } from "lucide-react";
+import { Expand, Image as ImageIcon, ImagePlus, LoaderCircle, Pencil, RefreshCcw, Save, Trash2, Video } from "lucide-react";
 import { MediaModal, type MediaModalItem } from "@/components/media-modal";
-import { CostEstimate, VideoOptionsPicker, useImageEstimate, useVideoOptions } from "@/components/model-picker";
+import { CostBadge } from "@/components/cost-badge";
+import { ImageEditModal } from "@/components/image-edit-modal";
+import { CostEstimate, ImageModelPicker, VideoOptionsPicker, useImageModel, useVideoOptions } from "@/components/model-picker";
 import { PostActions, type PostActionMode } from "@/components/post-actions";
+import { UploadMediaButton, type UploadedMedia } from "@/components/upload-media-button";
 import { useT } from "@/contexts/i18n-context";
 import { notifyMeChanged } from "@/hooks/use-me";
 import { usePolling } from "@/hooks/use-polling";
@@ -37,7 +40,8 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
   const { notify } = useToast();
   const t = useT();
   const videoOptions = useVideoOptions();
-  const imageEstimate = useImageEstimate();
+  const imageEstimate = useImageModel();
+  const [isEditOpen, setIsEditOpen] = useState(false);
   const [draft, setDraft] = useState<PostDraft | null>(null);
   const [image, setImage] = useState<GeneratedImage | null>(null);
   const [video, setVideo] = useState<GeneratedVideo | null>(null);
@@ -162,6 +166,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
           prompt: caption,
           variation_index: variationIndex,
           language: client.language,
+          model: imageEstimate.provider || undefined,
         }),
       });
       setImage(created);
@@ -171,6 +176,15 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
       setActionError(caughtError instanceof ApiError ? caughtError.message : t("variation.imageFailed"));
     } finally {
       setIsGeneratingImage(false);
+    }
+  };
+
+  const handleUploaded = (media: UploadedMedia) => {
+    if (media.kind === "image") {
+      setImage(media.image);
+      setVideo(null);
+    } else {
+      setVideo(media.video);
     }
   };
 
@@ -394,6 +408,13 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
           </button>
           <CostEstimate compact cost={imageEstimate.estimate} insufficient={imageEstimate.insufficient} />
         </div>
+        <UploadMediaButton getPostId={async () => (await saveDraft({ silent: true })).id} onUploaded={handleUploaded} />
+        <button className={outlineButton} onClick={() => setIsEditOpen(true)} type="button">
+          <ImagePlus className="h-4 w-4" /> {t("edit.open")}
+        </button>
+      </div>
+      <div className="mt-3">
+        <ImageModelPicker disabled={isGeneratingImage} options={imageEstimate} />
       </div>
 
       {isModifyOpen ? (
@@ -438,9 +459,12 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
               <p className="text-sm font-medium text-foreground">{t("variation.mediaCanvas")}</p>
               <p className="text-xs text-foreground/60">{t("variation.imageRequested", { date: formatDateTime(image.created_at) })}</p>
             </div>
-            <span className="rounded-full border border-border px-2 py-1 text-[10px] uppercase tracking-wide text-foreground/60">
-              {t(`status.${image.status}`)}
-            </span>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <CostBadge cost={image.cost_usd} free={image.provider === "user_upload"} />
+              <span className="rounded-full border border-border px-2 py-1 text-[10px] uppercase tracking-wide text-foreground/60">
+                {t(`status.${image.status}`)}
+              </span>
+            </div>
           </div>
 
           {image.status === "generating" ? (
@@ -513,9 +537,12 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
               <p className="text-sm font-medium text-foreground">{t("variation.videoCut")}</p>
               <p className="text-xs text-foreground/60">{t("variation.requested", { date: formatDateTime(video.created_at) })}</p>
             </div>
-            <span className="rounded-full border border-border px-2 py-1 text-[10px] uppercase tracking-wide text-foreground/60">
-              {t(`status.${video.status}`)}
-            </span>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <CostBadge cost={video.cost_usd} free={video.provider === "user_upload"} />
+              <span className="rounded-full border border-border px-2 py-1 text-[10px] uppercase tracking-wide text-foreground/60">
+                {t(`status.${video.status}`)}
+              </span>
+            </div>
           </div>
 
           {video.status === "generating" ? (
@@ -559,6 +586,17 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
       ) : null}
 
       {modalItem ? <MediaModal item={modalItem} onClose={() => setModalItem(null)} /> : null}
+      {isEditOpen ? (
+        <ImageEditModal
+          client={client}
+          onClose={() => setIsEditOpen(false)}
+          onUse={(edited) => {
+            setImage(edited);
+            setVideo(null);
+          }}
+          useLabel={t("variation.mediaCanvas")}
+        />
+      ) : null}
     </div>
   );
 }

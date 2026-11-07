@@ -1635,7 +1635,7 @@ func TestImageWizard_FromExamples_CollectsPhotosThenEditsAndOffersFullFlux(t *te
 	clients.clientsByID[client.ID] = client
 
 	chatID := int64(100)
-	if err := uc.startImageWizard(ctx, chatID, tgUser, client.ID, imageWizardModeFromExamples); err != nil {
+	if err := uc.startImageWizard(ctx, chatID, tgUser, client.ID, imageWizardModeFromExamples, ""); err != nil {
 		t.Fatalf("startImageWizard: %v", err)
 	}
 
@@ -1708,7 +1708,7 @@ func TestImageWizard_Edit_SinglePhotoWithCaptionCompletesInOneMessage(t *testing
 	clients.clientsByID[client.ID] = client
 
 	chatID := int64(200)
-	if err := uc.startImageWizard(ctx, chatID, tgUser, client.ID, imageWizardModeEdit); err != nil {
+	if err := uc.startImageWizard(ctx, chatID, tgUser, client.ID, imageWizardModeEdit, ""); err != nil {
 		t.Fatalf("startImageWizard: %v", err)
 	}
 
@@ -1757,7 +1757,7 @@ func TestImageWizard_Cancel(t *testing.T) {
 	clients.clientsByID[client.ID] = client
 
 	chatID := int64(300)
-	if err := uc.startImageWizard(ctx, chatID, tgUser, client.ID, imageWizardModeFromExamples); err != nil {
+	if err := uc.startImageWizard(ctx, chatID, tgUser, client.ID, imageWizardModeFromExamples, ""); err != nil {
 		t.Fatalf("startImageWizard: %v", err)
 	}
 

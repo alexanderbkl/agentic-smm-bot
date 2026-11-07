@@ -59,13 +59,15 @@ export type RoastImageState = {
  * (GET /clients/{id}/content-sessions); only the composer/params are
  * mirrored to localStorage.
  */
+export type MonthMediaType = "text" | "image" | "video";
+
 export type EngineClientState = {
   mode: EngineMode;
   prompt: string;
   roastImage: RoastImageState | null;
   monthTheme: string;
   monthCount: number;
-  monthWithImages: boolean;
+  monthMediaType: MonthMediaType;
   turns: ConversationTurn[];
 };
 
@@ -77,7 +79,7 @@ type ContentEngineContextValue = {
   setRoastImage: (value: RoastImageState | null) => void;
   setMonthTheme: (value: string) => void;
   setMonthCount: (value: number) => void;
-  setMonthWithImages: (value: boolean) => void;
+  setMonthMediaType: (value: MonthMediaType) => void;
   /** Adds a turn to the slice of the client it was started for (no-op if that client is no longer active). */
   appendTurn: (clientId: number, turn: ConversationTurn) => void;
   /** Patches a turn in the slice of the client it was started for (no-op if that client is no longer active). */
@@ -98,7 +100,7 @@ const DEFAULT_STATE: Omit<EngineClientState, "turns"> = {
   roastImage: null,
   monthTheme: "",
   monthCount: 12,
-  monthWithImages: true,
+  monthMediaType: "image",
 };
 
 function storageKey(clientId: number) {
@@ -113,7 +115,7 @@ function readStoredDraft(clientId: number): EngineClientState | null {
     if (!raw) {
       return null;
     }
-    const parsed = JSON.parse(raw) as Partial<EngineClientState> & { clientId?: number };
+    const parsed = JSON.parse(raw) as Partial<EngineClientState> & { clientId?: number; monthWithImages?: boolean };
     if (parsed.clientId !== undefined && parsed.clientId !== clientId) {
       // Written for another client by an older buggy build; discard it
       // instead of showing one client's workspace under another.
@@ -127,7 +129,8 @@ function readStoredDraft(clientId: number): EngineClientState | null {
       roastImage: parsed.roastImage ?? DEFAULT_STATE.roastImage,
       monthTheme: parsed.monthTheme ?? DEFAULT_STATE.monthTheme,
       monthCount: parsed.monthCount ?? DEFAULT_STATE.monthCount,
-      monthWithImages: parsed.monthWithImages ?? DEFAULT_STATE.monthWithImages,
+      monthMediaType:
+        parsed.monthMediaType ?? (parsed.monthWithImages === false ? "text" : DEFAULT_STATE.monthMediaType),
     };
   } catch {
     return null;
@@ -144,7 +147,7 @@ function writeStoredDraft(clientId: number, state: EngineClientState) {
     roastImage,
     monthTheme: state.monthTheme,
     monthCount: state.monthCount,
-    monthWithImages: state.monthWithImages,
+    monthMediaType: state.monthMediaType,
   };
   try {
     window.localStorage.setItem(storageKey(clientId), JSON.stringify(draft));
@@ -285,8 +288,8 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
     (value: number) => setState((current) => (current ? { ...current, monthCount: value } : current)),
     [],
   );
-  const setMonthWithImages = useCallback(
-    (value: boolean) => setState((current) => (current ? { ...current, monthWithImages: value } : current)),
+  const setMonthMediaType = useCallback(
+    (value: MonthMediaType) => setState((current) => (current ? { ...current, monthMediaType: value } : current)),
     [],
   );
 
@@ -318,11 +321,11 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
       setRoastImage,
       setMonthTheme,
       setMonthCount,
-      setMonthWithImages,
+      setMonthMediaType,
       appendTurn,
       updateTurn,
     }),
-    [state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthWithImages, appendTurn, updateTurn],
+    [state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthMediaType, appendTurn, updateTurn],
   );
 
   return <ContentEngineContext.Provider value={value}>{children}</ContentEngineContext.Provider>;

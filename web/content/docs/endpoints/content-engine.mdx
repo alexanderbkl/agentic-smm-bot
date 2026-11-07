@@ -73,9 +73,9 @@ Send at least one of text or image. Images must be PNG, JPEG, WebP or GIF, at mo
 
 ## 🗓 One-click month
 
-`POST /api/v1/posts/bulk-plan`: `{ client_id, theme?, language?, count?, model?, with_images? }` → `202 Accepted`, with a `BulkPlanJob` body and a `Location: /api/v1/posts/bulk-plan/{job_id}` header.
+`POST /api/v1/posts/bulk-plan`: `{ client_id, theme?, language?, count?, model?, media_type? }` → `202 Accepted`, with a `BulkPlanJob` body and a `Location: /api/v1/posts/bulk-plan/{job_id}` header.
 
-- `count` is 10–15 (default 12). `with_images` defaults to `true`.
+- `count` is 10–15 (default 12). `media_type` is `text`, `image` (default) or `video`; the deprecated `with_images: false` still means `text`.
 - The full estimated cost is checked up front (`402`).
 - Drafts are scheduled 48–72 h apart at 10:00 in your timezone, starting the next day.
 

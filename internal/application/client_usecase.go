@@ -235,6 +235,9 @@ const (
 	// not tied to any post draft/post idea variation (unlike cbImgGenerate,
 	// which generates from a cached LLM variation's image prompt).
 	cbClientImageGenerate = "client_img_gen_standalone"
+	// cbClientImageProvider is the image model choice shown before those
+	// three flows (payload "mode:clientID:provider").
+	cbClientImageProvider = "client_img_prov"
 )
 
 // imageWizardMode distinguishes the two photo-driven image wizards: one
@@ -270,6 +273,8 @@ type imageWizardState struct {
 	lang      i18n.Language
 	maxImages int
 	images    []ports.ImageInput
+	// providerName is the image model picked by the user ("" = default).
+	providerName string
 }
 
 // HandleNewClientButton starts the "New Client" onboarding wizard, prompting
@@ -783,14 +788,14 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			err = parseErr
 			break
 		}
-		err = u.startImageWizard(ctx, cb.ChatID, cb.TelegramUser, id, imageWizardModeFromExamples)
+		err = u.askImageProvider(ctx, cb.ChatID, cb.TelegramUser, id, imageModeFromExamples)
 	case cbClientImageEdit:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
 			err = parseErr
 			break
 		}
-		err = u.startImageWizard(ctx, cb.ChatID, cb.TelegramUser, id, imageWizardModeEdit)
+		err = u.askImageProvider(ctx, cb.ChatID, cb.TelegramUser, id, imageModeEdit)
 	case cbClientVideoStandalone:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -804,7 +809,11 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			err = parseErr
 			break
 		}
-		err = u.startStandaloneImageWizard(ctx, cb.ChatID, cb.TelegramUser, id)
+		err = u.askImageProvider(ctx, cb.ChatID, cb.TelegramUser, id, imageModeGenerate)
+	case cbBulkMedia:
+		err = u.bulkChooseMedia(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbClientImageProvider:
+		err = u.startImageFlowWithProvider(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbClientNewsjack, cbClientRoast, cbClientBulkMonth, cbBulkSkip:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -882,7 +891,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.content_plan"), CallbackData: fmt.Sprintf("%s:start:%d", cbPlan, client.ID)}},
 		{{Text: i18n.T(lang, "button.newsjack") + priceSuffix(estimateTextCostUSD("")), CallbackData: fmt.Sprintf("%s:%d", cbClientNewsjack, client.ID)}},
 		{{Text: i18n.T(lang, "button.roast") + priceSuffix(estimateTextCostUSD("")), CallbackData: fmt.Sprintf("%s:%d", cbClientRoast, client.ID)}},
-		{{Text: i18n.T(lang, "button.bulk_month") + priceSuffix(u.bulkEstimate()), CallbackData: fmt.Sprintf("%s:%d", cbClientBulkMonth, client.ID)}},
+		{{Text: i18n.T(lang, "button.bulk_month") + priceSuffix(u.bulkEstimate(BulkMediaImage)), CallbackData: fmt.Sprintf("%s:%d", cbClientBulkMonth, client.ID)}},
 		{{Text: i18n.T(lang, "button.profile"), CallbackData: fmt.Sprintf("%s:%d", cbClientProfile, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID)}},
 		{{Text: i18n.T(lang, "button.view_images"), CallbackData: fmt.Sprintf("%s:%d", cbClientImages, client.ID)}},
@@ -1268,7 +1277,7 @@ func (u *BotUseCase) sendPostVariations(chatID int64, lang i18n.Language, client
 		for _, provider := range providers {
 			rows = append(rows, []ports.InlineButton{
 				{
-					Text:         i18n.T(lang, "button.generate_image") + priceSuffix(estimatedImageCostUSD),
+					Text:         i18n.T(lang, "button.generate_image") + " (" + u.providerDisplayName(provider.Name()) + ")" + priceSuffix(estimateImageCostUSD(provider.Name())),
 					CallbackData: fmt.Sprintf("%s:%d:%d:%s", cbImgGenerate, i, clientID, provider.Name()),
 				},
 			})
@@ -1450,10 +1459,10 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 	}
 	prompt := cache.variations[variationIndex].ImagePrompt
 
-	if ok, err := u.ensureCredit(ctx, chatID, lang, user.ID, estimatedImageCostUSD); err != nil || !ok {
+	if ok, err := u.ensureCredit(ctx, chatID, lang, user.ID, estimateImageCostUSD(provider.Name())); err != nil || !ok {
 		return err
 	}
-	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(lang, estimatedImageCostUSD)); err != nil {
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(lang, estimateImageCostUSD(provider.Name()))); err != nil {
 		return err
 	}
 
@@ -1515,7 +1524,7 @@ func (u *BotUseCase) generateImageAsync(ctx context.Context, chatID int64, lang 
 
 // startImageWizard begins the "Generate from examples"/"Edit image"
 // conversation for a client, asking the user to upload their photo(s).
-func (u *BotUseCase) startImageWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64, mode imageWizardMode) error {
+func (u *BotUseCase) startImageWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64, mode imageWizardMode, providerName string) error {
 	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
 	if err != nil {
 		return u.replyClientNotFound(chatID, lang, err)
@@ -1539,6 +1548,8 @@ func (u *BotUseCase) startImageWizard(ctx context.Context, chatID int64, tgUser 
 		userID:    user.ID,
 		lang:      lang,
 		maxImages: maxImages,
+
+		providerName: providerName,
 	})
 
 	if mode == imageWizardModeEdit {
@@ -1631,12 +1642,12 @@ func (u *BotUseCase) handleImageWizardText(ctx context.Context, chatID int64, te
 // the resulting image flows into the same post/schedule/discard/save and
 // image-to-video flux as any other generated image.
 func (u *BotUseCase) finishImageWizard(ctx context.Context, chatID int64, state *imageWizardState, prompt string) error {
-	provider, ok := u.imageProviders[ports.ImageProviderDALLE]
-	if !ok {
-		return fmt.Errorf("image provider %q not configured", ports.ImageProviderDALLE)
+	provider := u.resolveImageProvider(state.providerName)
+	if provider == nil {
+		return fmt.Errorf("image provider %q not configured", state.providerName)
 	}
 
-	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimatedImageCostUSD); err != nil || !ok {
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateImageCostUSD(provider.Name())); err != nil || !ok {
 		return err
 	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {
@@ -1836,7 +1847,7 @@ func (u *BotUseCase) sendClientImages(ctx context.Context, chatID int64, tgUser 
 			continue
 		}
 
-		caption := i18n.T(lang, "image.list_caption", u.providerDisplayName(img.Provider), img.Status, img.Prompt)
+		caption := withActualCost(lang, i18n.T(lang, "image.list_caption", u.providerDisplayName(img.Provider), img.Status, img.Prompt), img.CostUSD)
 		videoBtnRow := []ports.InlineButton{
 			{Text: i18n.T(lang, "button.generate_video") + priceSuffix(estimateVideoCostUSD(ports.VideoProviderWan25, 0)), CallbackData: fmt.Sprintf("%s:%d:%s", cbVidGenerate, img.ID, ports.VideoProviderWan25)},
 		}
@@ -2166,7 +2177,7 @@ func (u *BotUseCase) sendClientVideos(ctx context.Context, chatID int64, tgUser 
 			continue
 		}
 
-		caption := i18n.T(lang, "video.list_caption", u.providerDisplayName(vid.Provider), vid.Status, vid.Prompt)
+		caption := withActualCost(lang, i18n.T(lang, "video.list_caption", u.providerDisplayName(vid.Provider), vid.Status, vid.Prompt), vid.CostUSD)
 		var rows [][]ports.InlineButton
 		if vid.Status == domain.VideoStatusSaved {
 			rows = [][]ports.InlineButton{
@@ -2252,6 +2263,7 @@ type postMediaItem struct {
 	isVideo  bool
 	data     []byte
 	filename string
+	caption  string
 }
 
 // sendPostDraftWithMedia renders a single post draft: its caption/
@@ -2272,7 +2284,7 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 		return fmt.Errorf("list videos for post draft: %w", err)
 	}
 
-	text := i18n.T(lang, "post.list_caption", draft.Status, formatDraftCaptions(draft, 280), strings.TrimSpace(draft.Hashtags))
+	text := withActualCost(lang, i18n.T(lang, "post.list_caption", draft.Status, formatDraftCaptions(draft, 280), strings.TrimSpace(draft.Hashtags)), draft.CostUSD)
 	editButton := ports.InlineButton{Text: i18n.T(lang, "button.edit_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostEdit, draft.ID)}
 	deleteRow := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.delete_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostRemove, draft.ID)}},
@@ -2326,14 +2338,14 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 			// than failing the whole listing.
 			continue
 		}
-		items = append(items, postMediaItem{data: data, filename: filepath.Base(img.FilePath)})
+		items = append(items, postMediaItem{data: data, filename: filepath.Base(img.FilePath), caption: actualCostLine(lang, img.CostUSD)})
 	}
 	for _, vid := range videos {
 		data, readErr := os.ReadFile(vid.FilePath)
 		if readErr != nil {
 			continue
 		}
-		items = append(items, postMediaItem{isVideo: true, data: data, filename: filepath.Base(vid.FilePath)})
+		items = append(items, postMediaItem{isVideo: true, data: data, filename: filepath.Base(vid.FilePath), caption: actualCostLine(lang, vid.CostUSD)})
 	}
 
 	for i, item := range items {
@@ -2342,12 +2354,12 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 			rows = lastRows
 		}
 		if item.isVideo {
-			if err := u.tg.SendVideoWithInlineKeyboard(chatID, item.data, item.filename, "", rows); err != nil {
+			if err := u.tg.SendVideoWithInlineKeyboard(chatID, item.data, item.filename, item.caption, rows); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, item.data, item.filename, "", rows); err != nil {
+		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, item.data, item.filename, item.caption, rows); err != nil {
 			return err
 		}
 	}
@@ -2902,6 +2914,8 @@ func orDash(value string) string {
 // vendor/model name.
 func (u *BotUseCase) providerDisplayName(provider string) string {
 	switch provider {
+	case ports.ImageProviderGemini:
+		return "Nano Banana 2"
 	case ports.ImageProviderDALLE:
 		if u.imageProviderDisplayName != "" {
 			return u.imageProviderDisplayName

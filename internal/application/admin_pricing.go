@@ -29,6 +29,7 @@ var pricedModels = []pricedModel{
 	{domain.UsageKindText, ports.LLMProviderOpenAI, "GPT-4o text"},
 	{domain.UsageKindText, ports.LLMProviderAnthropic, "Claude text"},
 	{domain.UsageKindImage, ports.ImageProviderDALLE, "DALL-E image"},
+	{domain.UsageKindImage, ports.ImageProviderGemini, "Nano Banana 2 image"},
 	{domain.UsageKindVideo, ports.VideoProviderWan25, "Wan 2.5 video"},
 	{domain.UsageKindVideo, ports.VideoProviderXAI, "Grok (xAI) video"},
 }

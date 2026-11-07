@@ -76,7 +76,7 @@ func (w *WebUseCase) EditImage(ctx context.Context, userID, clientID int64, prom
 		return nil, fmt.Errorf("no image provider configured")
 	}
 
-	imageEstimate := domain.ApplyMarkup(estimatedImageCostUSD, w.markups(ctx)[markupKey(domain.UsageKindImage, provider.Name())])
+	imageEstimate := domain.ApplyMarkup(estimateImageCostUSD(provider.Name()), w.markups(ctx)[markupKey(domain.UsageKindImage, provider.Name())])
 	if err := requireCredit(ctx, w.accounts, userID, imageEstimate); err != nil {
 		return nil, err
 	}

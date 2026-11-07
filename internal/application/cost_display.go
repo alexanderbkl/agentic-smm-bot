@@ -11,6 +11,7 @@ import (
 // Telegram. Actual costs come from the providers' own CostUSD.
 const (
 	estimatedImageCostUSD     = 0.04
+	geminiImageCostUSD        = 0.067
 	wanVideoPricePerSecondUSD = 0.05
 	xaiVideoPricePerSecondUSD = 0.14
 	xaiVideoPerInputImageUSD  = 0.01
@@ -35,6 +36,15 @@ func estimateTextCostUSD(llmName string) float64 {
 	return estimatedTextPromptTokens*gpt4oInputPerTokenUSD + estimatedTextOutputTokens*gpt4oOutputPerTokenUSD
 }
 
+// estimateImageCostUSD returns the expected cost of one image from the
+// given ports.ImageProvider* name.
+func estimateImageCostUSD(providerName string) float64 {
+	if providerName == ports.ImageProviderGemini {
+		return geminiImageCostUSD
+	}
+	return estimatedImageCostUSD
+}
+
 // estimateVideoCostUSD returns the expected cost of a video of
 // durationSeconds (non-positive falls back to the minimum duration).
 func estimateVideoCostUSD(providerName string, durationSeconds int) float64 {
@@ -50,6 +60,14 @@ func estimateVideoCostUSD(providerName string, durationSeconds int) float64 {
 // estCostLine renders the "Est. cost" line.
 func estCostLine(lang i18n.Language, cost float64) string {
 	return i18n.T(lang, "generation.est_cost", formatCostUSD(cost))
+}
+
+// actualCostLine renders just the "💰 Cost" line, or "" when cost is unknown.
+func actualCostLine(lang i18n.Language, cost *float64) string {
+	if cost == nil {
+		return ""
+	}
+	return "💰 " + i18n.T(lang, "generation.actual_cost", formatCostUSD(*cost))
 }
 
 // withActualCost appends the "💰 Cost" line to text when cost is known.

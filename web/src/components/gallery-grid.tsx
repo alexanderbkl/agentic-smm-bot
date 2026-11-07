@@ -1,11 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarClock, Expand, LoaderCircle, Rocket, Trash2, Video } from "lucide-react";
+import { CalendarClock, Expand, ImagePlus, LoaderCircle, Rocket, Trash2, Video } from "lucide-react";
 import { ConfirmModal } from "@/components/confirm-modal";
 import { EmptyState } from "@/components/empty-state";
+import { CostBadge } from "@/components/cost-badge";
+import { ImageEditModal } from "@/components/image-edit-modal";
 import { MediaModal, type MediaModalItem } from "@/components/media-modal";
 import { CostEstimate, VideoOptionsPicker, useVideoOptions } from "@/components/model-picker";
+import { UploadMediaButton } from "@/components/upload-media-button";
 import { useClient } from "@/contexts/client-context";
 import { useI18n } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
@@ -41,6 +44,7 @@ export function GalleryGrid() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [videoImageId, setVideoImageId] = useState<number | null>(null);
   const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
+  const [editPostId, setEditPostId] = useState<number | null>(null);
   // Videos generated from this page are attached to their parent post once they finish.
   const pendingVideos = useRef(new Map<number, number>());
   const [pendingCount, setPendingCount] = useState(0);
@@ -275,6 +279,9 @@ export function GalleryGrid() {
                           />
                         </button>
                       ) : null}
+                      <div className="mt-2 flex items-center gap-2">
+                        <CostBadge cost={image.cost_usd} free={image.provider === "user_upload"} />
+                      </div>
                       <div className="mt-2 flex flex-wrap gap-2 [&>button]:min-w-[6.5rem] [&>button]:flex-1 [&>button]:whitespace-nowrap">
                         <button
                           className={actionButton}
@@ -327,6 +334,9 @@ export function GalleryGrid() {
                           <track default kind="captions" label={t("media.generatedVideo")} srcLang="en" />
                         </video>
                       ) : null}
+                      <div className="mt-2">
+                        <CostBadge cost={video.cost_usd} free={video.provider === "user_upload"} />
+                      </div>
                       <button
                         className={`${actionButton} mt-2 w-full !border-[var(--destructive)] text-[var(--destructive)]`}
                         onClick={() => setDeleteTarget({ kind: "video", post, video })}
@@ -340,6 +350,14 @@ export function GalleryGrid() {
               ) : null}
 
               <div className="mt-4 grid gap-2">
+                <UploadMediaButton
+                  className={actionButton}
+                  getPostId={async () => post.id}
+                  onUploaded={() => void loadPosts()}
+                />
+                <button className={actionButton} onClick={() => setEditPostId(post.id)} type="button">
+                  <ImagePlus className="h-4 w-4" /> {t("edit.open")}
+                </button>
                 <button
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
                   disabled={publishingKey === `${post.id}-instagram`}
@@ -413,6 +431,23 @@ export function GalleryGrid() {
         </div>
       ) : null}
       {modalItem ? <MediaModal item={modalItem} onClose={() => setModalItem(null)} /> : null}
+      {editPostId !== null && activeClient ? (
+        <ImageEditModal
+          client={activeClient}
+          onClose={() => setEditPostId(null)}
+          onUse={async (edited) => {
+            try {
+              await apiFetch<void>(`/images/${edited.id}/keep`, {
+                method: "POST",
+                body: JSON.stringify({ post_draft_id: editPostId }),
+              });
+              await loadPosts();
+            } catch (caughtError) {
+              notify(caughtError instanceof ApiError ? caughtError.message : t("edit.failed"), "error");
+            }
+          }}
+        />
+      ) : null}
       <ConfirmModal
         cancelLabel={t("common.cancel")}
         confirmLabel={t("common.delete")}

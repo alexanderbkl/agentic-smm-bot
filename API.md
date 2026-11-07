@@ -181,10 +181,10 @@ At least one of text/image is required. Images must be PNG/JPEG/WebP/GIF (detect
 
 ### 🗓 One-Click Month (bulk background planning)
 
-`POST /api/v1/posts/bulk-plan` — `{ client_id, theme?, language?, count?, model?, with_images? }` →
+`POST /api/v1/posts/bulk-plan` — `{ client_id, theme?, language?, count?, model?, media_type? }` →
 `202 Accepted` with a `Location: /api/v1/posts/bulk-plan/{job_id}` header and a `BulkPlanJob` body.
-`count` is 10–15 (default 12); `with_images` defaults to `true`. The full estimated cost (text batches +
-one image per post, markups applied) is checked upfront (`402` if the balance does not cover it), and
+`count` is 10–15 (default 12); `media_type` is `text`, `image` (default) or `video` (the deprecated `with_images: false` still means `text`). The full estimated cost (text batches +
+one image — and for `video` an image-to-video clip — per post, markups applied) is checked upfront (`402` if the balance does not cover it), and
 credit is re-checked before each image. The job generates concepts in parallel batches, creates a post
 draft per concept (with Instagram/TikTok captions), generates and attaches its image, then — when the user
 has a Telegram chat and the job queue is enabled — schedules the drafts 48–72 h apart at 10:00 in the

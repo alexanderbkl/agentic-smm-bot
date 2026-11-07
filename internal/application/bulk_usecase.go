@@ -60,6 +60,7 @@ type BulkPlanItem struct {
 	Caption     string
 	ScheduledAt *time.Time
 	ImageID     *int64
+	VideoID     *int64
 	// Error describes a non-fatal problem with this item (e.g. its image
 	// failed or it could not be scheduled); the draft may still exist.
 	Error string
@@ -97,8 +98,42 @@ type bulkPlanRequest struct {
 	llmName       string
 	imageProvider ports.ImageProvider
 	imageEstimate float64
-	timezone      string
-	onDone        func(BulkPlanJob)
+	// mediaType is the format of every post: text, image or video.
+	mediaType string
+	// video is set when mediaType is video: each post's image becomes the
+	// base frame of an image-to-video generation.
+	video    *bulkVideoGen
+	timezone string
+	onDone   func(BulkPlanJob)
+}
+
+// bulkVideoGen carries what the planner needs to turn a post's image into
+// a video.
+type bulkVideoGen struct {
+	provider  ports.VideoProvider
+	estimate  float64
+	duration  int
+	repo      ports.GeneratedVideoRepository
+	store     *imagestore.Store
+	publicURL func(ctx context.Context, img domain.GeneratedImage) (string, error)
+}
+
+// Post media formats of a bulk plan.
+const (
+	BulkMediaText  = domain.UsageKindText
+	BulkMediaImage = domain.UsageKindImage
+	BulkMediaVideo = domain.UsageKindVideo
+)
+
+// normalizeBulkMediaType validates a requested media type (empty = image).
+func normalizeBulkMediaType(mediaType string) (string, error) {
+	switch m := strings.ToLower(strings.TrimSpace(mediaType)); m {
+	case "":
+		return BulkMediaImage, nil
+	case BulkMediaText, BulkMediaImage, BulkMediaVideo:
+		return m, nil
+	}
+	return "", fmt.Errorf("%w: media_type must be text, image or video", ErrInvalidInput)
 }
 
 type bulkPlanner struct {
@@ -465,7 +500,65 @@ func (p *bulkPlanner) buildItem(ctx context.Context, req bulkPlanRequest, index 
 		return item
 	}
 	item.ImageID = &imageID
+	if req.video == nil {
+		return item
+	}
+	if err := requireCredit(ctx, p.accounts, req.userID, req.video.estimate); err != nil {
+		item.Error = "insufficient credit for video"
+		return item
+	}
+	videoID, err := p.generateVideo(ctx, req, draft, index, imageID)
+	if err != nil {
+		log.Printf("bulk plan: video for draft %d: %v", draft.ID, err)
+		item.Error = "video generation failed"
+		return item
+	}
+	item.VideoID = &videoID
 	return item
+}
+
+// generateVideo renders the post's image into a video and attaches it.
+func (p *bulkPlanner) generateVideo(ctx context.Context, req bulkPlanRequest, draft *domain.PostDraft, index int, imageID int64) (int64, error) {
+	v := req.video
+	img, err := p.generatedImages.FindByID(ctx, imageID)
+	if err != nil {
+		return 0, fmt.Errorf("load image: %w", err)
+	}
+	url, err := v.publicURL(ctx, *img)
+	if err != nil {
+		return 0, err
+	}
+	record := &domain.GeneratedVideo{
+		ClientID:         req.clientID,
+		UserID:           req.userID,
+		GeneratedImageID: &imageID,
+		VariationIndex:   index % 3,
+		Provider:         v.provider.Name(),
+		Prompt:           ports.DefaultMotionPrompt,
+		Status:           domain.VideoStatusGenerating,
+	}
+	if err := v.repo.Create(ctx, record); err != nil {
+		return 0, fmt.Errorf("create video record: %w", err)
+	}
+	asset, err := v.provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
+		Prompt: ports.DefaultMotionPrompt, ImageURL: url, Lang: req.imageLang, DurationSeconds: v.duration,
+	})
+	if err != nil {
+		_ = v.repo.UpdateResult(ctx, record.ID, "", nil, domain.VideoStatusFailed)
+		return 0, err
+	}
+	path, err := v.store.Save(asset.Data, asset.Extension)
+	if err != nil {
+		_ = v.repo.UpdateResult(ctx, record.ID, "", nil, domain.VideoStatusFailed)
+		return 0, fmt.Errorf("save video: %w", err)
+	}
+	if err := v.repo.UpdateResult(ctx, record.ID, path, asset.CostUSD, domain.VideoStatusCached); err != nil {
+		return 0, fmt.Errorf("update video: %w", err)
+	}
+	if err := v.repo.AttachToPostDraft(ctx, record.ID, draft.ID); err != nil {
+		return 0, fmt.Errorf("attach video: %w", err)
+	}
+	return record.ID, nil
 }
 
 func (p *bulkPlanner) generateImage(ctx context.Context, req bulkPlanRequest, draft *domain.PostDraft, index int) (int64, error) {

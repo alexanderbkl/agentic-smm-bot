@@ -185,10 +185,20 @@ func (u *BotUseCase) handlePlanCallback(ctx context.Context, chatID int64, tgUse
 			return u.sendPlanSlot(chatID, plan, i)
 		}
 	case "kind":
-		if i, ok := slotIdx(); ok {
-			plan.slots[i].kind = nextPlanKind(plan.slots[i].kind)
-			return u.sendPlanSlot(chatID, plan, i)
+		// Payload "kind:<slot>" opens the format chooser; "kind:<slot>:<format>" sets it.
+		idx, format, _ := strings.Cut(rest, ":")
+		i, err := strconv.Atoi(idx)
+		if err != nil || i < 0 || i >= len(plan.slots) {
+			return nil
 		}
+		if format == "" {
+			return u.sendPlanKindChooser(chatID, plan, i)
+		}
+		if !containsString(planKinds, format) {
+			return fmt.Errorf("invalid plan payload %q", payload)
+		}
+		plan.slots[i].kind = format
+		return u.sendPlanSlot(chatID, plan, i)
 	case "save":
 		return u.savePlan(ctx, chatID, plan, false)
 	case "savem":
@@ -215,14 +225,19 @@ func containsString(list []string, v string) bool {
 	return false
 }
 
-func nextPlanKind(k string) string {
-	switch k {
-	case domain.UsageKindImage:
-		return domain.UsageKindVideo
-	case domain.UsageKindVideo:
-		return domain.UsageKindText
+// sendPlanKindChooser shows the three formats directly, so a slot's format
+// is picked in one tap instead of being cycled.
+func (u *BotUseCase) sendPlanKindChooser(chatID int64, p *contentPlanState, i int) error {
+	rows := make([][]ports.InlineButton, 0, len(planKinds)+1)
+	for _, k := range planKinds {
+		label := planKindIcon(k) + " " + i18n.T(p.lang, "plan.choose_type_"+k)
+		if p.slots[i].kind == k {
+			label = "✅ " + label
+		}
+		rows = append(rows, []ports.InlineButton{{Text: label, CallbackData: fmt.Sprintf("%s:kind:%d:%s", cbPlan, i, k)}})
 	}
-	return domain.UsageKindImage
+	rows = append(rows, []ports.InlineButton{{Text: i18n.T(p.lang, "plan.back"), CallbackData: fmt.Sprintf("%s:v:%d", cbPlan, i)}})
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(p.lang, "plan.choose_type"), rows)
 }
 
 func planKindIcon(k string) string {
@@ -570,7 +585,7 @@ func (u *BotUseCase) attachPlanMedia(ctx context.Context, chatID int64, p *conte
 		if provider == nil {
 			return fmt.Errorf("no image providers configured")
 		}
-		if ok, err := u.ensureCredit(ctx, chatID, p.lang, p.userID, estimatedImageCostUSD); err != nil || !ok {
+		if ok, err := u.ensureCredit(ctx, chatID, p.lang, p.userID, estimateImageCostUSD(provider.Name())); err != nil || !ok {
 			return errors.Join(err, errPlanNoCredit)
 		}
 		asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{Prompt: draft.ImagePrompt, Lang: string(p.lang)})

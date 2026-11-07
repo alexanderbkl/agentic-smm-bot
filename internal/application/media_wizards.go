@@ -77,6 +77,70 @@ type standaloneImageWizardState struct {
 	clientID int64
 	userID   int64
 	lang     i18n.Language
+	// providerName is the image model picked by the user ("" = default).
+	providerName string
+}
+
+const (
+	imageModeGenerate     = "gen"
+	imageModeFromExamples = "ex"
+	imageModeEdit         = "edit"
+)
+
+// resolveImageProvider returns the named image provider, or the default one
+// (DALL-E first) when name is empty; nil when none is available.
+func (u *BotUseCase) resolveImageProvider(name string) ports.ImageProvider {
+	if name != "" {
+		return u.imageProviders[name]
+	}
+	return defaultImageProvider(u.imageProviders)
+}
+
+// askImageProvider lets the user pick the image model before an image flow
+// starts (skipped when at most one is configured).
+func (u *BotUseCase) askImageProvider(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64, mode string) error {
+	if len(u.imageProviders) <= 1 {
+		return u.startImageFlow(ctx, chatID, tgUser, clientID, mode, "")
+	}
+	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+	var rows [][]ports.InlineButton
+	for _, p := range u.availableImageProviders() {
+		rows = append(rows, []ports.InlineButton{{
+			Text:         u.providerDisplayName(p.Name()) + priceSuffix(estimateImageCostUSD(p.Name())),
+			CallbackData: fmt.Sprintf("%s:%s:%d:%s", cbClientImageProvider, mode, clientID, p.Name()),
+		}})
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "image.choose_provider"), rows)
+}
+
+func (u *BotUseCase) startImageFlowWithProvider(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	parts := strings.SplitN(payload, ":", 3)
+	if len(parts) != 3 {
+		return fmt.Errorf("invalid image provider payload: %q", payload)
+	}
+	clientID, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse client id from %q: %w", payload, err)
+	}
+	if _, ok := u.imageProviders[parts[2]]; !ok {
+		return fmt.Errorf("unknown image provider: %q", parts[2])
+	}
+	return u.startImageFlow(ctx, chatID, tgUser, clientID, parts[0], parts[2])
+}
+
+func (u *BotUseCase) startImageFlow(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64, mode, providerName string) error {
+	switch mode {
+	case imageModeGenerate:
+		return u.startStandaloneImageWizard(ctx, chatID, tgUser, clientID, providerName)
+	case imageModeFromExamples:
+		return u.startImageWizard(ctx, chatID, tgUser, clientID, imageWizardModeFromExamples, providerName)
+	case imageModeEdit:
+		return u.startImageWizard(ctx, chatID, tgUser, clientID, imageWizardModeEdit, providerName)
+	}
+	return fmt.Errorf("unknown image mode: %q", mode)
 }
 
 type postMediaUploadWizardState struct {
@@ -312,7 +376,7 @@ func (u *BotUseCase) finishStandaloneVideoWizardAsync(ctx context.Context, chatI
 // startStandaloneImageWizard begins the "Generate Image" (from scratch,
 // detached from any post draft) conversation, prompting for the text
 // prompt to generate the image from, mirroring startStandaloneVideoWizard.
-func (u *BotUseCase) startStandaloneImageWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
+func (u *BotUseCase) startStandaloneImageWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64, providerName string) error {
 	_, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
 	if err != nil {
 		return u.replyClientNotFound(chatID, lang, err)
@@ -322,9 +386,10 @@ func (u *BotUseCase) startStandaloneImageWizard(ctx context.Context, chatID int6
 		return fmt.Errorf("get or create user: %w", err)
 	}
 	u.setStandaloneImageWizard(chatID, &standaloneImageWizardState{
-		clientID: clientID,
-		userID:   user.ID,
-		lang:     lang,
+		clientID:     clientID,
+		userID:       user.ID,
+		lang:         lang,
+		providerName: providerName,
 	})
 	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.standalone_image.start"))
 }
@@ -346,11 +411,11 @@ func (u *BotUseCase) handleStandaloneImageWizardText(ctx context.Context, chatID
 	}
 	u.clearStandaloneImageWizard(chatID)
 
-	provider, ok := u.imageProviders[ports.ImageProviderDALLE]
-	if !ok {
-		return true, fmt.Errorf("image provider %q not configured", ports.ImageProviderDALLE)
+	provider := u.resolveImageProvider(state.providerName)
+	if provider == nil {
+		return true, fmt.Errorf("image provider %q not configured", state.providerName)
 	}
-	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimatedImageCostUSD); err != nil || !ok {
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, estimateImageCostUSD(provider.Name())); err != nil || !ok {
 		return true, err
 	}
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "image.generating", u.providerDisplayName(provider.Name()))); err != nil {

@@ -169,6 +169,7 @@ export type BulkPlanItem = {
   caption: string;
   scheduled_at?: string;
   image_id?: number;
+  video_id?: number;
   error?: string;
 };
 

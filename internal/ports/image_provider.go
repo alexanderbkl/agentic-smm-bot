@@ -66,5 +66,6 @@ type ImageProvider interface {
 // depending on the adapters package.
 const (
 	ImageProviderDALLE      = "dalle"
+	ImageProviderGemini     = "gemini"
 	MediaProviderUserUpload = "user_upload"
 )

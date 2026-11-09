@@ -123,10 +123,10 @@ const schemas = {
   RoastMultipart: obj({ client_id: int(), draft_text: str(), language: str(), model: str(), image: str(undefined, { format: "binary" }) }, ["client_id"]),
   RoastResponse: obj({ critique: str(), cost_usd: num(), session_id: int("Persisted kind=\"roast\" content session; omitted when persistence is unavailable") }, ["critique"]),
   BulkPlanRequest: obj(
-    { client_id: int(), theme: str(), language: str(), count: { type: "integer", minimum: 10, maximum: 15, default: 12 }, model: str(), with_images: { type: "boolean", default: true } },
+    { client_id: int(), theme: str(), language: str(), count: { type: "integer", minimum: 10, maximum: 15, default: 12 }, model: str(), media_type: { type: "string", enum: ["text", "image", "video"], default: "image", description: "Format of every post; video renders each image into a video" }, with_images: { type: "boolean", deprecated: true, description: "Deprecated: false means media_type=text" } },
     ["client_id"],
   ),
-  BulkPlanItem: obj({ post_draft_id: int(), caption: str(), scheduled_at: time(), image_id: int(), error: str() }, ["post_draft_id", "caption"]),
+  BulkPlanItem: obj({ post_draft_id: int(), caption: str(), scheduled_at: time(), image_id: int(), video_id: int(), error: str() }, ["post_draft_id", "caption"]),
   BulkPlanJob: obj(
     {
       job_id: str(),

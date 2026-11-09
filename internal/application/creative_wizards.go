@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,9 @@ const (
 	// cbBulkSkip starts a One-Click Month without a theme (payload
 	// "<clientID>").
 	cbBulkSkip = "bulk_skip"
+	// cbBulkMedia picks the post format (text/image/video) before the
+	// theme is asked (payload "clientID:format").
+	cbBulkMedia = "bulk_media"
 
 	// creativeWizardTTL makes an abandoned prompt stop capturing messages.
 	creativeWizardTTL = 30 * time.Minute
@@ -45,6 +49,8 @@ type creativeWizardState struct {
 	clientID  int64
 	lang      i18n.Language
 	startedAt time.Time
+	// mediaType is the bulk plan's post format.
+	mediaType string
 }
 
 func (u *BotUseCase) setCreativeWizard(chatID int64, s *creativeWizardState) {
@@ -252,15 +258,39 @@ func (u *BotUseCase) finishRoast(ctx context.Context, chatID int64, state *creat
 
 // --- One-Click Month --------------------------------------------------------
 
-func (u *BotUseCase) bulkEstimate() float64 {
-	return bulkPlanEstimateUSD(BulkPlanDefaultPosts, estimateTextCostUSD(""), u.bulkImageEstimate())
+func (u *BotUseCase) bulkEstimate(mediaType string) float64 {
+	return bulkPlanEstimateUSD(BulkPlanDefaultPosts, estimateTextCostUSD(""), u.bulkImageEstimate(mediaType)+u.bulkVideoEstimate(mediaType))
 }
 
-func (u *BotUseCase) bulkImageEstimate() float64 {
-	if defaultImageProvider(u.imageProviders) == nil {
+func (u *BotUseCase) bulkImageEstimate(mediaType string) float64 {
+	p := defaultImageProvider(u.imageProviders)
+	if p == nil || mediaType == BulkMediaText {
 		return 0
 	}
-	return estimatedImageCostUSD
+	return estimateImageCostUSD(p.Name())
+}
+
+func (u *BotUseCase) bulkVideoEstimate(mediaType string) float64 {
+	if mediaType != BulkMediaVideo {
+		return 0
+	}
+	return estimateVideoCostUSD(ports.VideoProviderWan25, 0)
+}
+
+func (u *BotUseCase) bulkImageProvider(mediaType string) ports.ImageProvider {
+	if mediaType == BulkMediaText {
+		return nil
+	}
+	return defaultImageProvider(u.imageProviders)
+}
+
+func (u *BotUseCase) bulkVideoGen(mediaType string) *bulkVideoGen {
+	vp := u.videoProviders[ports.VideoProviderWan25]
+	if mediaType != BulkMediaVideo || vp == nil {
+		return nil
+	}
+	return &bulkVideoGen{provider: vp, estimate: estimateVideoCostUSD(vp.Name(), 0), duration: ports.MinVideoDurationSeconds,
+		repo: u.generatedVideos, store: u.videoStore, publicURL: u.resolvePublicImageURL}
 }
 
 func (u *BotUseCase) startBulkMonthWizard(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
@@ -268,11 +298,35 @@ func (u *BotUseCase) startBulkMonthWizard(ctx context.Context, chatID int64, tgU
 	if err != nil {
 		return u.replyClientNotFound(chatID, lang, err)
 	}
-	u.setCreativeWizard(chatID, &creativeWizardState{kind: creativeWizardBulk, userID: client.UserID, clientID: client.ID, lang: lang})
+	rows := make([][]ports.InlineButton, 0, len(planKinds))
+	for _, k := range planKinds {
+		rows = append(rows, []ports.InlineButton{{
+			Text:         planKindIcon(k) + " " + i18n.T(lang, "plan.choose_type_"+k) + priceSuffix(u.bulkEstimate(k)),
+			CallbackData: fmt.Sprintf("%s:%d:%s", cbBulkMedia, client.ID, k),
+		}})
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "plan.choose_type"), rows)
+}
+
+// bulkChooseMedia handles the format choice and then asks for the theme.
+func (u *BotUseCase) bulkChooseMedia(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	idStr, mediaType, _ := strings.Cut(payload, ":")
+	clientID, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || !containsString(planKinds, mediaType) {
+		return fmt.Errorf("invalid bulk media payload %q", payload)
+	}
+	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return u.replyClientNotFound(chatID, lang, err)
+	}
+	if mediaType == BulkMediaVideo && u.videoProviders[ports.VideoProviderWan25] == nil {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "bulk.failed", "video generation is not configured"))
+	}
+	u.setCreativeWizard(chatID, &creativeWizardState{kind: creativeWizardBulk, userID: client.UserID, clientID: client.ID, lang: lang, mediaType: mediaType})
 	rows := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "bulk.skip"), CallbackData: fmt.Sprintf("%s:%d", cbBulkSkip, client.ID)}},
 	}
-	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "bulk.ask_theme", BulkPlanDefaultPosts, formatCostUSD(u.bulkEstimate())), rows)
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "bulk.ask_theme", BulkPlanDefaultPosts, formatCostUSD(u.bulkEstimate(mediaType))), rows)
 }
 
 // bulkSkip handles the "Skip" button of the One-Click Month theme prompt.
@@ -289,7 +343,7 @@ func (u *BotUseCase) startBulkMonth(ctx context.Context, chatID int64, state *cr
 	if err != nil || client.UserID != state.userID {
 		return u.tg.SendMessage(chatID, i18n.T(state.lang, "client.not_found"))
 	}
-	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, u.bulkEstimate()); err != nil || !ok {
+	if ok, err := u.ensureCredit(ctx, chatID, state.lang, state.userID, u.bulkEstimate(state.mediaType)); err != nil || !ok {
 		return err
 	}
 
@@ -312,8 +366,10 @@ func (u *BotUseCase) startBulkMonth(ctx context.Context, chatID int64, state *cr
 		imageLang:     string(lang),
 		count:         BulkPlanDefaultPosts,
 		llm:           u.llm,
-		imageProvider: defaultImageProvider(u.imageProviders),
-		imageEstimate: u.bulkImageEstimate(),
+		imageProvider: u.bulkImageProvider(state.mediaType),
+		imageEstimate: u.bulkImageEstimate(state.mediaType),
+		mediaType:     state.mediaType,
+		video:         u.bulkVideoGen(state.mediaType),
 		timezone:      timezone,
 		onDone: func(job BulkPlanJob) {
 			if err := u.sendBulkSummary(chatID, lang, clientID, clientName, timezone, job); err != nil {
@@ -349,7 +405,9 @@ func (u *BotUseCase) sendBulkSummary(chatID int64, lang i18n.Language, clientID 
 			when = it.ScheduledAt.In(loc).Format("Mon 02 Jan 15:04")
 		}
 		mark := "🖼"
-		if it.ImageID == nil {
+		if it.VideoID != nil {
+			mark = "🎬"
+		} else if it.ImageID == nil {
 			mark = "📝"
 		}
 		fmt.Fprintf(&b, "\n%d. %s %s — %s", i+1, mark, when, truncateRunes(firstLine(it.Caption), 60))

@@ -54,6 +54,67 @@ export function useTextModel() {
   return { models, provider, model, setProvider: setSelected, estimate: model?.estimated_cost_usd ?? null };
 }
 
+/** Selected image model (provider key sent as `model`) with its estimated cost. */
+export function useImageModel() {
+  const pricing = usePricing();
+  const { me } = useMe();
+  const [selected, setSelected] = useState("");
+  const models: ModelPrice[] = pricing?.image ?? [];
+  const provider = models.some((m) => m.provider === selected) ? selected : models[0]?.provider ?? "";
+  const model = models.find((m) => m.provider === provider);
+  const estimate = model?.estimated_cost_usd ?? null;
+  const insufficient = me != null && estimate != null && estimate > me.credit_balance_usd;
+  return { models, provider, model, setProvider: setSelected, estimate, insufficient };
+}
+
+export type ImageModel = ReturnType<typeof useImageModel>;
+
+/** Model selector for images; hidden when only one model is configured. */
+export function ImageModelPicker({ options, disabled }: { options: ImageModel; disabled?: boolean }) {
+  const t = useT();
+  if (options.models.length < 2) {
+    return null;
+  }
+  return (
+    <RadioGroup
+      disabled={disabled}
+      legend={t("model.imageModel")}
+      onChange={options.setProvider}
+      options={options.models.map((m) => ({ value: m.provider, label: m.label, hint: `~${formatUsd(m.estimated_cost_usd)}` }))}
+      value={options.provider}
+    />
+  );
+}
+
+/** Estimated cost of one 5s video clip for the month planner (first video model at its minimum duration). */
+export function useMonthVideoEstimate() {
+  const pricing = usePricing();
+  const model = pricing?.video?.[0];
+  return videoEstimate(model, model?.min_duration_seconds ?? 5);
+}
+
+export function MediaTypeSelector({ value, onChange, legend, disabled }: {
+  value: "text" | "image" | "video";
+  onChange: (value: "text" | "image" | "video") => void;
+  legend: string;
+  disabled?: boolean;
+}) {
+  const t = useT();
+  return (
+    <RadioGroup
+      disabled={disabled}
+      legend={legend}
+      onChange={(next) => onChange(next as "text" | "image" | "video")}
+      options={[
+        { value: "text", label: `📝 ${t("mediaType.text")}` },
+        { value: "image", label: `🖼 ${t("mediaType.image")}` },
+        { value: "video", label: `🎬 ${t("mediaType.video")}` },
+      ]}
+      value={value}
+    />
+  );
+}
+
 /** Estimated cost of one image generation (the backend uses its default image provider). */
 export function useImageEstimate() {
   const pricing = usePricing();

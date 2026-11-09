@@ -51,7 +51,7 @@ type PricingMatrix struct {
 
 var (
 	textModelLabels  = map[string]string{ports.LLMProviderOpenAI: "ChatGPT (GPT-4o)", ports.LLMProviderGemini: "Gemini"}
-	imageModelLabels = map[string]string{ports.ImageProviderDALLE: "DALL-E"}
+	imageModelLabels = map[string]string{ports.ImageProviderDALLE: "GPT Image (OpenAI)", ports.ImageProviderGemini: "Nano Banana 2 (Gemini)"}
 	videoModelLabels = map[string]string{ports.VideoProviderWan25: "Wan 2.5 (fal.ai)", ports.VideoProviderXAI: "xAI Imagine Video"}
 )
 
@@ -100,7 +100,7 @@ func (w *WebUseCase) PricingMatrix(ctx context.Context) PricingMatrix {
 		}
 		pct := markups[markupKey(domain.UsageKindImage, name)]
 		out.Image = append(out.Image, ModelPrice{Provider: name, Label: label, MarkupPercent: pct,
-			EstimatedCostUSD: domain.ApplyMarkup(estimatedImageCostUSD, pct)})
+			EstimatedCostUSD: domain.ApplyMarkup(estimateImageCostUSD(name), pct)})
 	}
 	for _, name := range []string{ports.VideoProviderWan25, ports.VideoProviderXAI} {
 		if _, ok := w.videoProviders[name]; !ok {

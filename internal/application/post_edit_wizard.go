@@ -211,10 +211,10 @@ func (u *BotUseCase) regeneratePostDraftMedia(ctx context.Context, chatID int64,
 	if provider == nil || u.imageStore == nil {
 		return u.tg.SendMessage(chatID, i18n.T(lang, "post_edit.media_failed"))
 	}
-	if ok, err := u.ensureCredit(ctx, chatID, lang, draft.UserID, estimatedImageCostUSD); err != nil || !ok {
+	if ok, err := u.ensureCredit(ctx, chatID, lang, draft.UserID, estimateImageCostUSD(provider.Name())); err != nil || !ok {
 		return err
 	}
-	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(lang, estimatedImageCostUSD)); err != nil {
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(lang, estimateImageCostUSD(provider.Name()))); err != nil {
 		return err
 	}
 	prompt := draft.ImagePrompt

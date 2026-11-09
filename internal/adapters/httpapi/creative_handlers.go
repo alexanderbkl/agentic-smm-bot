@@ -169,12 +169,16 @@ func parseRoastRequest(r *http.Request) (roastRequest, []byte, error) {
 // --- One-Click Month ------------------------------------------------------
 
 type bulkPlanRequest struct {
-	ClientID   int64  `json:"client_id"`
-	Theme      string `json:"theme"`
-	Language   string `json:"language"`
-	Count      int    `json:"count"`
-	Model      string `json:"model,omitempty"`
-	WithImages *bool  `json:"with_images,omitempty"`
+	ClientID int64  `json:"client_id"`
+	Theme    string `json:"theme"`
+	Language string `json:"language"`
+	Count    int    `json:"count"`
+	Model    string `json:"model,omitempty"`
+	// MediaType is "text", "image" or "video" (default "image").
+	MediaType string `json:"media_type,omitempty"`
+	// WithImages is the deprecated predecessor of MediaType; it is only
+	// read when MediaType is empty (false = "text").
+	WithImages *bool `json:"with_images,omitempty"`
 }
 
 type bulkPlanItemDTO struct {
@@ -182,6 +186,7 @@ type bulkPlanItemDTO struct {
 	Caption     string     `json:"caption"`
 	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
 	ImageID     *int64     `json:"image_id,omitempty"`
+	VideoID     *int64     `json:"video_id,omitempty"`
 	Error       string     `json:"error,omitempty"`
 }
 
@@ -210,7 +215,7 @@ func toBulkPlanJobDTO(job *application.BulkPlanJob) bulkPlanJobDTO {
 			continue
 		}
 		dto.Items = append(dto.Items, bulkPlanItemDTO{
-			PostDraftID: it.PostDraftID, Caption: it.Caption, ScheduledAt: it.ScheduledAt, ImageID: it.ImageID, Error: it.Error,
+			PostDraftID: it.PostDraftID, Caption: it.Caption, ScheduledAt: it.ScheduledAt, ImageID: it.ImageID, VideoID: it.VideoID, Error: it.Error,
 		})
 	}
 	return dto
@@ -222,9 +227,9 @@ func (s *Server) handleStartBulkPlan(w http.ResponseWriter, r *http.Request, use
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	withImages := true
-	if req.WithImages != nil {
-		withImages = *req.WithImages
+	mediaType := req.MediaType
+	if mediaType == "" && req.WithImages != nil && !*req.WithImages {
+		mediaType = application.BulkMediaText
 	}
 	chatID := int64(0)
 	if claims := claimsFromContext(r.Context()); claims != nil {
@@ -232,7 +237,7 @@ func (s *Server) handleStartBulkPlan(w http.ResponseWriter, r *http.Request, use
 	}
 	job, err := s.webUseCase.StartBulkPlan(r.Context(), userID, application.BulkPlanInput{
 		ClientID: req.ClientID, Theme: req.Theme, Language: req.Language, Count: req.Count,
-		Model: req.Model, WithImages: withImages, ChatID: chatID,
+		Model: req.Model, MediaType: mediaType, ChatID: chatID,
 	})
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())

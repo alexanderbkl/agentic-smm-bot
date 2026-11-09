@@ -239,6 +239,12 @@ func TestBulkMonthTelegramFlow(t *testing.T) {
 	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 1, TelegramUser: tgUser, Data: fmt.Sprintf("%s:%d", cbClientBulkMonth, client.ID)}); err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(lastMessage(tg), "Choose the content type") {
+		t.Fatalf("unexpected format prompt: %q", lastMessage(tg))
+	}
+	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 1, TelegramUser: tgUser, Data: fmt.Sprintf("%s:%d:%s", cbBulkMedia, client.ID, BulkMediaImage)}); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(lastMessage(tg), "One-Click Month") {
 		t.Fatalf("unexpected prompt: %q", lastMessage(tg))
 	}
@@ -288,7 +294,7 @@ func TestBulkMonthReportsLLMFailure(t *testing.T) {
 	ctx := context.Background()
 	uc, tg, postDrafts, _, llm, tgUser, client := setupCreativeBot(t)
 	llm.failIdeas = true
-	_ = uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 1, TelegramUser: tgUser, Data: fmt.Sprintf("%s:%d", cbClientBulkMonth, client.ID)})
+	_ = uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 1, TelegramUser: tgUser, Data: fmt.Sprintf("%s:%d:%s", cbBulkMedia, client.ID, BulkMediaImage)})
 	if handled, err := uc.HandleWizardText(ctx, 1, "Autumn recipes"); err != nil || !handled {
 		t.Fatalf("handled=%v err=%v", handled, err)
 	}

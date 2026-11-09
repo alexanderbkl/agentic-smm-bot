@@ -3039,9 +3039,20 @@
           "model": {
             "type": "string"
           },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video"
+            ],
+            "default": "image",
+            "description": "Format of every post; video renders each image into a video"
+          },
           "with_images": {
             "type": "boolean",
-            "default": true
+            "deprecated": true,
+            "description": "Deprecated: false means media_type=text"
           }
         },
         "required": [
@@ -3063,6 +3074,10 @@
             "format": "date-time"
           },
           "image_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "video_id": {
             "type": "integer",
             "format": "int64"
           },

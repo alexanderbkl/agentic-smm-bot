@@ -6,7 +6,7 @@ import { BulkPlanProgress } from "@/components/bulk-plan-progress";
 import { EmptyState } from "@/components/empty-state";
 import { LightMarkdown } from "@/components/light-markdown";
 import { MediaModal, type MediaModalItem } from "@/components/media-modal";
-import { CostEstimate, TextModelPicker, useImageEstimate, useTextModel } from "@/components/model-picker";
+import { CostEstimate, MediaTypeSelector, TextModelPicker, useImageEstimate, useMonthVideoEstimate, useTextModel } from "@/components/model-picker";
 import { MessageComposer } from "@/components/message-composer";
 import { VariationCard } from "@/components/variation-card";
 import { useClient } from "@/contexts/client-context";
@@ -54,7 +54,7 @@ export function ContentEngine() {
   const { activeClient } = useClient();
   const { notify } = useToast();
   const { t, language: uiLanguage } = useI18n();
-  const { state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthWithImages, appendTurn, updateTurn } =
+  const { state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthMediaType, appendTurn, updateTurn } =
     useContentEngine();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [modalItem, setModalItem] = useState<MediaModalItem | null>(null);
@@ -62,6 +62,7 @@ export function ContentEngine() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textModel = useTextModel();
   const imageEstimate = useImageEstimate();
+  const monthVideoEstimate = useMonthVideoEstimate();
   const { me } = useMe();
 
   const mode = state?.mode ?? "ideas";
@@ -69,7 +70,7 @@ export function ContentEngine() {
   const roastImage = state?.roastImage ?? null;
   const monthTheme = state?.monthTheme ?? "";
   const monthCount = state?.monthCount ?? 12;
-  const monthWithImages = state?.monthWithImages ?? true;
+  const monthMediaType = state?.monthMediaType ?? "image";
   const turns = useMemo(() => state?.turns ?? [], [state?.turns]);
   // Task 3.1: the workspace is tabbed — each tab only renders its own feed.
   const visibleTurns = turns.filter((turn) => turn.kind === mode);
@@ -79,7 +80,7 @@ export function ContentEngine() {
   const monthEstimate =
     textModel.estimate != null
       ? // Mirrors the backend: concepts are generated 3 per text call, plus one image per post.
-        Math.ceil(monthCount / 3) * textModel.estimate + monthCount * (monthWithImages ? imageEstimate.estimate ?? 0 : 0)
+        Math.ceil(monthCount / 3) * textModel.estimate + monthCount * (monthMediaType === "text" ? 0 : (imageEstimate.estimate ?? 0) + (monthMediaType === "video" ? monthVideoEstimate ?? 0 : 0))
       : null;
   const monthInsufficient = balance != null && monthEstimate != null && monthEstimate > balance;
   const clientId = activeClient?.id;
@@ -230,7 +231,7 @@ export function ContentEngine() {
           language: activeClient.language,
           count: monthCount,
           model: textModel.provider || undefined,
-          with_images: monthWithImages,
+          media_type: monthMediaType,
         }),
       });
       if (!response?.job_id) {
@@ -518,16 +519,12 @@ export function ContentEngine() {
               </label>
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <label className="flex min-h-10 items-center gap-2 text-sm text-foreground/80">
-                <input
-                  checked={monthWithImages}
-                  className="h-4 w-4 accent-[var(--accent)]"
-                  disabled={isSubmitting}
-                  onChange={(event) => setMonthWithImages(event.target.checked)}
-                  type="checkbox"
-                />
-                {t("month.withImages")}
-              </label>
+              <MediaTypeSelector
+                disabled={isSubmitting}
+                legend={t("month.mediaType")}
+                onChange={setMonthMediaType}
+                value={monthMediaType}
+              />
               <button
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
                 disabled={isSubmitting || monthInsufficient}

@@ -155,12 +155,13 @@ func (w *WebUseCase) saveRoastSession(ctx context.Context, userID int64, client 
 
 // BulkPlanInput is the web request for a One-Click Month.
 type BulkPlanInput struct {
-	ClientID   int64
-	Theme      string
-	Language   string
-	Count      int
-	Model      string
-	WithImages bool
+	ClientID int64
+	Theme    string
+	Language string
+	Count    int
+	Model    string
+	// MediaType is text, image or video (empty = image).
+	MediaType string
 	// ChatID is the Telegram chat notified when each post publishes.
 	ChatID int64
 }
@@ -180,15 +181,30 @@ func (w *WebUseCase) StartBulkPlan(ctx context.Context, userID int64, in BulkPla
 	if err != nil {
 		return nil, err
 	}
+	mediaType, err := normalizeBulkMediaType(in.MediaType)
+	if err != nil {
+		return nil, err
+	}
 	var provider ports.ImageProvider
 	imageEstimate := 0.0
-	if in.WithImages {
+	var video *bulkVideoGen
+	if mediaType != BulkMediaText {
 		provider = defaultImageProvider(w.imageProviders)
 		if provider != nil {
-			imageEstimate = domain.ApplyMarkup(estimatedImageCostUSD, w.markups(ctx)[markupKey(domain.UsageKindImage, provider.Name())])
+			imageEstimate = domain.ApplyMarkup(estimateImageCostUSD(provider.Name()), w.markups(ctx)[markupKey(domain.UsageKindImage, provider.Name())])
 		}
 	}
-	estimate := bulkPlanEstimateUSD(count, w.textCostEstimate(ctx, llmName), imageEstimate)
+	videoEstimate := 0.0
+	if mediaType == BulkMediaVideo {
+		vp := w.videoProviders[ports.VideoProviderWan25]
+		if vp == nil || provider == nil {
+			return nil, fmt.Errorf("video plans need an image and a video provider configured")
+		}
+		videoEstimate = domain.ApplyMarkup(estimateVideoCostUSD(vp.Name(), 0), w.markups(ctx)[markupKey(domain.UsageKindVideo, vp.Name())])
+		video = &bulkVideoGen{provider: vp, estimate: videoEstimate, duration: ports.MinVideoDurationSeconds,
+			repo: w.generatedVideos, store: w.videoStore, publicURL: w.resolvePublicImageURL}
+	}
+	estimate := bulkPlanEstimateUSD(count, w.textCostEstimate(ctx, llmName), imageEstimate+videoEstimate)
 	if err := requireCredit(ctx, w.accounts, userID, estimate); err != nil {
 		return nil, err
 	}
@@ -215,6 +231,8 @@ func (w *WebUseCase) StartBulkPlan(ctx context.Context, userID int64, in BulkPla
 		llmName:       llmName,
 		imageProvider: provider,
 		imageEstimate: imageEstimate,
+		mediaType:     mediaType,
+		video:         video,
 		timezone:      timezone,
 	})
 }

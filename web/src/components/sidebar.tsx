@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { CalendarDays, ChevronDown, History, Image as ImageIcon, Layers, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Sparkles, Video, Wallet } from "lucide-react";
 import { SidebarMoreMenu } from "@/components/sidebar-more-menu";
 import { useAuth } from "@/contexts/auth-context";
@@ -44,12 +44,6 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
   ];
   const planningMediaActive = planningMediaItems.some(({ href }) => pathname === href);
   const [planningMediaOpen, setPlanningMediaOpen] = useState(false);
-
-  useEffect(() => {
-    if (planningMediaActive) {
-      setPlanningMediaOpen(true);
-    }
-  }, [planningMediaActive]);
 
   return (
     <aside
@@ -162,7 +156,7 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
 
       <div className="mt-2 shrink-0">
         <button
-          aria-controls="sidebar-planning-media"
+          aria-controls={planningMediaOpen ? "sidebar-planning-media" : undefined}
           aria-expanded={planningMediaOpen}
           className={cn(
             "flex min-h-11 w-full items-center gap-3 rounded-[var(--radius-control)] border px-3 py-2 text-sm transition-colors",

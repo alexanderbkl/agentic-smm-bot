@@ -404,6 +404,12 @@ func (w *WebUseCase) GenerateContentPlanSlots(ctx context.Context, userID int64,
 		plan.UpdatedAt = time.Now()
 		plan.mu.Unlock()
 	}
+	// Clear busy before snapshotting so the generate response is current;
+	// the deferred cleanup below is idempotent for the error paths.
+	plan.mu.Lock()
+	plan.Busy = false
+	plan.UpdatedAt = time.Now()
+	plan.mu.Unlock()
 	return w.GetContentPlan(userID, id)
 }
 
@@ -569,7 +575,10 @@ func (w *WebUseCase) SaveContentPlan(ctx context.Context, userID int64, id strin
 	plan.mu.Lock()
 	if saved > 0 {
 		plan.Status = ContentPlanStatusSaved
+	} else if plan.Status == ContentPlanStatusSaving {
+		plan.Status = ContentPlanStatusDraft
 	}
+	plan.Busy = false
 	plan.UpdatedAt = time.Now()
 	snapshot := plan.clone()
 	plan.mu.Unlock()

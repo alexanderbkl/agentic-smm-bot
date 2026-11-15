@@ -131,6 +131,54 @@ func TestContentPlanPatchGenerateAndSaveGuards(t *testing.T) {
 	}
 }
 
+func TestContentPlanGenerateAndSaveResetBusy(t *testing.T) {
+	ctx := context.Background()
+	w, postDrafts, _, _ := newWebPlanUseCase(t)
+	w.jobs = &fakeJobEnqueuer{}
+
+	plan, err := w.CreateContentPlan(ctx, 1, ContentPlanInput{ClientID: 3, Days: 7, PostsPerDay: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated, err := w.GenerateContentPlanSlots(ctx, 1, plan.ID, []int{0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if generated.Busy {
+		t.Fatal("generate response should not report the plan as busy")
+	}
+
+	// Saving a plan with nothing kept must return to draft and release busy.
+	if _, err := w.UpdateContentPlanSlot(1, plan.ID, 0, ContentPlanSlotPatch{Keep: ptrBool(false)}); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := w.SaveContentPlan(ctx, 1, plan.ID, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.Saved != 0 || empty.Plan.Status != ContentPlanStatusDraft || empty.Plan.Busy {
+		t.Fatalf("unexpected empty save result %+v", empty)
+	}
+	if len(postDrafts.draftsByID) != 0 {
+		t.Fatalf("empty save should not create drafts, got %d", len(postDrafts.draftsByID))
+	}
+
+	// Re-keeping the generated slot saves it and marks the plan saved.
+	if _, err := w.UpdateContentPlanSlot(1, plan.ID, 0, ContentPlanSlotPatch{Keep: ptrBool(true)}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := w.SaveContentPlan(ctx, 1, plan.ID, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Saved != 1 || saved.Plan.Status != ContentPlanStatusSaved || saved.Plan.Busy {
+		t.Fatalf("unexpected save result %+v", saved)
+	}
+	if len(postDrafts.draftsByID) != 1 {
+		t.Fatalf("expected one scheduled draft, got %d", len(postDrafts.draftsByID))
+	}
+}
+
 func TestKeepStandaloneMediaCreatesDraft(t *testing.T) {
 	ctx := context.Background()
 	clients := newFakeClientRepository()

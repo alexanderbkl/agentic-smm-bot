@@ -41,6 +41,7 @@ export const ru: Dict = {
   "sidebar.newClient": "Новый клиент",
   "sidebar.loadingClients": "Загрузка клиентов…",
   "sidebar.noClients": "Клиентов пока нет.",
+  "sidebar.plansAndMedia": "Планы и медиа",
   "sidebar.docs": "Документация",
   "sidebar.terms": "Условия",
   "sidebar.privacy": "Конфиденциальность",

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { CalendarDays, History, Image as ImageIcon, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Sparkles, Video, Wallet } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CalendarDays, ChevronDown, History, Image as ImageIcon, Layers, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Sparkles, Video, Wallet } from "lucide-react";
 import { SidebarMoreMenu } from "@/components/sidebar-more-menu";
 import { useAuth } from "@/contexts/auth-context";
 import { useClient } from "@/contexts/client-context";
@@ -27,15 +28,28 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
     router.replace("/login");
   };
 
-  const navItems = [
+  const primaryNavItems = [
     { href: "/", label: t("nav.contentEngine"), icon: MessageSquareText },
     { href: "/create", label: t("nav.create"), icon: Sparkles },
-    { href: "/plan", label: t("nav.plan"), icon: CalendarDays },
     { href: "/gallery", label: t("nav.posts"), icon: GalleryVerticalEnd },
-    { href: "/images", label: t("nav.images"), icon: ImageIcon },
-    { href: "/videos", label: t("nav.videos"), icon: Video },
     { href: "/referral", label: t("nav.referrals"), icon: Gift },
   ];
+
+  // Planning and media destinations sit below the client list and are collapsed
+  // by default so the client list keeps most of the sidebar's vertical space.
+  const planningMediaItems = [
+    { href: "/plan", label: t("nav.plan"), icon: CalendarDays },
+    { href: "/images", label: t("nav.images"), icon: ImageIcon },
+    { href: "/videos", label: t("nav.videos"), icon: Video },
+  ];
+  const planningMediaActive = planningMediaItems.some(({ href }) => pathname === href);
+  const [planningMediaOpen, setPlanningMediaOpen] = useState(false);
+
+  useEffect(() => {
+    if (planningMediaActive) {
+      setPlanningMediaOpen(true);
+    }
+  }, [planningMediaActive]);
 
   return (
     <aside
@@ -64,7 +78,7 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
       </div>
 
       <nav aria-label={t("sidebar.navigation")} className={cn("mt-4 shrink-0 space-y-1.5", "[@media(max-height:560px)]:mt-2 [@media(max-height:560px)]:space-y-1")}>
-        {navItems.map(({ href, label, icon: Icon }) => (
+        {primaryNavItems.map(({ href, label, icon: Icon }) => (
           <Link
             key={href}
             aria-current={pathname === href ? "page" : undefined}
@@ -145,6 +159,54 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
           </div>
         </div>
       </section>
+
+      <div className="mt-2 shrink-0">
+        <button
+          aria-controls="sidebar-planning-media"
+          aria-expanded={planningMediaOpen}
+          className={cn(
+            "flex min-h-11 w-full items-center gap-3 rounded-[var(--radius-control)] border px-3 py-2 text-sm transition-colors",
+            "[@media(max-height:560px)]:min-h-9 [@media(max-height:560px)]:py-1.5",
+            planningMediaActive && !planningMediaOpen
+              ? "border-[var(--accent)] bg-background text-foreground"
+              : "border-transparent text-foreground/70 hover:border-border hover:bg-background hover:text-foreground",
+          )}
+          onClick={() => setPlanningMediaOpen((current) => !current)}
+          type="button"
+        >
+          <Layers aria-hidden="true" className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1 text-left">{t("sidebar.plansAndMedia")}</span>
+          {planningMediaActive && !planningMediaOpen ? (
+            <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" />
+          ) : null}
+          <ChevronDown
+            aria-hidden="true"
+            className={cn("h-4 w-4 shrink-0 transition-transform", planningMediaOpen && "rotate-180")}
+          />
+        </button>
+        {planningMediaOpen ? (
+          <div className="mt-1 space-y-1" id="sidebar-planning-media">
+            {planningMediaItems.map(({ href, label, icon: Icon }) => (
+              <Link
+                key={href}
+                aria-current={pathname === href ? "page" : undefined}
+                className={cn(
+                  "ml-3 flex min-h-10 items-center gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-xs transition-colors",
+                  "[@media(max-height:560px)]:min-h-9 [@media(max-height:560px)]:py-1.5",
+                  pathname === href
+                    ? "border-[var(--accent)] bg-background text-foreground"
+                    : "border-transparent text-foreground/70 hover:border-border hover:bg-background hover:text-foreground",
+                )}
+                href={href}
+                onClick={onPick}
+              >
+                <Icon aria-hidden="true" className="h-3.5 w-3.5" />
+                {label}
+              </Link>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
       <div className={cn("mt-2 shrink-0 space-y-2 border-t border-border pt-3", "[@media(max-height:560px)]:space-y-1 [@media(max-height:560px)]:pt-2")}>
         {me ? (

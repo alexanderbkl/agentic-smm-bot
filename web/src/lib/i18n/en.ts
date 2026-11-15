@@ -39,6 +39,7 @@ export const en = {
   "sidebar.newClient": "New Client",
   "sidebar.loadingClients": "Loading clients…",
   "sidebar.noClients": "No clients yet.",
+  "sidebar.plansAndMedia": "Plans & media",
   "sidebar.docs": "Docs",
   "sidebar.terms": "Terms",
   "sidebar.privacy": "Privacy",

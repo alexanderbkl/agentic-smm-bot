@@ -41,6 +41,7 @@ export const es: Dict = {
   "sidebar.newClient": "Nuevo cliente",
   "sidebar.loadingClients": "Cargando clientes…",
   "sidebar.noClients": "Aún no hay clientes.",
+  "sidebar.plansAndMedia": "Planes y medios",
   "sidebar.docs": "Docs",
   "sidebar.terms": "Términos",
   "sidebar.privacy": "Privacidad",

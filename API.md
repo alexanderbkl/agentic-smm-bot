@@ -269,7 +269,8 @@ Publish/schedule error states (identical for JWT and API-token callers):
 - `403` / `404` — draft owned by another user / not found.
 
 Scheduling validates credentials and media up front, so external callers get the error immediately
-instead of a failed background job.
+instead of a failed background job. `DELETE /api/v1/posts/{id}` also removes the draft's attached
+generated images/videos (rows and files), mirroring the bot's delete action.
 
 `POST /api/v1/posts/{id}/media` — REST equivalent of sending a photo/video to the bot after a draft is
 created. Accepts `multipart/form-data` with a single `file` field, or JSON `{ "file_base64": string }`

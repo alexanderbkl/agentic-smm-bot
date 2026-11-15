@@ -22,7 +22,7 @@ description: Save, list, publish and schedule Agentic SMM post drafts to Instagr
 - `POST /api/v1/posts/{id}/text/rewrite` applies free-text `instructions` with the client's LLM and returns the rewritten draft. Credit is checked first (`402`).
 - `POST /api/v1/posts/{id}/media/regenerate` starts a new image from the draft's `image_prompt` (falling back to its caption) and replaces the current media once it succeeds. Poll `GET /api/v1/images/{id}` until `saved`.
 
-Published drafts are immutable: all three return `409`.
+Published drafts are immutable: all three return `409`. Deleting a draft (`DELETE /api/v1/posts/{id}`) also deletes its attached generated media, like the bot.
 
 ## Publishing checklist
 

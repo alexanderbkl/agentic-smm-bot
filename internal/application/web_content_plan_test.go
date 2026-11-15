@@ -175,6 +175,17 @@ func TestKeepStandaloneMediaCreatesDraft(t *testing.T) {
 	if err := w.KeepImage(ctx, 2, image.ID, 0); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expected forbidden for another user's image, got %v", err)
 	}
+
+	// Deleting a draft mirrors the bot: its attached media is removed too.
+	if err := w.DeleteDraft(ctx, 1, *storedImage.PostDraftID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := images.FindByID(ctx, image.ID); !errors.Is(err, domain.ErrGeneratedImageNotFound) {
+		t.Fatalf("expected attached image to be deleted with the draft, got %v", err)
+	}
+	if _, err := postDrafts.FindByID(ctx, *storedImage.PostDraftID); !errors.Is(err, domain.ErrPostDraftNotFound) {
+		t.Fatalf("expected draft to be deleted, got %v", err)
+	}
 }
 
 type recordingModifyLLM struct {

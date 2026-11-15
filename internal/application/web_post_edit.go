@@ -194,28 +194,32 @@ func (w *WebUseCase) deleteDraftAssetsExcept(ctx context.Context, postDraftID, k
 
 // deleteDraftAssets mirrors BotUseCase.deletePostDraftAssets for web flows.
 func (w *WebUseCase) deleteDraftAssets(ctx context.Context, postDraftID int64) error {
-	images, err := w.generatedImages.ListByPostDraftID(ctx, postDraftID)
-	if err != nil {
-		return fmt.Errorf("list images for post draft: %w", err)
-	}
-	for _, img := range images {
-		if err := w.generatedImages.Delete(ctx, img.ID); err != nil && !errors.Is(err, domain.ErrGeneratedImageNotFound) {
-			return fmt.Errorf("delete generated image: %w", err)
+	if w.generatedImages != nil {
+		images, err := w.generatedImages.ListByPostDraftID(ctx, postDraftID)
+		if err != nil {
+			return fmt.Errorf("list images for post draft: %w", err)
 		}
-		if img.FilePath != "" {
-			_ = imagestore.Delete(img.FilePath)
+		for _, img := range images {
+			if err := w.generatedImages.Delete(ctx, img.ID); err != nil && !errors.Is(err, domain.ErrGeneratedImageNotFound) {
+				return fmt.Errorf("delete generated image: %w", err)
+			}
+			if img.FilePath != "" {
+				_ = imagestore.Delete(img.FilePath)
+			}
 		}
 	}
-	videos, err := w.generatedVideos.ListByPostDraftID(ctx, postDraftID)
-	if err != nil {
-		return fmt.Errorf("list videos for post draft: %w", err)
-	}
-	for _, vid := range videos {
-		if err := w.generatedVideos.Delete(ctx, vid.ID); err != nil && !errors.Is(err, domain.ErrGeneratedVideoNotFound) {
-			return fmt.Errorf("delete generated video: %w", err)
+	if w.generatedVideos != nil {
+		videos, err := w.generatedVideos.ListByPostDraftID(ctx, postDraftID)
+		if err != nil {
+			return fmt.Errorf("list videos for post draft: %w", err)
 		}
-		if vid.FilePath != "" {
-			_ = imagestore.Delete(vid.FilePath)
+		for _, vid := range videos {
+			if err := w.generatedVideos.Delete(ctx, vid.ID); err != nil && !errors.Is(err, domain.ErrGeneratedVideoNotFound) {
+				return fmt.Errorf("delete generated video: %w", err)
+			}
+			if vid.FilePath != "" {
+				_ = imagestore.Delete(vid.FilePath)
+			}
 		}
 	}
 	return nil

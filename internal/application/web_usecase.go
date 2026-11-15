@@ -429,6 +429,9 @@ func (w *WebUseCase) DeleteDraft(ctx context.Context, userID, draftID int64) err
 	if _, err := w.loadOwnedDraft(ctx, userID, draftID); err != nil {
 		return err
 	}
+	if err := w.deleteDraftAssets(ctx, draftID); err != nil {
+		return err
+	}
 	return w.postDrafts.Delete(ctx, draftID)
 }
 
@@ -683,12 +686,14 @@ func (w *WebUseCase) GenerateImage(ctx context.Context, userID, clientID int64, 
 func (w *WebUseCase) generateImageAsync(ctx context.Context, imageID int64, provider ports.ImageProvider, prompt, lang, finalStatus string) {
 	asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{Prompt: prompt, Lang: lang})
 	if err != nil {
+		log.Printf("generate image %d (%s): %v", imageID, provider.Name(), err)
 		_ = w.generatedImages.UpdateResult(ctx, imageID, "", nil, domain.ImageStatusFailed)
 		return
 	}
 
 	absPath, err := w.imageStore.Save(asset.Data, asset.Extension)
 	if err != nil {
+		log.Printf("generate image %d: save file: %v", imageID, err)
 		_ = w.generatedImages.UpdateResult(ctx, imageID, "", nil, domain.ImageStatusFailed)
 		return
 	}
@@ -908,12 +913,14 @@ func (w *WebUseCase) saveVideoSourceImage(ctx context.Context, clientID int64, d
 func (w *WebUseCase) generateVideoAsync(ctx context.Context, videoID int64, provider ports.VideoProvider, req ports.VideoGenerationRequest) {
 	asset, err := provider.GenerateVideo(ctx, req)
 	if err != nil {
+		log.Printf("generate video %d (%s): %v", videoID, provider.Name(), err)
 		_ = w.generatedVideos.UpdateResult(ctx, videoID, "", nil, domain.VideoStatusFailed)
 		return
 	}
 
 	absPath, err := w.videoStore.Save(asset.Data, asset.Extension)
 	if err != nil {
+		log.Printf("generate video %d: save file: %v", videoID, err)
 		_ = w.generatedVideos.UpdateResult(ctx, videoID, "", nil, domain.VideoStatusFailed)
 		return
 	}

@@ -87,3 +87,20 @@ Poll `GET /api/v1/posts/bulk-plan/{job_id}` every ~3 s until `status` is `comple
 ```
 
 Jobs are kept in memory for 24 h and are visible only to their owner. The drafts themselves are stored permanently.
+
+## 🗓 Content plan (interactive)
+
+The web counterpart of the bot's `/plan` wizard: lay out scheduled slots, generate one variation per slot in LLM batches of three, edit captions/formats, attach media, then save everything as scheduled drafts. Plans live in the web API process for the session (like bulk jobs) and disappear on restart; saved drafts persist.
+
+| Method | Path | Body |
+| --- | --- | --- |
+| POST | `/api/v1/content-plans` | `{ client_id, days: 7\|14\|30, posts_per_day: 1\|2\|3, kind?, theme?, master_plan?, language?, model? }` |
+| GET | `/api/v1/content-plans` | — |
+| GET | `/api/v1/content-plans/{id}` | — (poll while `busy`) |
+| PATCH | `/api/v1/content-plans/{id}/slots/{index}` | `{ caption?, kind?, keep? }` |
+| POST | `/api/v1/content-plans/{id}/generate` | `{ slot_indexes? }` (omitted = all ungenerated) |
+| POST | `/api/v1/content-plans/{id}/slots/{index}/media` | `multipart` `file`, or `{ file_base64 }` |
+| POST | `/api/v1/content-plans/{id}/save` | `{ with_media? }` (default `true`) → `{ plan, saved, failed }` |
+| DELETE | `/api/v1/content-plans/{id}` | — |
+
+Slots start the day after creation at 12:00 (one post/day), 09:00 and 18:00 (two) or 09:00, 13:00 and 19:00 (three), in your timezone. Saving creates and schedules a draft for every kept, generated, future slot; `with_media` generates an image (and for `video` slots an image-to-video clip) when no media was uploaded. Scheduling requires the job queue on the server (`422` otherwise).

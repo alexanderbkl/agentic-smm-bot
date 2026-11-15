@@ -25,6 +25,7 @@ type webCreativeState struct {
 	linkPreviewer ports.LinkPreviewer
 	bulkOnce      sync.Once
 	bulkPlanner   *bulkPlanner
+	webContentPlanState
 }
 
 // SetLinkPreviewer enables fetching page metadata for URLs sent to the

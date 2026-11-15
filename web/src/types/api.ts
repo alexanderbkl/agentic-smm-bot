@@ -86,11 +86,14 @@ export type PostIdeasResponse = {
 export type PostDraft = {
   id: number;
   client_id: number;
+  variation_index?: number;
   caption: string;
   caption_instagram?: string;
   caption_tiktok?: string;
   caption_linkedin?: string;
   hashtags: string[];
+  image_prompt?: string;
+  cost_usd?: number;
   status: string;
   scheduled_at?: string | null;
   created_at: string;
@@ -112,6 +115,9 @@ export type GeneratedImage = {
   post_draft_id?: number;
   provider?: string;
   cost_usd?: number;
+  prompt?: string;
+  /** Wizard variation (0-2), or -1 for standalone/detached media. */
+  variation_index?: number;
   [key: string]: unknown;
 };
 
@@ -129,6 +135,9 @@ export type GeneratedVideo = {
   image_id?: number;
   provider?: string;
   cost_usd?: number;
+  prompt?: string;
+  /** Wizard variation (0-2), or -1 for standalone/detached media. */
+  variation_index?: number;
   [key: string]: unknown;
 };
 
@@ -317,4 +326,59 @@ export type ContentSessionsResponse = {
   total: number;
   limit: number;
   offset: number;
+};
+
+export type ContentPlanMediaKind = "text" | "image" | "video";
+
+export type ContentPlanSlot = {
+  index: number;
+  scheduled_at: string;
+  kind: ContentPlanMediaKind;
+  generated: boolean;
+  keep: boolean;
+  caption: string;
+  caption_instagram?: string;
+  caption_tiktok?: string;
+  caption_linkedin?: string;
+  hashtags: string[];
+  image_prompt?: string;
+  cost_usd?: number;
+  post_draft_id?: number;
+  image_id?: number;
+  video_id?: number;
+  error?: string;
+  media_ready: boolean;
+  uploaded_media: boolean;
+  uploaded_image: boolean;
+  uploaded_video: boolean;
+};
+
+export type ContentPlan = {
+  id: string;
+  client_id: number;
+  client_name?: string;
+  days: number;
+  posts_per_day: number;
+  kind: ContentPlanMediaKind;
+  theme?: string;
+  master_plan?: string;
+  language: string;
+  model?: string;
+  status: "draft" | "saving" | "saved";
+  busy: boolean;
+  slots: ContentPlanSlot[];
+  saved: number;
+  failed: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ContentPlansResponse = {
+  plans: ContentPlan[];
+};
+
+export type ContentPlanSaveResponse = {
+  plan: ContentPlan;
+  saved: number;
+  failed: number;
 };

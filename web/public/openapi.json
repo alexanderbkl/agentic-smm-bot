@@ -1099,6 +1099,416 @@
         }
       }
     },
+    "/api/v1/content-plans": {
+      "get": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "listContentPlans",
+        "summary": "List in-memory content plans",
+        "description": "Plans are kept for 24 h after saving and are only visible to their owner.",
+        "responses": {
+          "200": {
+            "description": "Plans",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentPlanList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "createContentPlan",
+        "summary": "🗓 Create a 7/14/30-day content plan",
+        "description": "Builds slots at the bot's default local posting hours; generate text and save them as scheduled drafts.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentPlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/content-plans/{id}": {
+      "get": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "getContentPlan",
+        "summary": "Get a content plan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentPlan"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "deleteContentPlan",
+        "summary": "Discard a content plan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/content-plans/{id}/generate": {
+      "post": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "generateContentPlan",
+        "summary": "Generate captions for plan slots",
+        "description": "One LLM call per up-to-3 slots; credit is checked per call. Poll `GET /api/v1/content-plans/{id}` if the request is slow.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentPlanGenerateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/content-plans/{id}/slots/{index}": {
+      "patch": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "updateContentPlanSlot",
+        "summary": "Edit a plan slot's caption, format or keep flag",
+        "description": "A hand-written caption is used on every platform.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentPlanSlotPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/content-plans/{id}/slots/{index}/media": {
+      "post": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "uploadContentPlanSlotMedia",
+        "summary": "Upload an image/video for a plan slot",
+        "description": "Attached as-is when the plan is saved.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadMediaMultipart"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadMediaJSON"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/content-plans/{id}/save": {
+      "post": {
+        "tags": [
+          "Content engine"
+        ],
+        "operationId": "saveContentPlan",
+        "summary": "Save kept slots as scheduled post drafts",
+        "description": "With `with_media: true` (default) media is generated for slots without uploads; text-only slots still schedule. Requires the job queue.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentPlanSaveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Save result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContentPlanSaveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/posts": {
       "get": {
         "tags": [
@@ -1238,6 +1648,54 @@
           }
         }
       },
+      "put": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "updatePost",
+        "summary": "Edit a draft's text",
+        "description": "Published drafts return 409.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDraftTextRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
       "delete": {
         "tags": [
           "Post drafts"
@@ -1259,6 +1717,136 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/text/rewrite": {
+      "post": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "rewritePostText",
+        "summary": "✏️ Rewrite a draft's text with AI",
+        "description": "Uses the draft's original text provider unless `model` is given.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Post draft ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RewriteDraftTextRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/posts/{id}/media/regenerate": {
+      "post": {
+        "tags": [
+          "Post drafts"
+        ],
+        "operationId": "regeneratePostMedia",
+        "summary": "🎨 Replace a draft's media with a new AI image (async)",
+        "description": "Generates from `image_prompt` (falling back to the caption) and replaces the attached media.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Post draft ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegenerateMediaRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Generation started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Media"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -1802,14 +2390,19 @@
           "Videos"
         ],
         "operationId": "generateVideo",
-        "summary": "Generate a video from an image (async)",
-        "description": "Can take ~3 minutes; poll `GET /api/v1/videos/{id}` every ~5 s.",
+        "summary": "Generate a video from an image or uploaded source (async)",
+        "description": "Provide `image_id`, or `client_id` plus a source image/video. Can take ~3 minutes; poll `GET /api/v1/videos/{id}` every ~5 s.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/GenerateVideoRequest"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateVideoMultipart"
               }
             }
           }
@@ -3172,6 +3765,14 @@
             "type": "string",
             "description": "Generator, or `user_upload`"
           },
+          "prompt": {
+            "type": "string",
+            "description": "Generation prompt"
+          },
+          "variation_index": {
+            "type": "integer",
+            "description": "Wizard variation 0-2, or -1 for detached standalone media"
+          },
           "status": {
             "type": "string",
             "description": "generating → cached (preview) → saved (kept), or failed",
@@ -3200,6 +3801,7 @@
         "required": [
           "id",
           "client_id",
+          "variation_index",
           "status",
           "url",
           "created_at"
@@ -3440,6 +4042,10 @@
           "language": {
             "type": "string"
           },
+          "standalone": {
+            "type": "boolean",
+            "description": "Detached generation saved immediately (no variation)"
+          },
           "model": {
             "type": "string",
             "description": "Optional model/provider ID from `GET /api/v1/pricing-matrix`. Unknown values return 400."
@@ -3551,7 +4157,21 @@
         "properties": {
           "image_id": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "Existing generated image to animate; omit when sending source media"
+          },
+          "client_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Required when image_id is omitted"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Motion prompt; defaults to the standard cinematic motion prompt"
+          },
+          "negative_prompt": {
+            "type": "string",
+            "description": "Motion to avoid"
           },
           "language": {
             "type": "string"
@@ -3561,6 +4181,114 @@
             "minimum": 5,
             "maximum": 30,
             "multipleOf": 5
+          },
+          "standalone": {
+            "type": "boolean",
+            "description": "Detached generation (no post variation)"
+          },
+          "source_base64": {
+            "type": "string",
+            "description": "Source image/video ≤ 50 MB, base64 or data: URI"
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "default": "image"
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model/provider ID from `GET /api/v1/pricing-matrix`. Unknown values return 400."
+          },
+          "provider": {
+            "type": "string",
+            "description": "Alias of `model`."
+          }
+        }
+      },
+      "GenerateVideoMultipart": {
+        "type": "object",
+        "properties": {
+          "image_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "negative_prompt": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "type": "integer"
+          },
+          "standalone": {
+            "type": "string"
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "format": "binary"
+          }
+        }
+      },
+      "KeepRequest": {
+        "type": "object",
+        "properties": {
+          "post_draft_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Omit/0 creates a new draft from the media prompt for standalone media"
+          }
+        }
+      },
+      "UpdateDraftTextRequest": {
+        "type": "object",
+        "properties": {
+          "caption": {
+            "type": "string"
+          },
+          "caption_instagram": {
+            "type": "string"
+          },
+          "caption_tiktok": {
+            "type": "string"
+          },
+          "caption_linkedin": {
+            "type": "string"
+          },
+          "hashtags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "RewriteDraftTextRequest": {
+        "type": "object",
+        "properties": {
+          "instructions": {
+            "type": "string",
+            "description": "Free-text change request"
+          },
+          "language": {
+            "type": "string"
           },
           "model": {
             "type": "string",
@@ -3572,19 +4300,345 @@
           }
         },
         "required": [
-          "image_id"
+          "instructions"
         ]
       },
-      "KeepRequest": {
+      "RegenerateMediaRequest": {
         "type": "object",
         "properties": {
+          "model": {
+            "type": "string",
+            "description": "Optional model/provider ID from `GET /api/v1/pricing-matrix`. Unknown values return 400."
+          },
+          "provider": {
+            "type": "string",
+            "description": "Alias of `model`."
+          }
+        }
+      },
+      "ContentPlanSlot": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video"
+            ]
+          },
+          "generated": {
+            "type": "boolean"
+          },
+          "keep": {
+            "type": "boolean"
+          },
+          "caption": {
+            "type": "string"
+          },
+          "caption_instagram": {
+            "type": "string"
+          },
+          "caption_tiktok": {
+            "type": "string"
+          },
+          "caption_linkedin": {
+            "type": "string"
+          },
+          "hashtags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "image_prompt": {
+            "type": "string"
+          },
+          "cost_usd": {
+            "type": "number"
+          },
           "post_draft_id": {
             "type": "integer",
+            "format": "int64",
+            "description": "Set once the slot has been saved"
+          },
+          "image_id": {
+            "type": "integer",
             "format": "int64"
+          },
+          "video_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": "string"
+          },
+          "media_ready": {
+            "type": "boolean",
+            "description": "True when uploaded or generated media is attached"
+          },
+          "uploaded_media": {
+            "type": "boolean",
+            "description": "Slot uses user-uploaded media instead of generating it"
+          },
+          "uploaded_image": {
+            "type": "boolean",
+            "description": "An image was uploaded for this slot"
+          },
+          "uploaded_video": {
+            "type": "boolean",
+            "description": "A video was uploaded for this slot"
           }
         },
         "required": [
-          "post_draft_id"
+          "index",
+          "scheduled_at",
+          "kind",
+          "generated",
+          "keep",
+          "caption",
+          "hashtags",
+          "media_ready",
+          "uploaded_media",
+          "uploaded_image",
+          "uploaded_video"
+        ]
+      },
+      "ContentPlan": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "days": {
+            "type": "integer",
+            "enum": [
+              7,
+              14,
+              30
+            ]
+          },
+          "posts_per_day": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video"
+            ]
+          },
+          "theme": {
+            "type": "string"
+          },
+          "master_plan": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "saving",
+              "saved"
+            ]
+          },
+          "busy": {
+            "type": "boolean",
+            "description": "A generation or save is running"
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContentPlanSlot"
+            }
+          },
+          "saved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Slots already saved as drafts"
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Slots that failed to save"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "days",
+          "posts_per_day",
+          "kind",
+          "language",
+          "status",
+          "busy",
+          "slots",
+          "saved",
+          "failed",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "ContentPlanList": {
+        "type": "object",
+        "properties": {
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContentPlan"
+            }
+          }
+        },
+        "required": [
+          "plans"
+        ]
+      },
+      "ContentPlanRequest": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "days": {
+            "type": "integer",
+            "enum": [
+              7,
+              14,
+              30
+            ]
+          },
+          "posts_per_day": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video"
+            ]
+          },
+          "theme": {
+            "type": "string"
+          },
+          "master_plan": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "Optional model/provider ID from `GET /api/v1/pricing-matrix`. Unknown values return 400."
+          },
+          "provider": {
+            "type": "string",
+            "description": "Alias of `model`."
+          }
+        },
+        "required": [
+          "client_id",
+          "days",
+          "posts_per_day"
+        ]
+      },
+      "ContentPlanGenerateRequest": {
+        "type": "object",
+        "properties": {
+          "slot_indexes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Omit/empty = every ungenerated slot"
+          }
+        }
+      },
+      "ContentPlanSlotPatchRequest": {
+        "type": "object",
+        "properties": {
+          "caption": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "video"
+            ]
+          },
+          "keep": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ContentPlanSaveRequest": {
+        "type": "object",
+        "properties": {
+          "with_media": {
+            "type": "boolean",
+            "description": "Generate media for slots without uploads (default true)"
+          }
+        }
+      },
+      "ContentPlanSaveResponse": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/ContentPlan"
+          },
+          "saved": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plan",
+          "saved",
+          "failed"
         ]
       },
       "Me": {

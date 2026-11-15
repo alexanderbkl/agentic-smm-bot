@@ -8,10 +8,10 @@ All endpoints live under `/api/v1` and accept either a [session JWT or an API to
 | Group | Endpoints |
 | --- | --- |
 | [Clients](/docs/endpoints/clients) | `/clients`, `/integrations`, Instagram/TikTok/LinkedIn connections |
-| [Content engine](/docs/endpoints/content-engine) | `/llm/post-ideas`, `/llm/post-ideas/modify`, `/llm/newsjack-ideas`, `/llm/roast`, `/posts/bulk-plan` |
-| [Posts](/docs/endpoints/posts) | drafts, `/posts/{id}/media`, `/publish`, `/schedule` |
-| [Images](/docs/endpoints/images) | `/images`, `/images/edit`, keep/discard, `/media/images/{id}` |
-| [Videos](/docs/endpoints/videos) | `/videos`, keep/discard, `/media/videos/{id}` |
+| [Content engine](/docs/endpoints/content-engine) | `/llm/post-ideas`, `/llm/post-ideas/modify`, `/llm/newsjack-ideas`, `/llm/roast`, `/posts/bulk-plan`, `/content-plans` |
+| [Posts](/docs/endpoints/posts) | drafts, `/posts/{id}/media`, `/media/regenerate`, `/text/rewrite`, `/publish`, `/schedule` |
+| [Images](/docs/endpoints/images) | `/images` (incl. standalone), `/images/edit`, keep/discard, `/media/images/{id}` |
+| [Videos](/docs/endpoints/videos) | `/videos` (image-to-video or uploaded source), keep/discard, `/media/videos/{id}` |
 | [Account](/docs/endpoints/account) | `/me`, settings, usage, pricing, referral |
 | [Admin](/docs/endpoints/admin) | `/admin/users` (admins only) |
 

@@ -8,10 +8,21 @@ description: Save, list, publish and schedule Agentic SMM post drafts to Instagr
 | GET | `/api/v1/posts?client_id=` | — | `{ "posts": PostDraft[] }`, including nested `images` and `videos` |
 | POST | `/api/v1/posts` | `{ client_id, variation_index, caption, caption_instagram?, caption_tiktok?, caption_linkedin?, hashtags, image_prompt }` | `201 PostDraft` |
 | GET | `/api/v1/posts/{id}` | — | `PostDraft` |
+| PUT | `/api/v1/posts/{id}` | `{ caption, caption_instagram?, caption_tiktok?, caption_linkedin?, hashtags? }` | Updated `PostDraft` |
 | DELETE | `/api/v1/posts/{id}` | — | `204` |
 | POST | `/api/v1/posts/{id}/media` | `multipart` `file`, or `{ file_base64 }` | `201 { kind, image or video }` |
+| POST | `/api/v1/posts/{id}/media/regenerate` | `{ model? }` | `202 GeneratedImage` |
+| POST | `/api/v1/posts/{id}/text/rewrite` | `{ instructions, model? }` | Updated `PostDraft` |
 | POST | `/api/v1/posts/{id}/publish` | `{ "platform": "instagram", "tiktok" or "linkedin" }` | `{ "media_id": string }` |
 | POST | `/api/v1/posts/{id}/schedule` | `{ "scheduled_at": RFC 3339 }` | `204` |
+
+## Editing a saved draft
+
+- `PUT /api/v1/posts/{id}` replaces the captions and hashtags; at least one caption must be non-empty. Handy for "write my own text".
+- `POST /api/v1/posts/{id}/text/rewrite` applies free-text `instructions` with the client's LLM and returns the rewritten draft. Credit is checked first (`402`).
+- `POST /api/v1/posts/{id}/media/regenerate` starts a new image from the draft's `image_prompt` (falling back to its caption) and replaces the current media once it succeeds. Poll `GET /api/v1/images/{id}` until `saved`.
+
+Published drafts are immutable: all three return `409`.
 
 ## Publishing checklist
 

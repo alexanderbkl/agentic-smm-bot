@@ -149,12 +149,14 @@ const schemas = {
       post_draft_id: int("Set once kept/attached to a draft"),
       image_id: int("Source image (videos only)"),
       provider: str("Generator, or `user_upload`"),
+      prompt: str("Generation prompt"),
+      variation_index: { type: "integer", description: "Wizard variation 0-2, or -1 for detached standalone media" },
       status: str("generating → cached (preview) → saved (kept), or failed", { enum: ["generating", "cached", "saved", "failed"] }),
       url: { type: ["string", "null"], description: "Authenticated `/api/v1/media/...` URL once cached. Never embeds an API token." },
       cost_usd: num(),
       created_at: time(),
     },
-    ["id", "client_id", "status", "url", "created_at"],
+    ["id", "client_id", "variation_index", "status", "url", "created_at"],
   ),
   PostDraft: obj(
     {
@@ -187,7 +189,7 @@ const schemas = {
   UploadMediaJSON: obj({ file_base64: str("Image (PNG/JPEG/WebP/GIF) or video (MP4/WebM) ≤ 50 MB; base64 or data: URI") }, ["file_base64"]),
   UploadMediaMultipart: obj({ file: str(undefined, { format: "binary" }) }, ["file"]),
   UploadedMedia: obj({ kind: str(undefined, { enum: ["image", "video"] }), image: ref("Media"), video: ref("Media") }, ["kind"]),
-  GenerateImageRequest: obj({ client_id: int(), prompt: str(), variation_index: { type: "integer" }, language: str(), ...modelFields }, ["client_id", "prompt"]),
+  GenerateImageRequest: obj({ client_id: int(), prompt: str(), variation_index: { type: "integer" }, language: str(), standalone: bool("Detached generation saved immediately (no variation)"), ...modelFields }, ["client_id", "prompt"]),
   EditImageJSON: obj(
     { client_id: int(), prompt: str(), images_base64: { type: "array", items: str(), minItems: 1, maxItems: 5, description: "PNG/JPEG/WebP/GIF ≤ 10 MB each; base64 or data: URIs" }, language: str(), model: str() },
     ["client_id", "prompt", "images_base64"],
@@ -198,8 +200,94 @@ const schemas = {
   ),
   ImageList: obj({ images: arr(ref("Media")) }, ["images"]),
   VideoList: obj({ videos: arr(ref("Media")) }, ["videos"]),
-  GenerateVideoRequest: obj({ image_id: int(), language: str(), duration_seconds: { type: "integer", minimum: 5, maximum: 30, multipleOf: 5 }, ...modelFields }, ["image_id"]),
-  KeepRequest: obj({ post_draft_id: int() }, ["post_draft_id"]),
+  GenerateVideoRequest: obj(
+    {
+      image_id: int("Existing generated image to animate; omit when sending source media"),
+      client_id: int("Required when image_id is omitted"),
+      prompt: str("Motion prompt; defaults to the standard cinematic motion prompt"),
+      negative_prompt: str("Motion to avoid"),
+      language: str(),
+      duration_seconds: { type: "integer", minimum: 5, maximum: 30, multipleOf: 5 },
+      standalone: bool("Detached generation (no post variation)"),
+      source_base64: str("Source image/video ≤ 50 MB, base64 or data: URI"),
+      source_type: str(undefined, { enum: ["image", "video"], default: "image" }),
+      ...modelFields,
+    },
+    [],
+  ),
+  GenerateVideoMultipart: obj({
+    image_id: { type: "integer", format: "int64" },
+    client_id: { type: "integer", format: "int64" },
+    prompt: str(),
+    negative_prompt: str(),
+    language: str(),
+    duration_seconds: { type: "integer" },
+    standalone: str(),
+    source_type: str(undefined, { enum: ["image", "video"] }),
+    source: str(undefined, { format: "binary" }),
+  }),
+  KeepRequest: obj({ post_draft_id: int("Omit/0 creates a new draft from the media prompt for standalone media") }),
+  UpdateDraftTextRequest: obj(
+    { caption: str(), caption_instagram: str(), caption_tiktok: str(), caption_linkedin: str(), hashtags: arr(str()) },
+  ),
+  RewriteDraftTextRequest: obj({ instructions: str("Free-text change request"), language: str(), ...modelFields }, ["instructions"]),
+  RegenerateMediaRequest: obj({ ...modelFields }),
+  ContentPlanSlot: obj(
+    {
+      index: { type: "integer" },
+      scheduled_at: time(),
+      kind: str(undefined, { enum: ["text", "image", "video"] }),
+      generated: bool(),
+      keep: bool(),
+      caption: str(),
+      caption_instagram: str(),
+      caption_tiktok: str(),
+      caption_linkedin: str(),
+      hashtags: arr(str()),
+      image_prompt: str(),
+      cost_usd: num(),
+      post_draft_id: int("Set once the slot has been saved"),
+      image_id: int(),
+      video_id: int(),
+      error: str(),
+      media_ready: bool("True when uploaded or generated media is attached"),
+      uploaded_media: bool("Slot uses user-uploaded media instead of generating it"),
+      uploaded_image: bool("An image was uploaded for this slot"),
+      uploaded_video: bool("A video was uploaded for this slot"),
+    },
+    ["index", "scheduled_at", "kind", "generated", "keep", "caption", "hashtags", "media_ready", "uploaded_media", "uploaded_image", "uploaded_video"],
+  ),
+  ContentPlan: obj(
+    {
+      id: str(),
+      client_id: int(),
+      client_name: str(),
+      days: { type: "integer", enum: [7, 14, 30] },
+      posts_per_day: { type: "integer", enum: [1, 2, 3] },
+      kind: str(undefined, { enum: ["text", "image", "video"] }),
+      theme: str(),
+      master_plan: str(),
+      language: str(),
+      model: str(),
+      status: str(undefined, { enum: ["draft", "saving", "saved"] }),
+      busy: bool("A generation or save is running"),
+      slots: arr(ref("ContentPlanSlot")),
+      saved: int("Slots already saved as drafts"),
+      failed: int("Slots that failed to save"),
+      created_at: time(),
+      updated_at: time(),
+    },
+    ["id", "client_id", "days", "posts_per_day", "kind", "language", "status", "busy", "slots", "saved", "failed", "created_at", "updated_at"],
+  ),
+  ContentPlanList: obj({ plans: arr(ref("ContentPlan")) }, ["plans"]),
+  ContentPlanRequest: obj(
+    { client_id: int(), days: { type: "integer", enum: [7, 14, 30] }, posts_per_day: { type: "integer", enum: [1, 2, 3] }, kind: str(undefined, { enum: ["text", "image", "video"] }), theme: str(), master_plan: str(), language: str(), ...modelFields },
+    ["client_id", "days", "posts_per_day"],
+  ),
+  ContentPlanGenerateRequest: obj({ slot_indexes: arr({ type: "integer" }, "Omit/empty = every ungenerated slot") }),
+  ContentPlanSlotPatchRequest: obj({ caption: str(), kind: str(undefined, { enum: ["text", "image", "video"] }), keep: bool() }),
+  ContentPlanSaveRequest: obj({ with_media: bool("Generate media for slots without uploads (default true)") }),
+  ContentPlanSaveResponse: obj({ plan: ref("ContentPlan"), saved: { type: "integer" }, failed: { type: "integer" } }, ["plan", "saved", "failed"]),
   Me: obj(
     { id: int(), telegram_id: int(), username: str(), first_name: str(), is_admin: bool(), credit_balance_usd: num(), timezone: str("IANA timezone, default UTC"), preferred_language: str(undefined, { enum: ["en", "es", "ru", "de"] }) },
     ["id", "telegram_id", "is_admin", "credit_balance_usd", "timezone", "preferred_language"],
@@ -383,6 +471,58 @@ const paths = {
       parameters: [{ name: "job_id", in: "path", required: true, schema: str() }],
     }),
   },
+  "/api/v1/content-plans": {
+    get: op(T.content, "listContentPlans", "List in-memory content plans", "Plans are kept for 24 h after saving and are only visible to their owner.", { 200: ok("Plans", ref("ContentPlanList")), ...COMMON }),
+    post: op(T.content, "createContentPlan", "🗓 Create a 7/14/30-day content plan", "Builds slots at the bot's default local posting hours; generate text and save them as scheduled drafts.", { 201: ok("Created", ref("ContentPlan")), ...GENERATION }, {
+      requestBody: body(ref("ContentPlanRequest")),
+    }),
+  },
+  "/api/v1/content-plans/{id}": {
+    get: op(T.content, "getContentPlan", "Get a content plan", undefined, { 200: ok("Plan", ref("ContentPlan")), 404: res("NotFound"), ...COMMON }, {
+      parameters: [{ name: "id", in: "path", required: true, schema: str() }],
+    }),
+    delete: op(T.content, "deleteContentPlan", "Discard a content plan", undefined, { 204: ok("Deleted"), 404: res("NotFound"), ...COMMON }, {
+      parameters: [{ name: "id", in: "path", required: true, schema: str() }],
+    }),
+  },
+  "/api/v1/content-plans/{id}/generate": {
+    post: op(T.content, "generateContentPlan", "Generate captions for plan slots", "One LLM call per up-to-3 slots; credit is checked per call. Poll `GET /api/v1/content-plans/{id}` if the request is slow.", { 200: ok("Updated plan", ref("ContentPlan")), ...GENERATION }, {
+      parameters: [{ name: "id", in: "path", required: true, schema: str() }],
+      requestBody: body(ref("ContentPlanGenerateRequest")),
+    }),
+  },
+  "/api/v1/content-plans/{id}/slots/{index}": {
+    patch: op(T.content, "updateContentPlanSlot", "Edit a plan slot's caption, format or keep flag", "A hand-written caption is used on every platform.", { 200: ok("Updated plan", ref("ContentPlan")), ...OWNED }, {
+      parameters: [
+        { name: "id", in: "path", required: true, schema: str() },
+        { name: "index", in: "path", required: true, schema: { type: "integer", minimum: 0 } },
+      ],
+      requestBody: body(ref("ContentPlanSlotPatchRequest")),
+    }),
+  },
+  "/api/v1/content-plans/{id}/slots/{index}/media": {
+    post: op(T.content, "uploadContentPlanSlotMedia", "Upload an image/video for a plan slot", "Attached as-is when the plan is saved.", {
+      200: ok("Updated plan", ref("ContentPlan")),
+      413: res("PayloadTooLarge"),
+      ...OWNED,
+    }, {
+      parameters: [
+        { name: "id", in: "path", required: true, schema: str() },
+        { name: "index", in: "path", required: true, schema: { type: "integer", minimum: 0 } },
+      ],
+      requestBody: { required: true, content: { "multipart/form-data": { schema: ref("UploadMediaMultipart") }, "application/json": { schema: ref("UploadMediaJSON") } } },
+    }),
+  },
+  "/api/v1/content-plans/{id}/save": {
+    post: op(T.content, "saveContentPlan", "Save kept slots as scheduled post drafts", "With `with_media: true` (default) media is generated for slots without uploads; text-only slots still schedule. Requires the job queue.", {
+      200: ok("Save result", ref("ContentPlanSaveResponse")),
+      422: res("UnprocessableEntity"),
+      ...GENERATION,
+    }, {
+      parameters: [{ name: "id", in: "path", required: true, schema: str() }],
+      requestBody: body(ref("ContentPlanSaveRequest")),
+    }),
+  },
   "/api/v1/posts": {
     get: op(T.posts, "listPosts", "List post drafts with nested media", undefined, { 200: ok("Posts", ref("PostList")), ...OWNED }, { parameters: [queryClientID] }),
     post: op(T.posts, "createPost", "Save a variation as a post draft", undefined, { 201: ok("Created", ref("PostDraft")), ...OWNED }, { requestBody: body(ref("CreatePostRequest")) }),
@@ -390,7 +530,20 @@ const paths = {
   "/api/v1/posts/{id}": {
     parameters: [idParam("Post draft ID")],
     get: op(T.posts, "getPost", "Get a post draft", undefined, { 200: ok("Post", ref("PostDraft")), ...OWNED }),
+    put: op(T.posts, "updatePost", "Edit a draft's text", "Published drafts return 409.", { 200: ok("Updated", ref("PostDraft")), 409: res("Conflict"), ...OWNED }, { requestBody: body(ref("UpdateDraftTextRequest")) }),
     delete: op(T.posts, "deletePost", "Delete a post draft", undefined, { 204: ok("Deleted"), ...OWNED }),
+  },
+  "/api/v1/posts/{id}/text/rewrite": {
+    post: op(T.posts, "rewritePostText", "✏️ Rewrite a draft's text with AI", "Uses the draft's original text provider unless `model` is given.", { 200: ok("Updated", ref("PostDraft")), 409: res("Conflict"), ...GENERATION }, {
+      parameters: [idParam("Post draft ID")],
+      requestBody: body(ref("RewriteDraftTextRequest")),
+    }),
+  },
+  "/api/v1/posts/{id}/media/regenerate": {
+    post: op(T.posts, "regeneratePostMedia", "🎨 Replace a draft's media with a new AI image (async)", "Generates from `image_prompt` (falling back to the caption) and replaces the attached media.", { 202: ok("Generation started", ref("Media")), 409: res("Conflict"), ...GENERATION }, {
+      parameters: [idParam("Post draft ID")],
+      requestBody: body(ref("RegenerateMediaRequest")),
+    }),
   },
   "/api/v1/posts/{id}/publish": {
     post: op(T.posts, "publishPost", "Publish now to Instagram, TikTok or LinkedIn", "Picks the platform-specific caption, falling back to `caption`.", {
@@ -442,8 +595,8 @@ const paths = {
   },
   "/api/v1/videos": {
     get: op(T.videos, "listVideos", "List generated videos", undefined, { 200: ok("Videos", ref("VideoList")), ...OWNED }, { parameters: [queryClientID] }),
-    post: op(T.videos, "generateVideo", "Generate a video from an image (async)", "Can take ~3 minutes; poll `GET /api/v1/videos/{id}` every ~5 s.", { 202: ok("Generation started", ref("Media")), 501: res("NotImplemented"), ...GENERATION }, {
-      requestBody: body(ref("GenerateVideoRequest")),
+    post: op(T.videos, "generateVideo", "Generate a video from an image or uploaded source (async)", "Provide `image_id`, or `client_id` plus a source image/video. Can take ~3 minutes; poll `GET /api/v1/videos/{id}` every ~5 s.", { 202: ok("Generation started", ref("Media")), 501: res("NotImplemented"), ...GENERATION }, {
+      requestBody: { required: true, content: { "application/json": { schema: ref("GenerateVideoRequest") }, "multipart/form-data": { schema: ref("GenerateVideoMultipart") } } },
     }),
   },
   "/api/v1/videos/{id}": {

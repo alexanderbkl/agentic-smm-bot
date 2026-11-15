@@ -63,6 +63,10 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
   const variation = modified?.base === baseVariation ? modified.value : baseVariation;
   const caption = useMemo(() => getVariationText(variation), [variation]);
   const hashtags = useMemo(() => getVariationHashtags(variation), [variation]);
+  const imagePrompt = useMemo(() => {
+    const prompt = typeof variation.image_prompt === "string" ? variation.image_prompt.trim() : "";
+    return prompt || caption;
+  }, [caption, variation.image_prompt]);
   const platformCaptions = useMemo(() => getPlatformCaptions(variation), [variation]);
   const captionTabs: { key: CaptionTab; label: string; text: string }[] = [
     { key: "general", label: t("variation.captionGeneral"), text: caption },
@@ -135,6 +139,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
           ...(sessionId ? { session_id: sessionId } : {}),
           caption,
           hashtags,
+          image_prompt: imagePrompt,
           ...(platformCaptions.instagram ? { caption_instagram: platformCaptions.instagram } : {}),
           ...(platformCaptions.tiktok ? { caption_tiktok: platformCaptions.tiktok } : {}),
           ...(platformCaptions.linkedin ? { caption_linkedin: platformCaptions.linkedin } : {}),
@@ -163,7 +168,7 @@ export function VariationCard({ client, topic, variation: baseVariation, variati
         method: "POST",
         body: JSON.stringify({
           client_id: client.id,
-          prompt: caption,
+          prompt: imagePrompt,
           variation_index: variationIndex,
           language: client.language,
           model: imageEstimate.provider || undefined,

@@ -7,11 +7,17 @@ Videos use the same async and poll contract as [images](/docs/endpoints/images).
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| POST | `/api/v1/videos` | `{ image_id, language, model?, duration_seconds? }` | `202 GeneratedVideo` |
+| POST | `/api/v1/videos` | `{ image_id, language, model?, duration_seconds? }`, or an uploaded `source` | `202 GeneratedVideo` |
 | GET | `/api/v1/videos?client_id=` | — | `{ "videos": GeneratedVideo[] }` |
 | GET | `/api/v1/videos/{id}` | — | Poll until `status` is `completed` or `failed` |
-| POST | `/api/v1/videos/{id}/keep` | `{ "post_draft_id": number }` | `204` |
+| POST | `/api/v1/videos/{id}/keep` | `{ "post_draft_id"?: number }` | `204` |
 | POST | `/api/v1/videos/{id}/discard` | — | `204` |
 | GET | `/api/v1/media/videos/{id}` | — | Video bytes |
 
 `duration_seconds` is 5–30 in steps of 5. Supported models and per-second prices are listed by `GET /api/v1/pricing-matrix`.
+
+## Standalone videos and uploaded sources
+
+Instead of an `image_id`, you can start from your own source image or short video by sending `multipart/form-data` with `client_id`, an optional `prompt`/`negative_prompt`, `duration_seconds`, `standalone=true`, a `source` (or `file`) upload and `source_type` (`image` by default, or `video`). Videos are reduced to their last frame. A JSON body accepts the same fields with `source_base64`.
+
+Standalone videos are detached (`variation_index: -1`) and finish in `cached`. `/keep` without `post_draft_id` (or with `0`) attaches the clip to its own draft or creates one from its prompt.

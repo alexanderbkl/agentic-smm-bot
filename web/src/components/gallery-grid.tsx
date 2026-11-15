@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarClock, Expand, ImagePlus, LoaderCircle, Rocket, Trash2, Video } from "lucide-react";
+import { CalendarClock, Expand, ImagePlus, LoaderCircle, Pencil, Rocket, Trash2, Video } from "lucide-react";
 import { ConfirmModal } from "@/components/confirm-modal";
 import { EmptyState } from "@/components/empty-state";
 import { CostBadge } from "@/components/cost-badge";
 import { ImageEditModal } from "@/components/image-edit-modal";
 import { MediaModal, type MediaModalItem } from "@/components/media-modal";
+import { PostEditModal } from "@/components/post-edit-modal";
 import { CostEstimate, VideoOptionsPicker, useVideoOptions } from "@/components/model-picker";
 import { UploadMediaButton } from "@/components/upload-media-button";
 import { useClient } from "@/contexts/client-context";
@@ -45,6 +46,7 @@ export function GalleryGrid() {
   const [videoImageId, setVideoImageId] = useState<number | null>(null);
   const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
   const [editPostId, setEditPostId] = useState<number | null>(null);
+  const [textEditPost, setTextEditPost] = useState<PostDraft | null>(null);
   // Videos generated from this page are attached to their parent post once they finish.
   const pendingVideos = useRef(new Map<number, number>());
   const [pendingCount, setPendingCount] = useState(0);
@@ -358,6 +360,9 @@ export function GalleryGrid() {
                 <button className={actionButton} onClick={() => setEditPostId(post.id)} type="button">
                   <ImagePlus className="h-4 w-4" /> {t("edit.open")}
                 </button>
+                <button className={actionButton} onClick={() => setTextEditPost(post)} type="button">
+                  <Pencil className="h-4 w-4" /> {t("postEdit.open")}
+                </button>
                 <button
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
                   disabled={publishingKey === `${post.id}-instagram`}
@@ -429,6 +434,21 @@ export function GalleryGrid() {
         <div className="rounded-[var(--radius)] border border-dashed border-border bg-sidebar px-6 py-10 text-center text-sm text-foreground/65">
           {t("gallery.empty")}
         </div>
+      ) : null}
+      {textEditPost && activeClient ? (
+        <PostEditModal
+          client={activeClient}
+          post={textEditPost}
+          onClose={() => setTextEditPost(null)}
+          onUpdated={(updated) =>
+            setPosts((current) =>
+              current.map((entry) =>
+                entry.id === updated.id ? { ...entry, ...updated, images: entry.images, videos: entry.videos } : entry,
+              ),
+            )
+          }
+          onReload={loadPosts}
+        />
       ) : null}
       {modalItem ? <MediaModal item={modalItem} onClose={() => setModalItem(null)} /> : null}
       {editPostId !== null && activeClient ? (

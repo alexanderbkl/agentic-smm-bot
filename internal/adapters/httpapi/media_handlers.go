@@ -228,3 +228,65 @@ func parseUploadMediaRequest(r *http.Request) ([]byte, error) {
 	}
 	return decodeBase64File(req.FileBase64, maxUploadFileBytes)
 }
+
+// --- Video generation with an uploaded source ---------------------------
+
+// parseGenerateVideoRequest accepts JSON ({... , source_base64}) or
+// multipart/form-data where the source image/video is a "source" or "file"
+// field. The returned request always has SourceType set to "image" unless
+// it was explicitly "video".
+func parseGenerateVideoRequest(r *http.Request) (generateVideoRequest, []byte, error) {
+	var req generateVideoRequest
+	if isMultipart(r) {
+		if err := r.ParseMultipartForm(maxUploadBodyBytes); err != nil {
+			var maxBytes *http.MaxBytesError
+			if errors.As(err, &maxBytes) {
+				return req, nil, err
+			}
+			return req, nil, errors.New("invalid multipart form")
+		}
+		req.ImageID = parseFormInt64(r.FormValue("image_id"))
+		req.ClientID = parseFormInt64(r.FormValue("client_id"))
+		req.Prompt = r.FormValue("prompt")
+		req.NegativePrompt = r.FormValue("negative_prompt")
+		req.Language = r.FormValue("language")
+		req.Model = r.FormValue("model")
+		req.Provider = r.FormValue("provider")
+		req.DurationSeconds = int(parseFormInt64(r.FormValue("duration_seconds")))
+		req.Standalone = strings.EqualFold(r.FormValue("standalone"), "true") || r.FormValue("standalone") == "1"
+		req.SourceType = strings.ToLower(strings.TrimSpace(r.FormValue("source_type")))
+		files := r.MultipartForm.File["source"]
+		if len(files) == 0 {
+			files = r.MultipartForm.File["file"]
+		}
+		if len(files) > 1 {
+			return req, nil, errors.New("exactly one source file is allowed")
+		}
+		if len(files) == 0 {
+			return req, nil, nil
+		}
+		data, err := readFormFile(files[0], maxUploadFileBytes)
+		return req, data, err
+	}
+
+	if err := decodeJSON(r, &req); err != nil {
+		var maxBytes *http.MaxBytesError
+		if errors.As(err, &maxBytes) {
+			return req, nil, err
+		}
+		return req, nil, errors.New("invalid request body")
+	}
+	if strings.TrimSpace(req.SourceType) == "" {
+		req.SourceType = "image"
+	}
+	if strings.TrimSpace(req.SourceBase64) == "" {
+		return req, nil, nil
+	}
+	data, err := decodeBase64File(req.SourceBase64, maxUploadFileBytes)
+	return req, data, err
+}
+
+func parseFormInt64(value string) int64 {
+	n, _ := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	return n
+}

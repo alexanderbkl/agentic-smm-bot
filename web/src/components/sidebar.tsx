@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { History, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Wallet } from "lucide-react";
+import { CalendarDays, History, Image as ImageIcon, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Sparkles, Video, Wallet } from "lucide-react";
 import { SidebarMoreMenu } from "@/components/sidebar-more-menu";
 import { useAuth } from "@/contexts/auth-context";
 import { useClient } from "@/contexts/client-context";
@@ -29,7 +29,11 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
 
   const navItems = [
     { href: "/", label: t("nav.contentEngine"), icon: MessageSquareText },
+    { href: "/create", label: t("nav.create"), icon: Sparkles },
+    { href: "/plan", label: t("nav.plan"), icon: CalendarDays },
     { href: "/gallery", label: t("nav.posts"), icon: GalleryVerticalEnd },
+    { href: "/images", label: t("nav.images"), icon: ImageIcon },
+    { href: "/videos", label: t("nav.videos"), icon: Video },
     { href: "/referral", label: t("nav.referrals"), icon: Gift },
   ];
 

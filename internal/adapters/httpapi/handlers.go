@@ -348,7 +348,7 @@ func (s *Server) handleGenerateImage(w http.ResponseWriter, r *http.Request, use
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	img, err := s.webUseCase.GenerateImage(r.Context(), userID, req.ClientID, req.Prompt, req.VariationIndex, req.Language, firstNonEmpty(req.Model, req.Provider))
+	img, err := s.webUseCase.GenerateImage(r.Context(), userID, req.ClientID, req.Prompt, req.VariationIndex, req.Language, firstNonEmpty(req.Model, req.Provider), req.Standalone)
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
@@ -422,12 +422,25 @@ func (s *Server) handleDiscardImage(w http.ResponseWriter, r *http.Request, user
 // --- Videos ------------------------------------------------------------
 
 func (s *Server) handleGenerateVideo(w http.ResponseWriter, r *http.Request, userID int64) {
-	var req generateVideoRequest
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBodyBytes)
+	req, source, err := parseGenerateVideoRequest(r)
+	if err != nil {
+		writeParseError(w, err, "source file must be at most 50 MB")
 		return
 	}
-	vid, err := s.webUseCase.GenerateVideo(r.Context(), userID, req.ImageID, req.Language, firstNonEmpty(req.Model, req.Provider), req.DurationSeconds)
+	vid, err := s.webUseCase.GenerateVideo(r.Context(), application.VideoGenerationInput{
+		UserID:          userID,
+		ImageID:         req.ImageID,
+		ClientID:        req.ClientID,
+		Prompt:          req.Prompt,
+		NegativePrompt:  req.NegativePrompt,
+		Language:        req.Language,
+		Model:           firstNonEmpty(req.Model, req.Provider),
+		DurationSeconds: req.DurationSeconds,
+		Standalone:      req.Standalone,
+		Source:          source,
+		SourceIsVideo:   req.SourceType == "video",
+	})
 	if err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
@@ -538,12 +551,14 @@ func (s *Server) handleMediaVideo(w http.ResponseWriter, r *http.Request, userID
 func (s *Server) imageDTO(r *http.Request, img domain.GeneratedImage) mediaDTO {
 	dto := s.toMediaDTO(r, "images", img.ID, img.ClientID, img.Status)
 	dto.PostDraftID, dto.Provider, dto.CostUSD, dto.CreatedAt = img.PostDraftID, img.Provider, img.CostUSD, img.CreatedAt
+	dto.Prompt, dto.VariationIndex = img.Prompt, img.VariationIndex
 	return dto
 }
 
 func (s *Server) videoDTO(r *http.Request, vid domain.GeneratedVideo) mediaDTO {
 	dto := s.toMediaDTO(r, "videos", vid.ID, vid.ClientID, vid.Status)
 	dto.PostDraftID, dto.ImageID, dto.Provider, dto.CostUSD, dto.CreatedAt = vid.PostDraftID, vid.GeneratedImageID, vid.Provider, vid.CostUSD, vid.CreatedAt
+	dto.Prompt, dto.VariationIndex = vid.Prompt, vid.VariationIndex
 	return dto
 }
 

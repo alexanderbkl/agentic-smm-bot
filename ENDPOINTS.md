@@ -18,6 +18,11 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
 [`internal/application/bot_usecase.go`](./internal/application/bot_usecase.go) +
 [`internal/application/client_usecase.go`](./internal/application/client_usecase.go) (handlers).
 
+> **Web parity:** every user-facing flow below (standalone image/video generation, media libraries,
+> the `/plan` content planner, post text/media editing, keep/discard, publishing) now also exists in
+> the Next.js app. The REST mapping is documented in [`API.md`](./API.md) — see *Content plans*,
+> *Editing a saved draft*, *Standalone images* and *Standalone videos*.
+
 ---
 
 ## Latest flow updates

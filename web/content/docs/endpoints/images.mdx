@@ -7,13 +7,19 @@ Image generation is **asynchronous**. Requests return `202 Accepted` with a `Gen
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| POST | `/api/v1/images` | `{ client_id, prompt, variation_index, language, model? }` | `202 GeneratedImage` |
+| POST | `/api/v1/images` | `{ client_id, prompt, variation_index, language, model?, standalone? }` | `202 GeneratedImage` |
 | POST | `/api/v1/images/edit` | Multipart `image` ×1–5 + `prompt`, or `{ images_base64 }` | `202 GeneratedImage` ([details](/docs/endpoints#edit-or-generate-from-photos)) |
 | GET | `/api/v1/images?client_id=` | — | `{ "images": GeneratedImage[] }` |
 | GET | `/api/v1/images/{id}` | — | `GeneratedImage` |
-| POST | `/api/v1/images/{id}/keep` | `{ "post_draft_id": number }` | `204`. The status becomes `saved` |
+| POST | `/api/v1/images/{id}/keep` | `{ "post_draft_id"?: number }` | `204`. The status becomes `saved` |
 | POST | `/api/v1/images/{id}/discard` | — | `204` |
 | GET | `/api/v1/media/images/{id}` | — | Image bytes |
+
+## Standalone images
+
+Send `standalone: true` to create a detached image that isn't tied to a post variation (the bot's 🎨 **Generate Image** wizard). It is stored with `variation_index: -1`, no `post_draft_id`, and finishes in `saved` once generation succeeds.
+
+Calling `/keep` without `post_draft_id` (or with `0`) attaches the image to its own draft — the one it already belongs to, or a new draft created from the image prompt — so standalone images can be turned into posts later.
 
 ## Polling
 

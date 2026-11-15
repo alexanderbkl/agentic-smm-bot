@@ -201,6 +201,48 @@ user's timezone (UTC by default), starting the next day.
 Jobs are kept in memory by the `cmd/webapi` process for 24 h and are only visible to their owner (`404`
 otherwise or after a restart; the drafts themselves persist).
 
+## Content plans (🗓 `/plan` wizard → web planner)
+
+The web counterpart of the bot's `/plan` wizard: a small, in-memory planner that lays out
+scheduled slots, generates one text variation per slot in LLM batches of three, lets the user edit
+captions/formats/keep state and attach media, then saves every kept slot as a scheduled post draft
+(optionally generating its image/video first). Plans live only in the `cmd/webapi` process (like
+bulk plan jobs) and are lost on restart; saved drafts persist.
+
+`POST /api/v1/content-plans` —
+`{ client_id, days, posts_per_day, kind?, theme?, master_plan?, language?, model? }` →
+`201 Created` with a `ContentPlan` and a `Location: /api/v1/content-plans/{id}` header.
+`days` is 7, 14 or 30; `posts_per_day` is 1, 2 or 3; `kind` is `text` (default `image`) or `video`
+and seeds every slot. Slots start the day after creation and use the client's timezone
+(`users.timezone`, UTC by default): one post at 12:00, two at 09:00/18:00, three at 09:00/13:00/19:00.
+`theme` (≤ 500 chars) and `master_plan` (≤ 2000 chars, optional campaign description) are appended
+to each generation topic; `model` picks the LLM.
+
+`ContentPlan = { id, client_id, client_name?, days, posts_per_day, kind, theme?, master_plan?, language, model?, status: "draft" | "saving" | "saved", busy, slots: ContentPlanSlot[], saved, failed, created_at, updated_at }`
+and
+
+`ContentPlanSlot = { index, scheduled_at, kind, generated, keep, caption, caption_instagram?, caption_tiktok?, caption_linkedin?, hashtags, image_prompt?, cost_usd?, post_draft_id?, image_id?, video_id?, error?, media_ready, uploaded_media, uploaded_image, uploaded_video }`.
+
+- `GET /api/v1/content-plans` → `{ plans: ContentPlan[] }` (newest first, current user only).
+- `GET /api/v1/content-plans/{id}` — poll while `busy` is true (`404` if unknown/after a restart).
+- `PATCH /api/v1/content-plans/{id}/slots/{index}` — `{ caption?, kind?, keep? }`. A hand-written
+  `caption` clears the platform variants (so publishing falls back to it everywhere) and marks the
+  slot generated+kept. `kind` re-runs the same validation as creation.
+- `POST /api/v1/content-plans/{id}/generate` — `{ slot_indexes?: number[] }` (omitted = every
+  ungenerated slot). Synchronously fills slots with LLM variations in groups of three; each group
+  checks credit first (`402`), so a long plan can be generated incrementally by polling `busy`.
+- `POST /api/v1/content-plans/{id}/slots/{index}/media` — attach the slot's own media, exactly like
+  `POST /posts/{id}/media` (multipart `file`, or JSON `{ file_base64 }`; image or video, ≤ 50 MB).
+  Uploaded media is used as-is on save instead of generating anything; it also flips a `text` slot to
+  `image` (or the slot to `video`). The response is the updated `ContentPlan`.
+- `POST /api/v1/content-plans/{id}/save` — `{ with_media? }` (default `true`) creates a post draft
+  for every generated, kept slot scheduled in the future, attaches media, and schedules it (creating
+  the `publish_post` job when the queue is configured). `with_media: true` generates an image (and,
+  for `video` slots, an image-to-video clip) for slots without uploaded media; each media generation
+  checks credit and a failure only fails that slot. → `200 { plan, saved, failed }`; per-slot
+  problems are reported in `slots[].error`. `422` if scheduling is not configured (no job queue);
+  `404` for unknown plans; `400` while a save is already running.
+
 ## Post drafts (📄 View Posts)
 
 | Method | Path                         | Body                                                                 |
@@ -208,10 +250,13 @@ otherwise or after a restart; the drafts themselves persist).
 | GET    | `/api/v1/posts?client_id=`   | `{ "posts": PostDraft[] }`                                            |
 | POST   | `/api/v1/posts`               | `{ client_id, session_id?, variation_index, caption, caption_instagram?, caption_tiktok?, caption_linkedin?, hashtags, image_prompt }` |
 | GET    | `/api/v1/posts/{id}`          | —                                                                      |
+| PUT    | `/api/v1/posts/{id}`          | `{ caption, caption_instagram?, caption_tiktok?, caption_linkedin?, hashtags? }` → updated `PostDraft` |
 | DELETE | `/api/v1/posts/{id}`          | `204`                                                                  |
 | POST   | `/api/v1/posts/{id}/publish`  | `{ "platform": "instagram" \| "tiktok" \| "linkedin" }` → `{ "media_id": string }`   |
 | POST   | `/api/v1/posts/{id}/schedule` | `{ "scheduled_at": ISO8601 }` → `204`                                  |
 | POST   | `/api/v1/posts/{id}/media`    | upload your own image/video (see below) → `201`                         |
+| POST   | `/api/v1/posts/{id}/media/regenerate` | `{ model? }` → `202` with a `GeneratedImage`                    |
+| POST   | `/api/v1/posts/{id}/text/rewrite` | `{ instructions, model? }` → updated `PostDraft`                 |
 
 Publish/schedule error states (identical for JWT and API-token callers):
 
@@ -235,12 +280,30 @@ as videos (`400` otherwise; `413` above 50 MB). The media is attached to the dra
 Post drafts include `caption_instagram`, `caption_tiktok` and `caption_linkedin`. Publishing (immediate or scheduled) picks
 the caption for the target platform and falls back to the generic `caption` when it is empty.
 
+### Editing a saved draft (✏️ → web post editor)
+
+- `PUT /api/v1/posts/{id}` overwrites the draft's captions and hashtags (the bot's "write my own
+  text" action). At least one of `caption`/`caption_instagram`/`caption_tiktok`/`caption_linkedin`
+  must be non-empty (`400`). Returns the updated draft. Published drafts are immutable (`409`).
+- `POST /api/v1/posts/{id}/text/rewrite` applies free-text `instructions` with the client's LLM
+  (`LLMProvider.ModifyPostIdea`, the bot's "✏️ Rewrite with AI"), records the text usage and returns
+  the updated draft. `model` overrides the draft's original text provider; the markup-applied cost is
+  checked first (`402`). Blank instructions → `400`; published → `409`.
+- `POST /api/v1/posts/{id}/media/regenerate` starts a fresh image generation from the draft's
+  `image_prompt` (falling back to its caption), replacing the draft's current image and video assets
+  once it succeeds → `202 Accepted` with a `GeneratedImage` in `status: "generating"`; poll
+  `GET /api/v1/images/{id}` until `"saved"`. `model` selects an image provider; `402` when the
+  balance is short; `409` when the draft is published.
+
 ## Images (🎨 Generate Image)
 
-`POST /api/v1/images` — `{ client_id, prompt, variation_index, language }` → `202 Accepted` with a
+`POST /api/v1/images` — `{ client_id, prompt, variation_index, language, model?, standalone? }` → `202 Accepted` with a
 `GeneratedImage` row in `status: "generating"`. Poll `GET /api/v1/images/{id}` (recommended every
 ~3s) until `status` becomes `"cached"` (ready to preview; `POST /images/{id}/keep` then moves it to `"saved"`) or `"failed"`; `url` is populated only once cached,
-pointing at the authenticated `GET /api/v1/media/images/{id}` endpoint.
+pointing at the authenticated `GET /api/v1/media/images/{id}` endpoint. With `standalone: true`
+(the bot's 🎨 standalone wizard) the image is detached from any post variation
+(`variation_index: -1`, `post_draft_id` omitted) and finishes in `"saved"` directly. Generated media
+carries its `prompt` and `variation_index`, so detached images can later be kept on their own.
 
 - `GET /api/v1/usage` → `{ total_usd, by_kind, periods: { day, week, month, total } }` where each period is
   `{ total_usd, by_kind: [{ kind: "text"|"image"|"video", count, cost_usd }] }`. Periods are UTC calendar
@@ -288,7 +351,10 @@ sending the Telegram Stars top-up options; the balance on `/credits` refreshes w
   files, or JSON `{ client_id, prompt, images_base64: string[], language?, model? }`. Images must be
   PNG/JPEG/WebP/GIF, ≤ 10 MB each (`413`). Credit is checked like `/images`; → `202 Accepted` with a
   `GeneratedImage` in `status: "generating"` — poll `GET /api/v1/images/{id}` and keep it as usual.
-- `POST /api/v1/images/{id}/keep` — `{ "post_draft_id": number }` → `204`
+- `POST /api/v1/images/{id}/keep` — `{ "post_draft_id"?: number }` → `204`. Omit it (or send `0`) to
+  attach the image to its own draft — the one it already belongs to, or a fresh draft created from the
+  image prompt for standalone media (the bot's keepImage semantics). An explicit id must belong to the
+  caller.
 - `POST /api/v1/images/{id}/discard` → `204`
 
 ## Videos (🎬 Generate Video)
@@ -296,10 +362,16 @@ sending the Telegram Stars top-up options; the balance on `/credits` refreshes w
 Same async/poll contract as images, but generation can take up to ~3 minutes (fal.ai's Wan 2.5
 queue API has no webhook), so poll less aggressively (every ~5s).
 
-- `POST /api/v1/videos` — `{ image_id, language }` → `202 Accepted`
+- `POST /api/v1/videos` — `{ image_id, language }` for image-to-video, or
+  `{ client_id, prompt?, negative_prompt?, duration_seconds?, model?, standalone?, source_base64?,
+  source_type? }` to start from an uploaded source. `multipart/form-data` accepts the same fields plus
+  a `source` (or `file`) image/video; videos are reduced to their last frame (ffmpeg). `source_type`
+  is `image` (default) or `video`. Standalone videos are detached from post variations
+  (`variation_index: -1`) and finish in `"cached"` like regular clips. → `202 Accepted`
 - `GET /api/v1/videos?client_id=` → `{ "videos": GeneratedVideo[] }`
 - `GET /api/v1/videos/{id}` — poll until `status` is `"completed"`/`"failed"`
-- `POST /api/v1/videos/{id}/keep` — `{ "post_draft_id": number }` → `204`
+- `POST /api/v1/videos/{id}/keep` — `{ "post_draft_id"?: number }` → `204`; omit it (or send `0`) to
+  attach to the video's own draft or create one from its prompt (bot keepVideo semantics)
 - `POST /api/v1/videos/{id}/discard` → `204`
 
 ## Authenticated media streaming
@@ -321,11 +393,12 @@ credentials/media), `501` (feature not configured on the server), `500` (unexpec
 
 Everything the Telegram bot can do (see [`ENDPOINTS.md`](./ENDPOINTS.md)) is reachable over REST with
 an API token: clients and social connections, post ideas / modify / ⚡ newsjack / 🔥 roast / 🗓 bulk
-plan, drafts, image generation + photo edits, video generation, own-media uploads, keep/discard,
-publishing and scheduling, usage/pricing/referral and settings. Telegram-only flows are payments
-(Telegram Stars, see *Buying credits*) and the `/weblogin` login link itself. Items listed only in
-`ROADMAP.md` (reels, stories, competitors, analytics) are not implemented in the bot yet and therefore
-have no REST routes.
+plan and the interactive content planner, drafts (including text edits, AI rewrites and media
+regeneration), image generation + photo edits, standalone images, video generation (image-to-video
+or from an uploaded image/video), own-media uploads, keep/discard, publishing and scheduling,
+usage/pricing/referral and settings. Telegram-only flows are payments (Telegram Stars, see *Buying
+credits*) and the `/weblogin` login link itself. Items listed only in `ROADMAP.md` (reels, stories,
+competitors, analytics) are not implemented in the bot yet and therefore have no REST routes.
 
 ## Web UI crawling (robots.txt & sitemap.xml)
 

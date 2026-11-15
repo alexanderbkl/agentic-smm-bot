@@ -284,20 +284,27 @@ type generateImageRequest struct {
 	Prompt         string `json:"prompt"`
 	VariationIndex int    `json:"variation_index"`
 	Language       string `json:"language"`
-	Model          string `json:"model,omitempty"`
-	Provider       string `json:"provider,omitempty"`
+	// Standalone starts a detached generation (no post variation) that is
+	// immediately saved, mirroring the bot's standalone image wizard.
+	Standalone bool   `json:"standalone,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Provider   string `json:"provider,omitempty"`
 }
 
 type mediaDTO struct {
-	ID          int64     `json:"id"`
-	ClientID    int64     `json:"client_id"`
-	PostDraftID *int64    `json:"post_draft_id,omitempty"`
-	ImageID     *int64    `json:"image_id,omitempty"`
-	Provider    string    `json:"provider,omitempty"`
-	Status      string    `json:"status"`
-	URL         *string   `json:"url"`
-	CostUSD     *float64  `json:"cost_usd,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          int64  `json:"id"`
+	ClientID    int64  `json:"client_id"`
+	PostDraftID *int64 `json:"post_draft_id,omitempty"`
+	ImageID     *int64 `json:"image_id,omitempty"`
+	Provider    string `json:"provider,omitempty"`
+	Prompt      string `json:"prompt,omitempty"`
+	// VariationIndex is the wizard variation (0-2), or -1 for detached
+	// standalone media.
+	VariationIndex int       `json:"variation_index"`
+	Status         string    `json:"status"`
+	URL            *string   `json:"url"`
+	CostUSD        *float64  `json:"cost_usd,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 type imageListResponse struct {
@@ -309,16 +316,53 @@ type videoListResponse struct {
 }
 
 type generateVideoRequest struct {
-	ImageID  int64  `json:"image_id"`
-	Language string `json:"language"`
-	Model    string `json:"model,omitempty"`
-	Provider string `json:"provider,omitempty"`
+	// ImageID starts image-to-video from an existing generated image.
+	ImageID int64 `json:"image_id"`
+	// ClientID is required when ImageID is 0 (uploaded source media).
+	ClientID int64  `json:"client_id,omitempty"`
+	Prompt   string `json:"prompt,omitempty"`
+	// NegativePrompt describes motion to avoid.
+	NegativePrompt string `json:"negative_prompt,omitempty"`
+	Language       string `json:"language"`
+	Model          string `json:"model,omitempty"`
+	Provider       string `json:"provider,omitempty"`
 	// DurationSeconds is the video length (5-30, steps of 5); 0 = 5s.
 	DurationSeconds int `json:"duration_seconds,omitempty"`
+	// Standalone marks a detached generation (no post variation).
+	Standalone bool `json:"standalone,omitempty"`
+	// SourceBase64 is an uploaded image or video used as the first frame
+	// when ImageID is 0. SourceType is "image" (default) or "video".
+	SourceBase64 string `json:"source_base64,omitempty"`
+	SourceType   string `json:"source_type,omitempty"`
 }
 
+// keepRequest attaches media to a post draft. Omit post_draft_id (or send 0)
+// to create a new draft for standalone media, mirroring the bot.
 type keepRequest struct {
-	PostDraftID int64 `json:"post_draft_id"`
+	PostDraftID int64 `json:"post_draft_id,omitempty"`
+}
+
+// updateDraftTextRequest is the body of PUT /posts/{id}.
+type updateDraftTextRequest struct {
+	Caption          string   `json:"caption"`
+	CaptionInstagram string   `json:"caption_instagram,omitempty"`
+	CaptionTikTok    string   `json:"caption_tiktok,omitempty"`
+	CaptionLinkedIn  string   `json:"caption_linkedin,omitempty"`
+	Hashtags         []string `json:"hashtags,omitempty"`
+}
+
+// rewriteDraftTextRequest is the body of POST /posts/{id}/text/rewrite.
+type rewriteDraftTextRequest struct {
+	Instructions string `json:"instructions"`
+	Language     string `json:"language,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Provider     string `json:"provider,omitempty"`
+}
+
+// regenerateMediaRequest is the body of POST /posts/{id}/media/regenerate.
+type regenerateMediaRequest struct {
+	Model    string `json:"model,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // splitHashtags splits a space-separated hashtags string (as stored by

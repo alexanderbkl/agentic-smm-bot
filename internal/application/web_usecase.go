@@ -630,9 +630,17 @@ func defaultImageProvider(providers map[string]ports.ImageProvider) ports.ImageP
 // GetImage, mirroring how fal.ai's Wan 2.5 video generation is polled
 // below (image generation is normally fast, but the same async contract
 // keeps the web API's media endpoints consistent).
-func (w *WebUseCase) GenerateImage(ctx context.Context, userID, clientID int64, prompt string, variationIndex int, lang string, model string) (*domain.GeneratedImage, error) {
+func (w *WebUseCase) GenerateImage(ctx context.Context, userID, clientID int64, prompt string, variationIndex int, lang string, model string, standalone bool) (*domain.GeneratedImage, error) {
 	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
 		return nil, err
+	}
+	if standalone {
+		if strings.TrimSpace(prompt) == "" {
+			return nil, fmt.Errorf("%w: prompt is required", ErrInvalidInput)
+		}
+		// Mirrors the bot's standalone image wizard: detached from any post
+		// draft, marked saved once generation succeeds.
+		variationIndex = imageVariationIndexStandalone
 	}
 	provider := defaultImageProvider(w.imageProviders)
 	if name := strings.ToLower(strings.TrimSpace(model)); name != "" {
@@ -663,12 +671,16 @@ func (w *WebUseCase) GenerateImage(ctx context.Context, userID, clientID int64, 
 		return nil, fmt.Errorf("create generated image: %w", err)
 	}
 
-	go w.generateImageAsync(context.WithoutCancel(ctx), record.ID, provider, prompt, lang)
+	finalStatus := domain.ImageStatusCached
+	if standalone {
+		finalStatus = domain.ImageStatusSaved
+	}
+	go w.generateImageAsync(context.WithoutCancel(ctx), record.ID, provider, prompt, lang, finalStatus)
 
 	return record, nil
 }
 
-func (w *WebUseCase) generateImageAsync(ctx context.Context, imageID int64, provider ports.ImageProvider, prompt, lang string) {
+func (w *WebUseCase) generateImageAsync(ctx context.Context, imageID int64, provider ports.ImageProvider, prompt, lang, finalStatus string) {
 	asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{Prompt: prompt, Lang: lang})
 	if err != nil {
 		_ = w.generatedImages.UpdateResult(ctx, imageID, "", nil, domain.ImageStatusFailed)
@@ -681,7 +693,7 @@ func (w *WebUseCase) generateImageAsync(ctx context.Context, imageID int64, prov
 		return
 	}
 
-	_ = w.generatedImages.UpdateResult(ctx, imageID, absPath, asset.CostUSD, domain.ImageStatusCached)
+	_ = w.generatedImages.UpdateResult(ctx, imageID, absPath, asset.CostUSD, finalStatus)
 }
 
 func (w *WebUseCase) ListImages(ctx context.Context, userID, clientID int64) ([]domain.GeneratedImage, error) {
@@ -706,14 +718,26 @@ func (w *WebUseCase) GetImage(ctx context.Context, userID, imageID int64) (*doma
 	return w.loadOwnedImage(ctx, userID, imageID)
 }
 
-// KeepImage attaches a generated image to an already-saved post draft
-// (the web UI's 💾 Keep action), mirroring GeneratedImageRepository's
-// AttachToPostDraft semantics used by the Telegram bot.
+// KeepImage attaches a generated image to a post draft (the web UI's 💾
+// Keep action), mirroring the Telegram bot's keepImage: when postDraftID is
+// 0 the image's own draft is used if it already has one, otherwise a new
+// draft is created from the image prompt (standalone media).
 func (w *WebUseCase) KeepImage(ctx context.Context, userID, imageID, postDraftID int64) error {
-	if _, err := w.loadOwnedImage(ctx, userID, imageID); err != nil {
+	img, err := w.loadOwnedImage(ctx, userID, imageID)
+	if err != nil {
 		return err
 	}
-	if _, err := w.loadOwnedDraft(ctx, userID, postDraftID); err != nil {
+	if postDraftID == 0 {
+		if img.PostDraftID != nil {
+			postDraftID = *img.PostDraftID
+		} else {
+			draft, err := w.createDraftFromMedia(ctx, userID, img.ClientID, img.Prompt)
+			if err != nil {
+				return err
+			}
+			postDraftID = draft.ID
+		}
+	} else if _, err := w.loadOwnedDraft(ctx, userID, postDraftID); err != nil {
 		return err
 	}
 	return w.generatedImages.AttachToPostDraft(ctx, imageID, postDraftID)
@@ -737,71 +761,152 @@ func (w *WebUseCase) DiscardImage(ctx context.Context, userID, imageID int64) er
 
 // --- Videos ----------------------------------------------------------
 
-// GenerateVideo kicks off image-to-video generation from a previously
-// generated (and still-owned) image, mirroring
-// BotUseCase.generateVideoAsync. fal.ai's Wan 2.5 queue API has no
-// webhook, so the row is created in domain.VideoStatusGenerating and the
-// VideoProvider call (which itself polls fal.ai synchronously for up to
-// ~3 minutes) runs on a background goroutine; the web UI polls GetVideo
-// until the status changes.
-func (w *WebUseCase) GenerateVideo(ctx context.Context, userID, imageID int64, lang string, model string, durationSeconds int) (*domain.GeneratedVideo, error) {
-	img, err := w.loadOwnedImage(ctx, userID, imageID)
-	if err != nil {
-		return nil, err
-	}
+// VideoGenerationInput is the request to start a video generation, shared by
+// the "generate from an existing image" flow and the standalone video
+// wizard (uploaded source image or short video whose last frame is used).
+type VideoGenerationInput struct {
+	UserID int64
+	// ImageID references an owned generated image (image-to-video).
+	ImageID int64
+	// ClientID is required when ImageID is 0 (uploaded source media).
+	ClientID        int64
+	Prompt          string
+	NegativePrompt  string
+	Language        string
+	Model           string
+	DurationSeconds int
+	// Standalone marks a detached generation (no post variation).
+	Standalone bool
+	// Source is an uploaded image or video used as the first frame when
+	// ImageID is 0.
+	Source        []byte
+	SourceIsVideo bool
+}
 
-	providerName := strings.ToLower(strings.TrimSpace(model))
+// GenerateVideo kicks off image-to-video generation, mirroring the bot's
+// standalone video wizard and image-to-video flow. fal.ai's Wan 2.5 queue
+// API has no webhook, so the row is created in
+// domain.VideoStatusGenerating and the VideoProvider call (which itself
+// polls fal.ai synchronously for up to ~3 minutes) runs on a background
+// goroutine; the web UI polls GetVideo until the status changes.
+func (w *WebUseCase) GenerateVideo(ctx context.Context, in VideoGenerationInput) (*domain.GeneratedVideo, error) {
+	providerName := strings.ToLower(strings.TrimSpace(in.Model))
 	if providerName == "" {
 		providerName = ports.VideoProviderWan25
 	}
 	provider, ok := w.videoProviders[providerName]
 	if !ok || provider == nil {
-		if strings.TrimSpace(model) != "" {
+		if strings.TrimSpace(in.Model) != "" {
 			return nil, fmt.Errorf("%w: unknown or unconfigured video model %q", ErrInvalidInput, providerName)
 		}
 		return nil, fmt.Errorf("no video provider configured")
 	}
-	duration, err := normalizeVideoDuration(durationSeconds)
+	duration, err := normalizeVideoDuration(in.DurationSeconds)
 	if err != nil {
 		return nil, err
+	}
+
+	clientID := in.ClientID
+	variationIndex := imageVariationIndexStandalone
+	var sourceImageID *int64
+	var imageURL string
+	if in.ImageID != 0 {
+		img, err := w.loadOwnedImage(ctx, in.UserID, in.ImageID)
+		if err != nil {
+			return nil, err
+		}
+		clientID = img.ClientID
+		variationIndex = img.VariationIndex
+		sourceImageID = &img.ID
+		if imageURL, err = w.resolvePublicImageURL(ctx, *img); err != nil {
+			return nil, err
+		}
+	} else {
+		if clientID == 0 {
+			return nil, fmt.Errorf("%w: client_id is required when no image_id is given", ErrInvalidInput)
+		}
+		if _, err := w.loadOwnedClient(ctx, in.UserID, clientID); err != nil {
+			return nil, err
+		}
+		if len(in.Source) == 0 {
+			return nil, fmt.Errorf("%w: image_id or a source file is required", ErrInvalidInput)
+		}
+		if w.imageStore == nil {
+			return nil, fmt.Errorf("image storage not configured")
+		}
+		if imageURL, err = w.saveVideoSourceImage(ctx, clientID, in.Source, in.SourceIsVideo); err != nil {
+			return nil, err
+		}
+	}
+	if in.Standalone {
+		variationIndex = imageVariationIndexStandalone
+	}
+	prompt := strings.TrimSpace(in.Prompt)
+	if prompt == "" {
+		prompt = ports.DefaultMotionPrompt
 	}
 
 	videoEstimate := domain.ApplyMarkup(estimateVideoCostUSD(providerName, duration), w.markups(ctx)[markupKey(domain.UsageKindVideo, providerName)])
-	if err := requireCredit(ctx, w.accounts, userID, videoEstimate); err != nil {
-		return nil, err
-	}
-
-	imageURL, err := w.resolvePublicImageURL(ctx, *img)
-	if err != nil {
+	if err := requireCredit(ctx, w.accounts, in.UserID, videoEstimate); err != nil {
 		return nil, err
 	}
 
 	record := &domain.GeneratedVideo{
-		ClientID:         img.ClientID,
-		UserID:           userID,
-		GeneratedImageID: &img.ID,
-		VariationIndex:   img.VariationIndex,
+		ClientID:         clientID,
+		UserID:           in.UserID,
+		GeneratedImageID: sourceImageID,
+		VariationIndex:   variationIndex,
 		Provider:         provider.Name(),
-		Prompt:           ports.DefaultMotionPrompt,
+		Prompt:           prompt,
 		Status:           domain.VideoStatusGenerating,
 	}
 	if err := w.generatedVideos.Create(ctx, record); err != nil {
 		return nil, fmt.Errorf("create generated video: %w", err)
 	}
 
-	go w.generateVideoAsync(context.WithoutCancel(ctx), record.ID, provider, imageURL, lang, duration)
+	req := ports.VideoGenerationRequest{
+		Prompt:          prompt,
+		NegativePrompt:  strings.TrimSpace(in.NegativePrompt),
+		ImageURL:        imageURL,
+		Lang:            in.Language,
+		DurationSeconds: duration,
+	}
+	go w.generateVideoAsync(context.WithoutCancel(ctx), record.ID, provider, req)
 
 	return record, nil
 }
 
-func (w *WebUseCase) generateVideoAsync(ctx context.Context, videoID int64, provider ports.VideoProvider, imageURL, lang string, duration int) {
-	asset, err := provider.GenerateVideo(ctx, ports.VideoGenerationRequest{
-		Prompt:   ports.DefaultMotionPrompt,
-		ImageURL: imageURL,
-		Lang:     lang,
+// saveVideoSourceImage persists an uploaded image, or the last frame of an
+// uploaded video, and returns a publicly reachable URL for the provider.
+func (w *WebUseCase) saveVideoSourceImage(ctx context.Context, clientID int64, data []byte, isVideo bool) (string, error) {
+	var (
+		path string
+		err  error
+	)
+	if isVideo {
+		frame, err := extractLastFrameFromVideo(data)
+		if err != nil {
+			return "", fmt.Errorf("%w: could not read a frame from the video", ErrInvalidInput)
+		}
+		path, err = w.imageStore.Save(frame, ".jpg")
+		if err != nil {
+			return "", fmt.Errorf("save extracted video frame: %w", err)
+		}
+	} else {
+		ext, ok := uploadImageExtensions[sniffContentType(data)]
+		if !ok {
+			return "", fmt.Errorf("%w: source must be a PNG, JPEG, WebP or GIF image, or an MP4/WebM video", ErrInvalidInput)
+		}
+		path, err = w.imageStore.Save(data, ext)
+		if err != nil {
+			return "", fmt.Errorf("save video source image: %w", err)
+		}
+	}
+	return w.resolvePublicImageURL(ctx, domain.GeneratedImage{ClientID: clientID, FilePath: path})
+}
 
-		DurationSeconds: duration,
-	})
+func (w *WebUseCase) generateVideoAsync(ctx context.Context, videoID int64, provider ports.VideoProvider, req ports.VideoGenerationRequest) {
+	asset, err := provider.GenerateVideo(ctx, req)
 	if err != nil {
 		_ = w.generatedVideos.UpdateResult(ctx, videoID, "", nil, domain.VideoStatusFailed)
 		return
@@ -838,14 +943,47 @@ func (w *WebUseCase) GetVideo(ctx context.Context, userID, videoID int64) (*doma
 	return w.loadOwnedVideo(ctx, userID, videoID)
 }
 
+// KeepVideo mirrors KeepImage for generated videos.
 func (w *WebUseCase) KeepVideo(ctx context.Context, userID, videoID, postDraftID int64) error {
-	if _, err := w.loadOwnedVideo(ctx, userID, videoID); err != nil {
+	vid, err := w.loadOwnedVideo(ctx, userID, videoID)
+	if err != nil {
 		return err
 	}
-	if _, err := w.loadOwnedDraft(ctx, userID, postDraftID); err != nil {
+	if postDraftID == 0 {
+		if vid.PostDraftID != nil {
+			postDraftID = *vid.PostDraftID
+		} else {
+			draft, err := w.createDraftFromMedia(ctx, userID, vid.ClientID, vid.Prompt)
+			if err != nil {
+				return err
+			}
+			postDraftID = draft.ID
+		}
+	} else if _, err := w.loadOwnedDraft(ctx, userID, postDraftID); err != nil {
 		return err
 	}
 	return w.generatedVideos.AttachToPostDraft(ctx, videoID, postDraftID)
+}
+
+// createDraftFromMedia creates a draft for a detached image/video, using the
+// generation prompt as both caption and image prompt (bot keepImage/keepVideo
+// semantics for standalone media).
+func (w *WebUseCase) createDraftFromMedia(ctx context.Context, userID, clientID int64, prompt string) (*domain.PostDraft, error) {
+	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
+		return nil, err
+	}
+	draft := &domain.PostDraft{
+		ClientID:    clientID,
+		UserID:      userID,
+		Variation:   0,
+		Caption:     prompt,
+		ImagePrompt: prompt,
+		Status:      domain.PostDraftStatusDraft,
+	}
+	if err := w.postDrafts.Create(ctx, draft); err != nil {
+		return nil, fmt.Errorf("create draft from media: %w", err)
+	}
+	return draft, nil
 }
 
 func (w *WebUseCase) DiscardVideo(ctx context.Context, userID, videoID int64) error {

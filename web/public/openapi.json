@@ -75,6 +75,9 @@
       "description": "Admin-only user and credit management."
     },
     {
+      "name": "AI console"
+    },
+    {
       "name": "System",
       "description": "Operational endpoints."
     }
@@ -3588,6 +3591,216 @@
           }
         }
       }
+    },
+    "/api/v1/ai/console": {
+      "get": {
+        "tags": [
+          "AI console"
+        ],
+        "operationId": "aiConsoleState",
+        "summary": "Get the server-agent conversation",
+        "description": "Returns the visible messages and any action awaiting approval. Available only to allow-listed accounts.",
+        "responses": {
+          "200": {
+            "description": "Console state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIConsoleState"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "AI console"
+        ],
+        "operationId": "aiConsoleReset",
+        "summary": "Start a new conversation",
+        "responses": {
+          "204": {
+            "description": "Reset"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/console/messages": {
+      "post": {
+        "tags": [
+          "AI console"
+        ],
+        "operationId": "aiConsoleAsk",
+        "summary": "Send a message to the server agent",
+        "description": "Read-only tools run immediately. Anything that changes the server returns a `pending` action instead, which runs only after approval.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIAskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reply",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/console/actions/{id}": {
+      "post": {
+        "tags": [
+          "AI console"
+        ],
+        "operationId": "aiConsoleDecide",
+        "summary": "Approve or reject a pending action",
+        "description": "Approving executes the exact command shown in the pending prompt. A repeated decision is a no-op.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Action ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIDecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reply",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/role": {
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "operationId": "adminSetRole",
+        "summary": "Promote a user to admin or demote them (admin)",
+        "description": "Refused when it would remove your own admin role, or when the target is the last remaining admin.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "User ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRoleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Updated"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6084,6 +6297,132 @@
         },
         "required": [
           "credit_usd"
+        ]
+      },
+      "SetRoleRequest": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "New role",
+            "enum": [
+              "user",
+              "admin"
+            ]
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "AIAskRequest": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "What you want the agent to do or check"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "AIDecisionRequest": {
+        "type": "object",
+        "properties": {
+          "approve": {
+            "type": "boolean",
+            "description": "true to run the pending action, false to reject it"
+          }
+        },
+        "required": [
+          "approve"
+        ]
+      },
+      "AIMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Message ID"
+          },
+          "role": {
+            "type": "string",
+            "description": "user or assistant",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "description": "Message text"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "content"
+        ]
+      },
+      "AIPendingAction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Action ID to pass to /ai/console/actions/{id}"
+          },
+          "tool": {
+            "type": "string",
+            "description": "Tool name"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Exactly what will run, for the human to approve"
+          }
+        },
+        "required": [
+          "id",
+          "prompt"
+        ]
+      },
+      "AIConsoleState": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model backing the agent"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AIMessage"
+            }
+          },
+          "pending": {
+            "$ref": "#/components/schemas/AIPendingAction"
+          }
+        },
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "AIReply": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Agent reply"
+          },
+          "pending": {
+            "$ref": "#/components/schemas/AIPendingAction"
+          }
+        },
+        "required": [
+          "text"
         ]
       }
     },

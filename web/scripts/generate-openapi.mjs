@@ -401,6 +401,28 @@ const schemas = {
   AdminUser: obj({ id: int(), telegram_id: int(), username: str(), first_name: str(), role: str(), credit_balance_usd: num(), spent_usd: num() }),
   AdminUserList: obj({ users: arr(ref("AdminUser")), total: int(), page: { type: "integer" }, page_size: { type: "integer" } }, ["users", "total", "page", "page_size"]),
   SetCreditRequest: obj({ credit_usd: num("New remaining credit balance in USD") }, ["credit_usd"]),
+  SetRoleRequest: obj({ role: str("New role", { enum: ["user", "admin"] }) }, ["role"]),
+  AIAskRequest: obj({ text: str("What you want the agent to do or check") }, ["text"]),
+  AIDecisionRequest: obj({ approve: bool("true to run the pending action, false to reject it") }, ["approve"]),
+  AIMessage: obj({
+    id: int("Message ID"),
+    role: str("user or assistant", { enum: ["user", "assistant"] }),
+    content: str("Message text"),
+  }, ["id", "role", "content"]),
+  AIPendingAction: obj({
+    id: int("Action ID to pass to /ai/console/actions/{id}"),
+    tool: str("Tool name"),
+    prompt: str("Exactly what will run, for the human to approve"),
+  }, ["id", "prompt"]),
+  AIConsoleState: obj({
+    model: str("Model backing the agent"),
+    messages: arr(ref("AIMessage")),
+    pending: ref("AIPendingAction"),
+  }, ["model", "messages"]),
+  AIReply: obj({
+    text: str("Agent reply"),
+    pending: ref("AIPendingAction"),
+  }, ["text"]),
 };
 
 const errorResponse = (description) => ({ description, ...json(ref("Error")) });
@@ -418,7 +440,7 @@ const responses = {
   InternalError: errorResponse("Unexpected server error."),
 };
 
-const T = { auth: "Authentication", tokens: "API tokens", clients: "Clients", content: "Content engine", posts: "Post drafts", images: "Images", videos: "Videos", videoStudio: "Video Studio", media: "Media streaming", account: "Account", admin: "Admin", system: "System" };
+const T = { auth: "Authentication", tokens: "API tokens", clients: "Clients", content: "Content engine", posts: "Post drafts", images: "Images", videos: "Videos", videoStudio: "Video Studio", media: "Media streaming", account: "Account", admin: "Admin", ai: "AI console", system: "System" };
 
 const TAG_DESCRIPTIONS = {
   [T.auth]: "Web session login via the Telegram bot's one-time link.",
@@ -795,6 +817,27 @@ const paths = {
     put: op(T.admin, "adminSetCredit", "Set a user's remaining credit (admin)", undefined, { 204: ok("Updated"), 400: res("BadRequest"), 403: res("Forbidden"), 404: res("NotFound"), ...COMMON }, {
       parameters: [idParam("User ID")],
       requestBody: body(ref("SetCreditRequest")),
+    }),
+  },
+  "/api/v1/ai/console": {
+    get: op(T.ai, "aiConsoleState", "Get the server-agent conversation", "Returns the visible messages and any action awaiting approval. Available only to allow-listed accounts.", { 200: ok("Console state", ref("AIConsoleState")), 403: res("Forbidden"), ...COMMON }),
+    delete: op(T.ai, "aiConsoleReset", "Start a new conversation", undefined, { 204: ok("Reset"), 403: res("Forbidden"), ...COMMON }),
+  },
+  "/api/v1/ai/console/messages": {
+    post: op(T.ai, "aiConsoleAsk", "Send a message to the server agent", "Read-only tools run immediately. Anything that changes the server returns a `pending` action instead, which runs only after approval.", { 200: ok("Reply", ref("AIReply")), 400: res("BadRequest"), 403: res("Forbidden"), ...COMMON }, {
+      requestBody: body(ref("AIAskRequest")),
+    }),
+  },
+  "/api/v1/ai/console/actions/{id}": {
+    post: op(T.ai, "aiConsoleDecide", "Approve or reject a pending action", "Approving executes the exact command shown in the pending prompt. A repeated decision is a no-op.", { 200: ok("Reply", ref("AIReply")), 400: res("BadRequest"), 403: res("Forbidden"), 404: res("NotFound"), ...COMMON }, {
+      parameters: [idParam("Action ID")],
+      requestBody: body(ref("AIDecisionRequest")),
+    }),
+  },
+  "/api/v1/admin/users/{id}/role": {
+    put: op(T.admin, "adminSetRole", "Promote a user to admin or demote them (admin)", "Refused when it would remove your own admin role, or when the target is the last remaining admin.", { 204: ok("Updated"), 400: res("BadRequest"), 403: res("Forbidden"), 404: res("NotFound"), 409: res("Conflict"), ...COMMON }, {
+      parameters: [idParam("User ID")],
+      requestBody: body(ref("SetRoleRequest")),
     }),
   },
 };

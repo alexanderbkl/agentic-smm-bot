@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -120,6 +121,14 @@ func (u *BotUseCase) handleAdminCallback(ctx context.Context, chatID int64, tgUs
 		if convErr != nil {
 			return nil
 		}
+		st.awaiting, st.targetID = "", id
+		u.setAdminSession(chatID, st)
+		return u.sendAdminUserDetail(ctx, chatID, st, id)
+	case "credit":
+		id, convErr := strconv.ParseInt(arg, 10, 64)
+		if convErr != nil {
+			return nil
+		}
 		acct, err := u.accounts.Get(ctx, id)
 		if err != nil {
 			return err
@@ -127,8 +136,82 @@ func (u *BotUseCase) handleAdminCallback(ctx context.Context, chatID int64, tgUs
 		st.awaiting, st.targetID = "credit", id
 		u.setAdminSession(chatID, st)
 		return u.tg.SendMessage(chatID, i18n.T(st.lang, "admin.credit_prompt", id, formatCostUSD(acct.CreditBalanceUSD)))
+	case "role":
+		return u.handleAdminRole(ctx, chatID, st, arg)
 	}
 	return nil
+}
+
+// sendAdminUserDetail shows one user with the actions available on them.
+// Role changes live here rather than in the list so promoting someone is
+// always a deliberate second tap.
+func (u *BotUseCase) sendAdminUserDetail(ctx context.Context, chatID int64, st *adminState, targetID int64) error {
+	acct, err := u.accounts.Get(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	rows := [][]ports.InlineButton{
+		{{Text: i18n.T(st.lang, "admin.set_credit"), CallbackData: fmt.Sprintf("%s:credit:%d", cbAdmin, targetID)}},
+	}
+	if acct.Role == domain.RoleAdmin {
+		rows = append(rows, []ports.InlineButton{{
+			Text:         i18n.T(st.lang, "admin.demote"),
+			CallbackData: fmt.Sprintf("%s:role:%d:user", cbAdmin, targetID),
+		}})
+	} else {
+		rows = append(rows, []ports.InlineButton{{
+			Text:         i18n.T(st.lang, "admin.promote"),
+			CallbackData: fmt.Sprintf("%s:role:%d:admin", cbAdmin, targetID),
+		}})
+	}
+	rows = append(rows, []ports.InlineButton{{
+		Text:         i18n.T(st.lang, "admin.back_to_users"),
+		CallbackData: fmt.Sprintf("%s:list:0", cbAdmin),
+	}})
+
+	roleLabel := i18n.T(st.lang, "admin.role_user")
+	if acct.Role == domain.RoleAdmin {
+		roleLabel = i18n.T(st.lang, "admin.role_admin")
+	}
+	return u.tg.SendMessageWithInlineKeyboard(
+		chatID,
+		i18n.T(st.lang, "admin.user_detail", targetID, roleLabel, formatCostUSD(acct.CreditBalanceUSD)),
+		rows,
+	)
+}
+
+// handleAdminRole applies a promote/demote request. Payload is "<id>:<role>".
+func (u *BotUseCase) handleAdminRole(ctx context.Context, chatID int64, st *adminState, arg string) error {
+	idRaw, role, ok := strings.Cut(arg, ":")
+	if !ok {
+		return nil
+	}
+	targetID, convErr := strconv.ParseInt(idRaw, 10, 64)
+	if convErr != nil {
+		return nil
+	}
+	change, err := changeRole(ctx, u.accounts, st.actorUserID, targetID, role)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrSelfDemotion):
+			return u.tg.SendMessage(chatID, i18n.T(st.lang, "admin.role_self_demote"))
+		case errors.Is(err, ErrLastAdmin):
+			return u.tg.SendMessage(chatID, i18n.T(st.lang, "admin.role_last_admin"))
+		default:
+			return err
+		}
+	}
+	if change.From != change.To {
+		logRoleChange(change, st.actorTGID, 0)
+		key := "admin.role_demoted"
+		if change.To == domain.RoleAdmin {
+			key = "admin.role_promoted"
+		}
+		if err := u.tg.SendMessage(chatID, i18n.T(st.lang, key, targetID)); err != nil {
+			return err
+		}
+	}
+	return u.sendAdminUserDetail(ctx, chatID, st, targetID)
 }
 
 // handleAdminWizardText consumes the free-text steps of the admin session

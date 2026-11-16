@@ -31,6 +31,7 @@ export const ru: Dict = {
   "nav.usage": "Расходы",
   "nav.settings": "Настройки",
   "nav.admin": "Админ",
+  "nav.console": "Агент сервера",
 
   "sidebar.title": "Контент-консоль",
   "sidebar.user": "Пользователь {id}",

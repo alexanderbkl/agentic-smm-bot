@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { BarChart3, ChevronUp, Coins, GraduationCap, LogOut, Monitor, MoonStar, MoreHorizontal, Settings, Shield, SunMedium } from "lucide-react";
+import { BarChart3, Bot, ChevronUp, Coins, GraduationCap, LogOut, Monitor, MoonStar, MoreHorizontal, Settings, Shield, SunMedium } from "lucide-react";
 import { useT } from "@/contexts/i18n-context";
 import { useTheme } from "@/contexts/theme-context";
 import type { TranslationKey } from "@/lib/i18n";
@@ -20,12 +20,14 @@ const itemClass =
 
 type SidebarMoreMenuProps = {
   isAdmin: boolean;
+  /** Console access is a separate permission from admin. */
+  aiConsole: boolean;
   pathname: string | null;
   userLabel: string;
   onLogout: () => void;
 };
 
-export function SidebarMoreMenu({ isAdmin, pathname, userLabel, onLogout }: SidebarMoreMenuProps) {
+export function SidebarMoreMenu({ isAdmin, aiConsole, pathname, userLabel, onLogout }: SidebarMoreMenuProps) {
   const t = useT();
   const { preference, setPreference } = useTheme();
   const [open, setOpen] = useState(false);
@@ -85,6 +87,7 @@ export function SidebarMoreMenu({ isAdmin, pathname, userLabel, onLogout }: Side
     { href: "/credits", label: t("credits.buy"), icon: Coins },
     { href: "/usage", label: t("nav.usage"), icon: BarChart3 },
     { href: "/settings", label: t("nav.settings"), icon: Settings },
+    ...(aiConsole ? [{ href: "/console", label: t("nav.console"), icon: Bot }] : []),
     ...(isAdmin ? [{ href: "/admin", label: t("nav.admin"), icon: Shield }] : []),
   ];
 

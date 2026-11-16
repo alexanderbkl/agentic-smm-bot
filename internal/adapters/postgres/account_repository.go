@@ -113,6 +113,35 @@ func (r *AccountRepository) ListUsers(ctx context.Context, query string, limit, 
 	return out, total, nil
 }
 
+// SetRole stores the user's role. Only domain.RoleUser and domain.RoleAdmin
+// are accepted so a stray value can never widen access.
+func (r *AccountRepository) SetRole(ctx context.Context, userID int64, role string) error {
+	if role != domain.RoleUser && role != domain.RoleAdmin {
+		return fmt.Errorf("invalid role %q", role)
+	}
+	result := r.db.WithContext(ctx).Exec(
+		`UPDATE users SET role = ?, updated_at = now() WHERE id = ? AND deleted_at IS NULL`, role, userID)
+	if result.Error != nil {
+		return fmt.Errorf("set role: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrUserNotFound
+	}
+	return nil
+}
+
+// CountAdmins counts active admins, used to refuse demoting the last one.
+func (r *AccountRepository) CountAdmins(ctx context.Context) (int, error) {
+	var count int64
+	err := r.db.WithContext(ctx).Raw(
+		`SELECT count(*) FROM users WHERE role = ? AND deleted_at IS NULL`, domain.RoleAdmin,
+	).Scan(&count).Error
+	if err != nil {
+		return 0, fmt.Errorf("count admins: %w", err)
+	}
+	return int(count), nil
+}
+
 func (r *AccountRepository) SetCreditBalance(ctx context.Context, userID int64, balanceUSD float64) error {
 	res := r.db.WithContext(ctx).Exec(
 		`UPDATE users SET credit_balance_usd = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL`, balanceUSD, userID)

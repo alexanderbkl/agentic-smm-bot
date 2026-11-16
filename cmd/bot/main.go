@@ -11,6 +11,7 @@ import (
 	"time"
 	_ "time/tzdata" // embed zone data so timezones resolve on minimal hosts
 
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/aiagent"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/jobs"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/linkedinoauth"
@@ -173,6 +174,23 @@ func main() {
 		log.Printf("web login links will use base URL %q", cfg.WebUIBaseURL)
 	}
 	useCase.SetVideoStudio(videoStudio)
+
+	// AI console: a chat with an agent that can inspect and operate this
+	// server. Read-only tools run immediately; anything mutating is parked
+	// until the owner taps Approve. The allowlist is separate from the admin
+	// role: admin means "manage users and credit", not "run commands".
+	aiTools := aiagent.NewRegistry(aiagent.Config{
+		RepoRoot:      "/usr/agentic-smm-bot",
+		ServicePrefix: "smm-",
+	})
+	aiConsole := application.NewAIConsole(postgres.NewAIConsoleRepository(db), aiagent.NewClient(), aiTools)
+	if len(cfg.AIConsoleTelegramIDs) > 0 {
+		aiConsole.SetAllowlist(cfg.AIConsoleTelegramIDs)
+	} else {
+		aiConsole.SetAllowlist(cfg.AdminTelegramIDs)
+	}
+	useCase.SetAIConsole(aiConsole)
+	log.Printf("ai console: enabled=%t allowlist=%d model=%s", aiConsole.Enabled(), len(cfg.AIConsoleTelegramIDs), aiConsole.Model())
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetLinkPreviewer(linkpreview.New())
 	useCase.SetTikTokOAuth(tiktokOAuth)
@@ -353,6 +371,14 @@ func main() {
 			if err := useCase.HandleVideoStudioButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle video studio failed: %v", err)
 			}
+		case strings.EqualFold(text, "/ai"), application.MatchesMenuButton(text, application.MenuKeyAIConsole):
+			if from == nil {
+				log.Printf("handle ai console failed: missing sender info")
+				continue
+			}
+			if err := useCase.HandleAIConsoleButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle ai console failed: %v", err)
+			}
 		case strings.EqualFold(text, "/create_post"), application.MatchesMenuButton(text, application.MenuKeyCreatePost):
 			if from == nil {
 				log.Printf("handle create post failed: missing sender info")
@@ -363,6 +389,18 @@ func main() {
 				log.Printf("handle create post failed: %v", err)
 			}
 		default:
+			// A chat in console mode sends its plain text to the agent.
+			if from != nil {
+				handled, err := useCase.HandleAIConsoleText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text)
+				if err != nil {
+					log.Printf("handle ai console text failed: %v", err)
+					continue
+				}
+				if handled {
+					continue
+				}
+			}
+
 			if from != nil {
 				handled, err := useCase.HandleVideoStudioText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text)
 				if err != nil {
@@ -410,6 +448,15 @@ func handleCallbackQuery(useCase *application.BotUseCase, cb *tgbotapi.CallbackQ
 		MessageID:    cb.Message.MessageID,
 		TelegramUser: toTelegramUser(cb.From),
 		Data:         cb.Data,
+	}
+
+	// Console callbacks are handled before the client-menu router, which
+	// would otherwise ignore them.
+	if strings.HasPrefix(cb.Data, "ai:") {
+		if err := useCase.HandleAIConsoleCallback(context.Background(), cb.Message.Chat.ID, toTelegramUser(cb.From), cb.Data); err != nil {
+			log.Printf("handle ai console callback failed: %v", err)
+		}
+		return
 	}
 
 	if err := useCase.HandleCallbackQuery(context.Background(), callback); err != nil {

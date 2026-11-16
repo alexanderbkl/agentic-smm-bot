@@ -70,6 +70,9 @@ type WebUseCase struct {
 	contactTelegram string
 
 	webCreativeState
+
+	// aiConsole is optional: nil hides the console from the web UI.
+	aiConsole *AIConsole
 }
 
 func NewWebUseCase(
@@ -1111,8 +1114,11 @@ func (w *WebUseCase) GetUsage(ctx context.Context, userID int64) (*domain.UsageR
 
 // Profile is the authenticated user's identity, role and remaining credit.
 type Profile struct {
-	User             *domain.User
-	IsAdmin          bool
+	User    *domain.User
+	IsAdmin bool
+	// AIConsole reports whether this user may use the AI console. It is a
+	// separate permission from IsAdmin on purpose.
+	AIConsole        bool
 	CreditBalanceUSD float64
 	// Timezone is the user's IANA timezone ("UTC" when unset).
 	Timezone string
@@ -1139,6 +1145,7 @@ func (w *WebUseCase) GetProfile(ctx context.Context, userID int64) (*Profile, er
 		}
 		p.CreditBalanceUSD = acct.CreditBalanceUSD
 		p.IsAdmin = isAdmin(w.adminIDs, user.TelegramID, acct.Role)
+		p.AIConsole = w.aiConsole != nil && w.aiConsole.Allowed(user.TelegramID)
 		if acct.Timezone != "" {
 			p.Timezone = acct.Timezone
 		}
@@ -1181,6 +1188,22 @@ func (w *WebUseCase) AdminListUsers(ctx context.Context, adminID int64, query st
 		page = 1
 	}
 	return w.accounts.ListUsers(ctx, query, pageSize, (page-1)*pageSize)
+}
+
+// AdminSetRole promotes a user to admin or demotes them back to user. The
+// shared guards (no self-demotion, never the last admin) live in changeRole.
+func (w *WebUseCase) AdminSetRole(ctx context.Context, adminID, targetUserID int64, role string) error {
+	if err := w.requireAdmin(ctx, adminID); err != nil {
+		return err
+	}
+	change, err := changeRole(ctx, w.accounts, adminID, targetUserID, role)
+	if err != nil {
+		return err
+	}
+	if change.From != change.To {
+		logRoleChange(change, 0, 0)
+	}
+	return nil
 }
 
 // AdminSetCredit sets the target user's remaining credit to balanceUSD.

@@ -26,4 +26,9 @@ type AccountRepository interface {
 	// returns credited=false without touching the balance.
 	AddStarPayment(ctx context.Context, userID int64, chargeID string, stars int, creditUSD float64) (credited bool, err error)
 	SetCreditBalance(ctx context.Context, userID int64, balanceUSD float64) error
+	// SetRole stores the user's role (domain.RoleUser or domain.RoleAdmin).
+	SetRole(ctx context.Context, userID int64, role string) error
+	// CountAdmins returns how many active users currently have the admin
+	// role. It backs the "never remove the last admin" guard.
+	CountAdmins(ctx context.Context) (int, error)
 }

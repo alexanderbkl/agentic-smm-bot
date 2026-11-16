@@ -31,6 +31,7 @@ export const de: Dict = {
   "nav.usage": "Verbrauch",
   "nav.settings": "Einstellungen",
   "nav.admin": "Admin",
+  "nav.console": "Server-Agent",
 
   "sidebar.title": "Content-Konsole",
   "sidebar.user": "Benutzer {id}",

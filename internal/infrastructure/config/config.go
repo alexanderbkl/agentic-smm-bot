@@ -52,8 +52,11 @@ type Config struct {
 	WhisperENModel          string
 	WhisperMultiModel       string
 	WhisperThreads          string
-	VideoForgeFontsDir      string
-	VideoMaxUploadMB        int64
+	// AIConsoleTelegramIDs restricts the "Talk to AI" console. Empty falls
+	// back to AdminTelegramIDs.
+	AIConsoleTelegramIDs []int64
+	VideoForgeFontsDir   string
+	VideoMaxUploadMB     int64
 
 	InstagramAPIVersion string
 	LinkedInAPIVersion  string
@@ -171,6 +174,7 @@ func Load() Config {
 		WhisperENModel:          getenv("WHISPER_EN_MODEL", ""),
 		WhisperMultiModel:       getenv("WHISPER_MULTI_MODEL", ""),
 		WhisperThreads:          getenv("WHISPER_THREADS", ""),
+		AIConsoleTelegramIDs:    parseInt64List(getenv("AI_CONSOLE_TELEGRAM_IDS", "")),
 		VideoForgeFontsDir:      getenv("VIDEOFORGE_FONTS_DIR", "/usr/share/fonts/truetype/dejavu"),
 		VideoMaxUploadMB:        parseInt64Default(getenv("VIDEO_MAX_UPLOAD_MB", "1024"), 1024),
 

@@ -221,6 +221,7 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
         <SidebarMoreMenu
           key={pathname}
           isAdmin={Boolean(me?.is_admin)}
+          aiConsole={Boolean(me?.ai_console)}
           onLogout={handleLogout}
           pathname={pathname}
           userLabel={t("sidebar.user", { id: String(payload?.telegram_id ?? payload?.user_id ?? t("sidebar.authenticated")) })}

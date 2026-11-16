@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/aiagent"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/auth"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/httpapi"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/image"
@@ -192,6 +193,17 @@ func main() {
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret)
 	server := httpapi.NewServer(webUseCase, tokens, cfg.WebAPICORSOrigin)
 	server.SetVideoStudio(videoStudio)
+
+	// AI console, shared with the Telegram flow so the allowlist and the
+	// approval rules are identical from both clients.
+	aiTools := aiagent.NewRegistry(aiagent.Config{RepoRoot: "/usr/agentic-smm-bot", ServicePrefix: "smm-"})
+	aiConsole := application.NewAIConsole(postgres.NewAIConsoleRepository(db), aiagent.NewClient(), aiTools)
+	if len(cfg.AIConsoleTelegramIDs) > 0 {
+		aiConsole.SetAllowlist(cfg.AIConsoleTelegramIDs)
+	} else {
+		aiConsole.SetAllowlist(cfg.AdminTelegramIDs)
+	}
+	webUseCase.SetAIConsoleWeb(aiConsole)
 	server.SetTelegramLogin(cfg.TelegramBotToken)
 	server.SetAPITokens(application.NewAPITokenUseCase(postgres.NewAPITokenRepository(db), postgres.NewUserRepository(db)))
 	if cfg.StripeSecretKey != "" {

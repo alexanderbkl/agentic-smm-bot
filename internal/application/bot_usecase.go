@@ -42,6 +42,7 @@ const (
 	MenuKeyMyClients   = "menu.my_clients"
 	MenuKeyCreatePost  = "menu.create_post"
 	MenuKeyVideoStudio = "menu.video_studio"
+	MenuKeyAIConsole   = "menu.ai_console"
 	MenuKeySupport     = "menu.support"
 	MenuKeyLanguage    = "menu.language"
 	MenuKeyWebLogin    = "menu.web_login"
@@ -77,6 +78,11 @@ func (u *BotUseCase) menuButtonsFor(ctx context.Context, user *domain.User, tgUs
 	}
 	if isAdmin(u.adminIDs, tgUser.TelegramID, role) {
 		buttons = append(buttons, i18n.T(lang, MenuKeyAdmin))
+	}
+	// The console is allow-listed separately from the admin role, so only
+	// those users see the button at all.
+	if u.aiConsole != nil && u.aiConsole.Allowed(tgUser.TelegramID) {
+		buttons = append(buttons, i18n.T(lang, MenuKeyAIConsole))
 	}
 	return buttons
 }
@@ -131,6 +137,11 @@ type BotUseCase struct {
 	jobs ports.JobEnqueuer
 	// video is optional: nil disables the Video Studio menu/upload flow.
 	video *VideoStudio
+	// aiConsole is optional: nil hides the "Talk to AI" entry point.
+	aiConsole *AIConsole
+	// aiActive marks chats currently in console mode, so plain text is
+	// routed to the agent instead of the normal handlers.
+	aiActive sync.Map
 	// videoUploadAwaiting marks chats where the next video/document upload
 	// belongs to the Video Studio.
 	videoUploadAwaiting sync.Map

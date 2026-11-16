@@ -59,6 +59,7 @@ type meResponse struct {
 	Username         string  `json:"username,omitempty"`
 	FirstName        string  `json:"first_name,omitempty"`
 	IsAdmin          bool    `json:"is_admin"`
+	AIConsole        bool    `json:"ai_console"`
 	CreditBalanceUSD float64 `json:"credit_balance_usd"`
 	// Timezone is the user's IANA timezone ("UTC" when unset).
 	Timezone          string `json:"timezone"`
@@ -68,8 +69,9 @@ type meResponse struct {
 func toMeResponse(p *application.Profile) meResponse {
 	return meResponse{
 		ID: p.User.ID, TelegramID: p.User.TelegramID, Username: p.User.Username,
-		FirstName: p.User.FirstName, IsAdmin: p.IsAdmin, CreditBalanceUSD: p.CreditBalanceUSD,
-		Timezone: p.Timezone, PreferredLanguage: p.PreferredLanguage,
+		FirstName: p.User.FirstName, IsAdmin: p.IsAdmin, AIConsole: p.AIConsole,
+		CreditBalanceUSD: p.CreditBalanceUSD,
+		Timezone:         p.Timezone, PreferredLanguage: p.PreferredLanguage,
 	}
 }
 
@@ -137,6 +139,28 @@ func (s *Server) handleAdminSetCredit(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	if err := s.webUseCase.AdminSetCredit(r.Context(), userID, targetID, req.CreditUSD); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type setRoleRequest struct {
+	Role string `json:"role"`
+}
+
+func (s *Server) handleAdminSetRole(w http.ResponseWriter, r *http.Request, userID int64) {
+	targetID, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	var req setRoleRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if err := s.webUseCase.AdminSetRole(r.Context(), userID, targetID, req.Role); err != nil {
 		writeError(w, statusForOwnedResourceErr(err), err.Error())
 		return
 	}

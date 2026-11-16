@@ -161,6 +161,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/referral/redeem", s.auth(s.handleRedeemReferral))
 	mux.Handle("GET /api/v1/admin/users", s.auth(s.handleAdminListUsers))
 	mux.Handle("PUT /api/v1/admin/users/{id}/credit", s.auth(s.handleAdminSetCredit))
+	mux.Handle("PUT /api/v1/admin/users/{id}/role", s.auth(s.handleAdminSetRole))
+
+	// AI console. The allowlist is checked in the application layer; every
+	// route is authenticated first so an anonymous request learns nothing.
+	mux.Handle("GET /api/v1/ai/console", s.auth(s.handleAIConsoleState))
+	mux.Handle("POST /api/v1/ai/console/messages", s.auth(s.handleAIConsoleAsk))
+	mux.Handle("POST /api/v1/ai/console/actions/{id}", s.auth(s.handleAIConsoleDecide))
+	mux.Handle("DELETE /api/v1/ai/console", s.auth(s.handleAIConsoleReset))
 
 	mux.Handle("GET /api/v1/media/images/{id}", s.auth(s.handleMediaImage))
 	mux.Handle("GET /api/v1/media/videos/{id}", s.auth(s.handleMediaVideo))

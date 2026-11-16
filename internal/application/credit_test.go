@@ -25,6 +25,13 @@ func (fakeAccounts) SetCreditBalance(context.Context, int64, float64) error { re
 func (fakeAccounts) AddStarPayment(context.Context, int64, string, int, float64) (bool, error) {
 	return true, nil
 }
+func (fakeAccounts) SetRole(context.Context, int64, string) error { return nil }
+func (f fakeAccounts) CountAdmins(context.Context) (int, error) {
+	if f.role == domain.RoleAdmin {
+		return 1, nil
+	}
+	return 0, nil
+}
 
 func TestUsageBounds(t *testing.T) {
 	// Sunday 2026-10-11 13:55 UTC.

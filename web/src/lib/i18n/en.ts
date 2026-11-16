@@ -29,6 +29,7 @@ export const en = {
   "nav.usage": "Usage",
   "nav.settings": "Settings",
   "nav.admin": "Admin",
+  "nav.console": "Server agent",
 
   "sidebar.title": "Content Console",
   "sidebar.user": "User {id}",

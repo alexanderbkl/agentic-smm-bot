@@ -151,6 +151,8 @@ export type MeResponse = {
   username?: string;
   first_name?: string;
   is_admin: boolean;
+  /** Whether this account may use the AI console (separate from admin). */
+  ai_console?: boolean;
   credit_balance_usd: number;
   timezone?: string;
   preferred_language?: string;
@@ -472,4 +474,29 @@ export type VideoProjectListResponse = {
 
 export type VideoProjectCreateResponse = {
   project: VideoProject;
+};
+
+export type AIMessage = {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  tool_name?: string;
+  created_at?: string;
+};
+
+export type AIPendingAction = {
+  id: number;
+  tool?: string;
+  prompt: string;
+};
+
+export type AIConsoleState = {
+  model: string;
+  messages: AIMessage[];
+  pending?: AIPendingAction;
+};
+
+export type AIReply = {
+  text: string;
+  pending?: AIPendingAction;
 };

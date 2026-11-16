@@ -61,6 +61,24 @@ export default function AdminPage() {
     }
   };
 
+  const setRole = async (user: AdminUser, role: "user" | "admin") => {
+    try {
+      await apiFetch<void>(`/admin/users/${user.id}/role`, {
+        method: "PUT",
+        body: JSON.stringify({ role }),
+      });
+      notify(
+        role === "admin"
+          ? `User ${user.id} is now an admin.`
+          : `User ${user.id} is no longer an admin.`,
+        "success",
+      );
+      await load();
+    } catch (caught) {
+      notify(caught instanceof ApiError ? caught.message : "Failed to change role.", "error");
+    }
+  };
+
   if (meLoading) {
     return <p className="text-sm text-foreground/60">Loading…</p>;
   }
@@ -112,7 +130,20 @@ export default function AdminPage() {
                   {user.first_name || "—"} {user.username ? `(@${user.username})` : ""}
                   <div className="text-xs text-foreground/60">tg {user.telegram_id}</div>
                 </td>
-                <td className="px-3 py-2">{user.role}</td>
+                <td className="px-3 py-2">
+                  <span className="mr-2">{user.role}</span>
+                  {user.id === me?.id ? (
+                    <span className="text-xs text-foreground/50">(you)</span>
+                  ) : (
+                    <button
+                      className="rounded-[var(--radius-control)] border border-border px-2 py-0.5 text-xs hover:bg-background"
+                      onClick={() => void setRole(user, user.role === "admin" ? "user" : "admin")}
+                      type="button"
+                    >
+                      {user.role === "admin" ? "Remove admin" : "Make admin"}
+                    </button>
+                  )}
+                </td>
                 <td className="px-3 py-2">${user.spent_usd.toFixed(4)}</td>
                 <td className="px-3 py-2">
                   <input

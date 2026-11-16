@@ -37,6 +37,9 @@ type Server struct {
 	telegramBotToken string
 	// videoStudio, when set, enables the /api/v1/video-projects routes.
 	videoStudio *application.VideoStudio
+	// billing, when set, enables card top-ups through Stripe Checkout
+	// (POST /api/v1/billing/checkout) and the Stripe webhook.
+	billing *application.Billing
 }
 
 // NewServer constructs a Server. corsOrigin may be empty to disable CORS.
@@ -61,6 +64,11 @@ func (s *Server) SetTelegramLogin(botToken string) {
 	s.telegramBotToken = botToken
 }
 
+// SetBilling enables card top-ups through Stripe Checkout.
+func (s *Server) SetBilling(billing *application.Billing) {
+	s.billing = billing
+}
+
 // Handler returns the fully-routed http.Handler for this Server, ready to
 // be passed to http.Server.Handler (see cmd/webapi/main.go).
 func (s *Server) Handler() http.Handler {
@@ -70,6 +78,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/exchange", s.handleAuthExchange)
 	mux.HandleFunc("POST /api/v1/auth/telegram", s.handleAuthTelegram)
 	mux.HandleFunc("GET /api/v1/healthz", s.handleHealthz)
+
+	// Card billing. Checkout needs a logged-in user; the webhook cannot
+	// (Stripe has no bearer token) so it is authenticated by Stripe's HMAC
+	// signature instead, verified in application.Billing.HandleWebhook.
+	if s.billing != nil {
+		mux.Handle("POST /api/v1/billing/checkout", s.auth(s.handleCreateCheckout))
+		mux.HandleFunc("POST /api/v1/billing/webhook", s.handleStripeWebhook)
+	}
 
 	// Authenticated JSON API.
 	mux.Handle("GET /api/v1/clients", s.auth(s.handleListClients))

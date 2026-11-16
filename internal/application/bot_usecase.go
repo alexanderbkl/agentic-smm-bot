@@ -517,6 +517,11 @@ func (u *BotUseCase) getOrCreateUser(ctx context.Context, tgUser TelegramUser) (
 	return newUser, true, nil
 }
 
+// SetVideoStudio enables the Telegram Video Studio flow.
+func (u *BotUseCase) SetVideoStudio(studio *VideoStudio) {
+	u.video = studio
+}
+
 // SetLLMProviders registers the user-selectable text LLM providers used by
 // the /create_post provider-selection step.
 func (u *BotUseCase) SetLLMProviders(providers map[string]ports.LLMProvider) {

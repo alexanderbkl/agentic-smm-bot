@@ -200,6 +200,71 @@ const schemas = {
   ),
   ImageList: obj({ images: arr(ref("Media")) }, ["images"]),
   VideoList: obj({ videos: arr(ref("Media")) }, ["videos"]),
+  VideoProjectSegment: obj({ start: num("Clip-local start (seconds)"), end: num("Clip-local end (seconds)"), text: str() }, ["start", "end", "text"]),
+  VideoProjectCaption: obj({ language: str(undefined, { enum: ["en", "es", "ru", "de"] }), label: str(), srt_url: str(), vtt_url: str(), is_source: bool("True when this is the detected spoken language") }, ["language", "label", "srt_url", "vtt_url", "is_source"]),
+  VideoProjectShortRender: obj({ language: str(), label: str(), url: str() }, ["language", "label", "url"]),
+  VideoProjectShort: obj(
+    {
+      index: { type: "integer", minimum: 0 },
+      start: num("Start in the source video (seconds)"),
+      end: num("End in the source video (seconds)"),
+      duration: num(),
+      title: str(),
+      hook: str("Scroll-stopping opening line"),
+      reason: str("Why the model picked this window"),
+      score: num("Local transcript-based score"),
+      video_url: str(),
+      poster_url: str(),
+      renders: arr(ref("VideoProjectShortRender")),
+    },
+    ["index", "start", "end", "duration", "title", "hook", "reason", "score", "renders"],
+  ),
+  VideoProjectAnalysis: obj(
+    { title: str(), summary: str(), hook: str(), tags: arr(str()), topics: arr(str()), language: str() },
+    ["title", "summary", "hook", "tags", "topics", "language"],
+  ),
+  VideoProjectAssets: obj({
+    poster_url: str(),
+    contact_sheet_url: str("Grid of frames used for the AI analysis"),
+    preview_url: str("Short burned-in captioned excerpt"),
+    preview_seconds: num(),
+    subtitled_url: str("Full-length MP4 with four selectable mov_text subtitle tracks"),
+    source_url: str(),
+  }),
+  VideoProject: obj(
+    {
+      id: int(),
+      client_id: int("Omitted when the project is not attached to a client"),
+      title: str(),
+      status: str(undefined, { enum: ["uploaded", "queued", "processing", "ready", "failed"] }),
+      progress: { type: "integer", minimum: 0, maximum: 100, description: "Coarse progress used for polls" },
+      source_filename: str(),
+      source_size_bytes: int(),
+      duration_seconds: num(),
+      width: { type: "integer" },
+      height: { type: "integer" },
+      language: str("Detected spoken language (ISO 639-1)"),
+      error_message: str(),
+      created_at: time(),
+      updated_at: time(),
+      transcript: str("Full plain-text transcript (detail responses only)"),
+      segments: arr(ref("VideoProjectSegment"), "Timed segments (detail responses only)"),
+      captions: arr(ref("VideoProjectCaption")),
+      analysis: ref("VideoProjectAnalysis"),
+      shorts: arr(ref("VideoProjectShort")),
+      assets: ref("VideoProjectAssets"),
+      translation_errors: { type: "object", additionalProperties: str(), description: "Caption languages that fell back to the source text" },
+    },
+    ["id", "title", "status", "progress", "source_filename", "source_size_bytes", "duration_seconds", "width", "height", "language", "created_at", "updated_at", "captions", "analysis", "shorts", "assets"],
+  ),
+  VideoProjectList: obj({ projects: arr(ref("VideoProject")), total: int() }, ["projects", "total"]),
+  VideoProjectCreateResponse: obj({ project: ref("VideoProject") }, ["project"]),
+  VideoProjectUploadMultipart: obj(
+    { file: str("Video file (MP4, MOV, M4V, WEBM, MKV, AVI or MPEG), up to 1 GB", { format: "binary" }), client_id: { type: "integer", format: "int64", description: "Optional client to attach the project to" } },
+    ["file"],
+  ),
+  VideoProjectUpdateRequest: obj({ title: str("New title, max 140 characters") }, ["title"]),
+  VideoShortRenderRequest: obj({ language: str(undefined, { enum: ["en", "es", "ru", "de"] }) }, ["language"]),
   GenerateVideoRequest: obj(
     {
       image_id: int("Existing generated image to animate; omit when sending source media"),
@@ -352,7 +417,7 @@ const responses = {
   InternalError: errorResponse("Unexpected server error."),
 };
 
-const T = { auth: "Authentication", tokens: "API tokens", clients: "Clients", content: "Content engine", posts: "Post drafts", images: "Images", videos: "Videos", media: "Media streaming", account: "Account", admin: "Admin", system: "System" };
+const T = { auth: "Authentication", tokens: "API tokens", clients: "Clients", content: "Content engine", posts: "Post drafts", images: "Images", videos: "Videos", videoStudio: "Video Studio", media: "Media streaming", account: "Account", admin: "Admin", system: "System" };
 
 const TAG_DESCRIPTIONS = {
   [T.auth]: "Web session login via the Telegram bot's one-time link.",
@@ -362,6 +427,7 @@ const TAG_DESCRIPTIONS = {
   [T.posts]: "Saved post drafts: media uploads, publishing and scheduling.",
   [T.images]: "Asynchronous AI image generation and photo editing.",
   [T.videos]: "Asynchronous AI image-to-video generation.",
+  [T.videoStudio]: "Long-form video uploads with automatic multi-language captions and extracted vertical shorts.",
   [T.media]: "Authenticated streaming of generated/uploaded media bytes.",
   [T.account]: "Profile, settings, usage, pricing and referrals.",
   [T.admin]: "Admin-only user and credit management.",
@@ -608,6 +674,34 @@ const paths = {
   "/api/v1/videos/{id}/discard": {
     post: op(T.videos, "discardVideo", "Discard a video", undefined, { 204: ok("Discarded"), ...OWNED }, { parameters: [idParam("Video ID")] }),
   },
+  "/api/v1/video-projects": {
+    get: op(T.videoStudio, "listVideoProjects", "List your video projects", "Newest first. Poll while `status` is `queued` or `processing`.", { 200: ok("Projects", ref("VideoProjectList")), ...OWNED }, {
+      parameters: [
+        { name: "client_id", in: "query", schema: { type: "integer", format: "int64" }, description: "Optional client filter" },
+        { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 50 } },
+        { name: "offset", in: "query", schema: { type: "integer", minimum: 0 } },
+      ],
+    }),
+    post: op(T.videoStudio, "createVideoProject", "Upload a long video and start the caption/shorts pipeline", "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default). Returns 202 immediately; processing runs in a background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s.", {
+      202: ok("Upload accepted", ref("VideoProjectCreateResponse")),
+      413: res("PayloadTooLarge"),
+      501: res("NotImplemented"),
+      ...OWNED,
+    }, {
+      requestBody: { required: true, content: { "multipart/form-data": { schema: ref("VideoProjectUploadMultipart") } } },
+    }),
+  },
+  "/api/v1/video-projects/{id}": {
+    get: op(T.videoStudio, "getVideoProject", "Get/poll a video project", "Detail responses include the full transcript and timed segments.", { 200: ok("Project", ref("VideoProject")), ...OWNED }, { parameters: [idParam("Video project ID")] }),
+    patch: op(T.videoStudio, "renameVideoProject", "Rename a video project", undefined, { 200: ok("Updated project", ref("VideoProject")), ...OWNED }, { parameters: [idParam("Video project ID")], requestBody: body(ref("VideoProjectUpdateRequest")) }),
+    delete: op(T.videoStudio, "deleteVideoProject", "Delete a video project and its files", undefined, { 204: ok("Deleted"), ...OWNED }, { parameters: [idParam("Video project ID")] }),
+  },
+  "/api/v1/video-projects/{id}/shorts/{index}/renders": {
+    post: op(T.videoStudio, "renderVideoShort", "Render a short with another language's captions burned in", "Clips are rendered on first request and cached in the project; the updated project (with its `renders` list) is returned.", { 200: ok("Updated project", ref("VideoProject")), ...OWNED }, {
+      parameters: [idParam("Video project ID"), { name: "index", in: "path", required: true, description: "Zero-based short index", schema: { type: "integer", minimum: 0 } }],
+      requestBody: body(ref("VideoShortRenderRequest")),
+    }),
+  },
   "/api/v1/media/images/{id}": {
     get: op(T.media, "streamImage", "Stream image bytes", "Accepts the Authorization header (JWT or API token) or, JWT only, `?access_token=`.", {
       200: { description: "Image bytes", content: { "image/*": { schema: str(undefined, { format: "binary" }) } } },
@@ -620,6 +714,21 @@ const paths = {
       ...OWNED,
     }, { parameters: [idParam("Video ID")], security: [{ sessionJWT: [] }, { apiToken: [] }, { sessionJWTQuery: [] }] }),
   },
+  "/api/v1/media/video-projects/{id}/{kind}": {
+    get: op(T.media, "streamVideoProjectAsset", "Stream a Video Studio asset", "`kind` is one of `source`, `preview`, `subtitled`, `poster`, `contact`, `caption-srt`, `caption-vtt`, `short`, `short-poster` or `short-render`. Use `lang` for caption/render kinds, `index` for short kinds and `download=1` to force an attachment. Accepts the Authorization header (JWT or API token) or, JWT only, `?access_token=`.", {
+      200: { description: "Asset bytes", content: { "application/octet-stream": { schema: str(undefined, { format: "binary" }) } } },
+      ...OWNED,
+    }, {
+      parameters: [
+        idParam("Video project ID"),
+        { name: "kind", in: "path", required: true, schema: str(undefined, { enum: ["source", "preview", "subtitled", "poster", "contact", "caption-srt", "caption-vtt", "short", "short-poster", "short-render"] }) },
+        { name: "lang", in: "query", schema: str(undefined, { enum: ["en", "es", "ru", "de"] }), description: "Caption/render language" },
+        { name: "index", in: "query", schema: { type: "integer", minimum: 0 }, description: "Zero-based short index" },
+        { name: "download", in: "query", schema: str(undefined, { enum: ["1"] }), description: "Force `Content-Disposition: attachment`" },
+      ],
+      security: [{ sessionJWT: [] }, { apiToken: [] }, { sessionJWTQuery: [] }],
+    }),
+  },
   "/api/v1/me": {
     get: op(T.account, "getMe", "Current user", undefined, { 200: ok("User", ref("Me")), ...COMMON }),
   },
@@ -631,6 +740,31 @@ const paths = {
   },
   "/api/v1/usage": {
     get: op(T.account, "getUsage", "Spend by kind and period", undefined, { 200: ok("Usage", ref("Usage")), ...COMMON }),
+  },
+  "/api/v1/billing/checkout": {
+    post: op(
+      T.account,
+      "createCardCheckout",
+      "Start a card top-up",
+      "Creates a Stripe Checkout Session for the given amount and returns the hosted payment URL. `amount_usd` must be between 5 and 100. Credit is applied only when Stripe confirms payment through the webhook.",
+      {
+        200: ok("Hosted checkout URL", obj({ url: str("Stripe-hosted checkout URL") })),
+        400: res("BadRequest"),
+        501: res("NotImplemented"),
+        ...COMMON,
+      },
+      { requestBody: body(obj({ amount_usd: num("Amount of credit to buy, in USD", { minimum: 5, maximum: 100 }) }, ["amount_usd"])) },
+    ),
+  },
+  "/api/v1/billing/webhook": {
+    post: op(
+      T.account,
+      "stripeWebhook",
+      "Stripe webhook",
+      "Receives Stripe events. Authenticated by the `Stripe-Signature` HMAC rather than a bearer token. `checkout.session.completed` credits the buyer exactly once per session (idempotent on the session id).",
+      { 200: ok("Received", obj({ received: str() })), 400: res("BadRequest"), 501: res("NotImplemented") },
+      { security: [] },
+    ),
   },
   "/api/v1/pricing-matrix": {
     get: op(T.account, "getPricingMatrix", "Models, markups and estimated costs", undefined, { 200: ok("Pricing", ref("PricingMatrix")), ...COMMON }),

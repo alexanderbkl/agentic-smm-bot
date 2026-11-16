@@ -22,10 +22,12 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/telegram"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/tiktokoauth"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/video"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/videoforge"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/config"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/videostore"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -110,11 +112,33 @@ func main() {
 		Telegram:        tg,
 	}
 
-	riverClient, err := jobs.NewClient(sqlDB, publishPostWorker)
+	riverClient, err := jobs.NewClient(sqlDB, publishPostWorker, nil)
 	if err != nil {
 		log.Fatalf("river client setup failed: %v", err)
 	}
 	jobEnqueuer := jobs.NewEnqueuer(riverClient)
+
+	videoProjectStore, err := videostore.New(cfg.VideoProjectsStorageDir)
+	if err != nil {
+		log.Fatalf("video project store failed: %v", err)
+	}
+	videoStudio := application.NewVideoStudio(
+		postgres.NewVideoProjectRepository(db),
+		postgres.NewClientRepository(db),
+		videoforge.New(videoforge.Config{
+			ScriptPath:   cfg.VideoForgeScript,
+			PythonBinary: cfg.VideoForgePython,
+			WhisperCLI:   cfg.WhisperCLIPath,
+			ModelsDir:    cfg.WhisperModelsDir,
+			ENModel:      cfg.WhisperENModel,
+			MultiModel:   cfg.WhisperMultiModel,
+			FontsDir:     cfg.VideoForgeFontsDir,
+		}),
+		llm.NewLLMProvider(cfg.LLMProvider),
+		jobEnqueuer,
+		videoProjectStore,
+	)
+	videoStudio.MaxUploadBytes = cfg.VideoMaxUploadMB * 1024 * 1024
 
 	imageDisplayName := cfg.DisplayImageProviderName
 	if imageDisplayName == "" {
@@ -147,6 +171,7 @@ func main() {
 	} else {
 		log.Printf("web login links will use base URL %q", cfg.WebUIBaseURL)
 	}
+	useCase.SetVideoStudio(videoStudio)
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetLinkPreviewer(linkpreview.New())
 	useCase.SetTikTokOAuth(tiktokOAuth)
@@ -218,6 +243,10 @@ func main() {
 		}
 		if update.Message.Video != nil {
 			handleVideoMessage(useCase, update.Message)
+			continue
+		}
+		if update.Message.Document != nil {
+			handleDocumentMessage(useCase, update.Message)
 			continue
 		}
 
@@ -315,6 +344,14 @@ func main() {
 			if err := useCase.HandleMyClientsButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
 				log.Printf("handle my clients failed: %v", err)
 			}
+		case strings.EqualFold(text, "/video"), application.MatchesMenuButton(text, application.MenuKeyVideoStudio):
+			if from == nil {
+				log.Printf("handle video studio failed: missing sender info")
+				continue
+			}
+			if err := useCase.HandleVideoStudioButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+				log.Printf("handle video studio failed: %v", err)
+			}
 		case strings.EqualFold(text, "/create_post"), application.MatchesMenuButton(text, application.MenuKeyCreatePost):
 			if from == nil {
 				log.Printf("handle create post failed: missing sender info")
@@ -325,6 +362,17 @@ func main() {
 				log.Printf("handle create post failed: %v", err)
 			}
 		default:
+			if from != nil {
+				handled, err := useCase.HandleVideoStudioText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text)
+				if err != nil {
+					log.Printf("handle video studio text failed: %v", err)
+					continue
+				}
+				if handled {
+					continue
+				}
+			}
+
 			handled, err := useCase.HandleWizardText(context.Background(), update.Message.Chat.ID, text)
 			if err != nil {
 				log.Printf("handle wizard text failed: %v", err)
@@ -404,6 +452,17 @@ func handlePhotoMessage(useCase *application.BotUseCase, msg *tgbotapi.Message) 
 }
 
 func handleVideoMessage(useCase *application.BotUseCase, msg *tgbotapi.Message) {
+	if msg.From != nil {
+		handled, err := useCase.HandleVideoStudioVideo(context.Background(), msg.Chat.ID, toTelegramUser(msg.From), msg.Video.FileID, msg.Video.FileName, int64(msg.Video.FileSize))
+		if err != nil {
+			log.Printf("handle video studio upload failed: %v", err)
+			return
+		}
+		if handled {
+			return
+		}
+	}
+
 	handled, err := useCase.HandleWizardVideo(context.Background(), msg.Chat.ID, msg.Video.FileID)
 	if err != nil {
 		log.Printf("handle wizard video failed: %v", err)
@@ -412,6 +471,21 @@ func handleVideoMessage(useCase *application.BotUseCase, msg *tgbotapi.Message) 
 	if !handled {
 		return
 	}
+}
+
+// handleDocumentMessage routes a file attachment: while a Video Studio
+// upload is pending, video files create a project (larger clips arrive as
+// documents rather than videos); anything else is ignored.
+func handleDocumentMessage(useCase *application.BotUseCase, msg *tgbotapi.Message) {
+	if msg.From == nil || msg.Document == nil {
+		return
+	}
+	doc := msg.Document
+	handled, err := useCase.HandleVideoStudioDocument(context.Background(), msg.Chat.ID, toTelegramUser(msg.From), doc.FileID, doc.FileName, doc.MimeType, int64(doc.FileSize))
+	if err != nil {
+		log.Printf("handle video studio document failed: %v", err)
+	}
+	_ = handled
 }
 
 func toTelegramUser(from *tgbotapi.User) application.TelegramUser {

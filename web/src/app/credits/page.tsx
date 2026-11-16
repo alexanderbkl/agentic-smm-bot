@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect } from "react";
-import { ExternalLink, RefreshCw, Send, Star } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CreditCard, ExternalLink, RefreshCw, Send, Star } from "lucide-react";
 import { useT } from "@/contexts/i18n-context";
 import { telegramBotLinks, useIntegrations } from "@/hooks/use-integrations";
 import { useMe } from "@/hooks/use-me";
+import { apiFetch } from "@/lib/api";
+import { rememberPendingCheckout, takePendingCheckout, trackEvent } from "@/lib/analytics";
 import {
   BUY_CREDITS_START_PAYLOAD,
   FRAGMENT_STARS_URL,
@@ -20,6 +22,25 @@ export default function CreditsPage() {
   const { me, refresh } = useMe();
   const { botUsername } = useIntegrations();
   const links = telegramBotLinks(botUsername, BUY_CREDITS_START_PAYLOAD);
+  const [paying, setPaying] = useState<number | null>(null);
+  const [payError, setPayError] = useState<string | null>(null);
+
+  const payByCard = async (usd: number) => {
+    setPaying(usd);
+    setPayError(null);
+    rememberPendingCheckout(usd);
+    trackEvent("begin_checkout", { currency: "USD", value: usd, method: "card" });
+    try {
+      const { url } = await apiFetch<{ url: string }>("/billing/checkout", {
+        method: "POST",
+        body: JSON.stringify({ amount_usd: usd }),
+      });
+      window.location.href = url;
+    } catch {
+      setPayError(t("credits.cardError"));
+      setPaying(null);
+    }
+  };
 
   // Coming back from Telegram after paying: show the new balance.
   useEffect(() => {
@@ -30,6 +51,20 @@ export default function CreditsPage() {
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [refresh]);
+
+  // Coming back from Stripe: the webhook has already credited the balance.
+  // Report the conversion once and drop the query string so a reload does
+  // not count it twice.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("checkout") !== "success") {
+      return;
+    }
+    const usd = takePendingCheckout();
+    trackEvent("purchase", { currency: "USD", ...(usd !== null ? { value: usd } : {}) });
+    void refresh();
+    window.history.replaceState({}, "", "/credits");
   }, [refresh]);
 
   const steps = [
@@ -80,6 +115,29 @@ export default function CreditsPage() {
 
       <section className="rounded-[var(--radius)] border border-border bg-sidebar p-4 sm:p-6">
         <h3 className="flex items-center gap-2 text-base font-semibold">
+          <CreditCard aria-hidden="true" className="h-4 w-4 text-[var(--accent)]" />
+          {t("credits.cardTitle")}
+        </h3>
+        <p className="mt-2 text-sm text-foreground/80">{t("credits.cardIntro")}</p>
+        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+          {TOP_UP_PRESETS_USD.map((usd) => (
+            <button
+              key={usd}
+              className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-60"
+              disabled={paying !== null}
+              onClick={() => void payByCard(usd)}
+              type="button"
+            >
+              {paying === usd ? t("common.loading") : t("credits.cardPay", { usd })}
+            </button>
+          ))}
+        </div>
+        {payError ? <p className="mt-3 text-sm text-red-500">{payError}</p> : null}
+        <p className="mt-3 text-xs text-foreground/70">{t("credits.cardNote")}</p>
+      </section>
+
+      <section className="rounded-[var(--radius)] border border-border bg-sidebar p-4 sm:p-6">
+        <h3 className="flex items-center gap-2 text-base font-semibold">
           <Star aria-hidden="true" className="h-4 w-4 text-[var(--accent)]" />
           {t("credits.starsTitle")}
         </h3>
@@ -102,6 +160,7 @@ export default function CreditsPage() {
           <a
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
             href={links.app}
+            onClick={() => trackEvent("begin_checkout", { method: "telegram_stars" })}
           >
             <Send aria-hidden="true" className="h-4 w-4" />
             {t("credits.openTelegram")}

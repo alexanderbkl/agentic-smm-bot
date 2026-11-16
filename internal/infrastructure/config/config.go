@@ -43,6 +43,17 @@ type Config struct {
 	WanVideoDuration   string
 	VideosStorageDir   string
 
+	// Video Studio (long-form uploads, automatic captions and shorts).
+	VideoProjectsStorageDir string
+	VideoForgeScript        string
+	VideoForgePython        string
+	WhisperCLIPath          string
+	WhisperModelsDir        string
+	WhisperENModel          string
+	WhisperMultiModel       string
+	VideoForgeFontsDir      string
+	VideoMaxUploadMB        int64
+
 	InstagramAPIVersion string
 	LinkedInAPIVersion  string
 
@@ -73,6 +84,12 @@ type Config struct {
 	// developer, e.g. to be added as testers of the Meta app.
 	ContactEmail    string
 	ContactTelegram string
+
+	// Stripe card top-ups. Empty StripeSecretKey disables card checkout
+	// and leaves Telegram Stars as the only payment rail.
+	StripeSecretKey     string
+	StripeWebhookSecret string
+	StripeCurrency      string
 
 	S3Bucket        string
 	S3Region        string
@@ -145,6 +162,16 @@ func Load() Config {
 		WanVideoDuration: getenv("WAN_VIDEO_DURATION", "5"),
 		VideosStorageDir: getenv("VIDEOS_STORAGE_DIR", "../videos"),
 
+		VideoProjectsStorageDir: getenv("VIDEO_PROJECTS_STORAGE_DIR", "../videos/projects"),
+		VideoForgeScript:        getenv("VIDEOFORGE_SCRIPT", "tools/videoforge/vf"),
+		VideoForgePython:        getenv("VIDEOFORGE_PYTHON", "python3"),
+		WhisperCLIPath:          getenv("WHISPER_CLI_PATH", "/usr/tests/video-lab/tools/src/build/bin/whisper-cli"),
+		WhisperModelsDir:        getenv("WHISPER_MODELS_DIR", "/usr/tests/video-lab/models"),
+		WhisperENModel:          getenv("WHISPER_EN_MODEL", ""),
+		WhisperMultiModel:       getenv("WHISPER_MULTI_MODEL", ""),
+		VideoForgeFontsDir:      getenv("VIDEOFORGE_FONTS_DIR", "/usr/share/fonts/truetype/dejavu"),
+		VideoMaxUploadMB:        parseInt64Default(getenv("VIDEO_MAX_UPLOAD_MB", "1024"), 1024),
+
 		InstagramAPIVersion: getenv("INSTAGRAM_API_VERSION", "v19.0"),
 		LinkedInAPIVersion:  getenv("LINKEDIN_API_VERSION", ""),
 
@@ -160,6 +187,10 @@ func Load() Config {
 
 		ContactEmail:    getenv("CONTACT_EMAIL", "asederado@gmail.com"),
 		ContactTelegram: getenv("CONTACT_TELEGRAM", "codingtheworldonelineatatime"),
+
+		StripeSecretKey:     getenv("STRIPE_SECRET_KEY", ""),
+		StripeWebhookSecret: getenv("STRIPE_WEBHOOK_SECRET", ""),
+		StripeCurrency:      getenv("STRIPE_CURRENCY", "usd"),
 
 		S3Bucket:        getenv("S3_BUCKET", ""),
 		S3Region:        getenv("S3_REGION", ""),
@@ -204,6 +235,13 @@ func mustParseBool(value string) bool {
 		return false
 	}
 	return parsed
+}
+
+func parseInt64Default(value string, fallback int64) int64 {
+	if parsed, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && parsed > 0 {
+		return parsed
+	}
+	return fallback
 }
 
 // parseInt64List parses a comma-separated list of integers, skipping blank

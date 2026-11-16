@@ -24,13 +24,16 @@ import (
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/postgres"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/publisher"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/storage"
+	stripeadapter "github.com/alexanderbkl/agentic-smm-bot/internal/adapters/stripe"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/telegram"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/tiktokoauth"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/video"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/videoforge"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/config"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/imagestore"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/videostore"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
 
@@ -128,11 +131,35 @@ func main() {
 		Telegram:        tg,
 	}
 
-	riverClient, err := jobs.NewClient(sqlDB, publishPostWorker)
+	videoProjectStore, err := videostore.New(cfg.VideoProjectsStorageDir)
+	if err != nil {
+		log.Fatalf("video project store failed: %v", err)
+	}
+	videoStudio := application.NewVideoStudio(
+		postgres.NewVideoProjectRepository(db),
+		postgres.NewClientRepository(db),
+		videoforge.New(videoforge.Config{
+			ScriptPath:   cfg.VideoForgeScript,
+			PythonBinary: cfg.VideoForgePython,
+			WhisperCLI:   cfg.WhisperCLIPath,
+			ModelsDir:    cfg.WhisperModelsDir,
+			ENModel:      cfg.WhisperENModel,
+			MultiModel:   cfg.WhisperMultiModel,
+			FontsDir:     cfg.VideoForgeFontsDir,
+		}),
+		llm.NewLLMProvider(cfg.LLMProvider),
+		nil,
+		videoProjectStore,
+	)
+	videoStudio.MaxUploadBytes = cfg.VideoMaxUploadMB * 1024 * 1024
+
+	videoWorker := &jobs.ProcessVideoWorker{Process: videoStudio.ProcessProject}
+	riverClient, err := jobs.NewClient(sqlDB, publishPostWorker, videoWorker)
 	if err != nil {
 		log.Fatalf("river client setup failed: %v", err)
 	}
 	jobEnqueuer := jobs.NewEnqueuer(riverClient)
+	videoStudio.SetJobEnqueuer(jobEnqueuer)
 
 	webUseCase := application.NewWebUseCase(
 		postgres.NewUserRepository(db),
@@ -163,8 +190,17 @@ func main() {
 
 	tokens := auth.NewTokenIssuer(cfg.JWTSecret)
 	server := httpapi.NewServer(webUseCase, tokens, cfg.WebAPICORSOrigin)
+	server.SetVideoStudio(videoStudio)
 	server.SetTelegramLogin(cfg.TelegramBotToken)
 	server.SetAPITokens(application.NewAPITokenUseCase(postgres.NewAPITokenRepository(db), postgres.NewUserRepository(db)))
+	if cfg.StripeSecretKey != "" {
+		server.SetBilling(application.NewBilling(
+			postgres.NewStripeRepository(db),
+			stripeadapter.NewClient(cfg.StripeSecretKey, cfg.StripeWebhookSecret),
+			cfg.WebUIBaseURL,
+			cfg.StripeCurrency,
+		))
+	}
 
 	rootMux := http.NewServeMux()
 	if tiktokOAuth.Enabled() {

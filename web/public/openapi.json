@@ -59,6 +59,10 @@
       "description": "Asynchronous AI image-to-video generation."
     },
     {
+      "name": "Video Studio",
+      "description": "Long-form video uploads with automatic multi-language captions and extracted vertical shorts."
+    },
+    {
       "name": "Media streaming",
       "description": "Authenticated streaming of generated/uploaded media bytes."
     },
@@ -2582,6 +2586,336 @@
         }
       }
     },
+    "/api/v1/video-projects": {
+      "get": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "listVideoProjects",
+        "summary": "List your video projects",
+        "description": "Newest first. Poll while `status` is `queued` or `processing`.",
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Optional client filter"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Projects",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoProjectList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "createVideoProject",
+        "summary": "Upload a long video and start the caption/shorts pipeline",
+        "description": "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default). Returns 202 immediately; processing runs in a background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoProjectUploadMultipart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Upload accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoProjectCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/video-projects/{id}": {
+      "get": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "getVideoProject",
+        "summary": "Get/poll a video project",
+        "description": "Detail responses include the full transcript and timed segments.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Video project ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "renameVideoProject",
+        "summary": "Rename a video project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Video project ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoProjectUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "deleteVideoProject",
+        "summary": "Delete a video project and its files",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Video project ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/video-projects/{id}/shorts/{index}/renders": {
+      "post": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "renderVideoShort",
+        "summary": "Render a short with another language's captions burned in",
+        "description": "Clips are rendered on first request and cached in the project; the updated project (with its `renders` list) is returned.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Video project ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "description": "Zero-based short index",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoShortRenderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/v1/media/images/{id}": {
       "get": {
         "tags": [
@@ -2679,6 +3013,121 @@
             "description": "Video bytes",
             "content": {
               "video/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/media/video-projects/{id}/{kind}": {
+      "get": {
+        "tags": [
+          "Media streaming"
+        ],
+        "operationId": "streamVideoProjectAsset",
+        "summary": "Stream a Video Studio asset",
+        "description": "`kind` is one of `source`, `preview`, `subtitled`, `poster`, `contact`, `caption-srt`, `caption-vtt`, `short`, `short-poster` or `short-render`. Use `lang` for caption/render kinds, `index` for short kinds and `download=1` to force an attachment. Accepts the Authorization header (JWT or API token) or, JWT only, `?access_token=`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Video project ID",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "source",
+                "preview",
+                "subtitled",
+                "poster",
+                "contact",
+                "caption-srt",
+                "caption-vtt",
+                "short",
+                "short-poster",
+                "short-render"
+              ]
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "en",
+                "es",
+                "ru",
+                "de"
+              ]
+            },
+            "description": "Caption/render language"
+          },
+          {
+            "name": "index",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Zero-based short index"
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Force `Content-Disposition: attachment`"
+          }
+        ],
+        "security": [
+          {
+            "sessionJWT": []
+          },
+          {
+            "apiToken": []
+          },
+          {
+            "sessionJWTQuery": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asset bytes",
+            "content": {
+              "application/octet-stream": {
                 "schema": {
                   "type": "string",
                   "format": "binary"
@@ -2822,6 +3271,101 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/billing/checkout": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "createCardCheckout",
+        "summary": "Start a card top-up",
+        "description": "Creates a Stripe Checkout Session for the given amount and returns the hosted payment URL. `amount_usd` must be between 5 and 100. Credit is applied only when Stripe confirms payment through the webhook.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "amount_usd": {
+                    "type": "number",
+                    "description": "Amount of credit to buy, in USD",
+                    "minimum": 5,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "amount_usd"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Hosted checkout URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "description": "Stripe-hosted checkout URL"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/billing/webhook": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "stripeWebhook",
+        "summary": "Stripe webhook",
+        "description": "Receives Stripe events. Authenticated by the `Stripe-Signature` HMAC rather than a bearer token. `checkout.session.completed` credits the buyer exactly once per session (idempotent on the session id).",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Received",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "received": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
           }
         }
       }
@@ -4150,6 +4694,396 @@
         },
         "required": [
           "videos"
+        ]
+      },
+      "VideoProjectSegment": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "number",
+            "description": "Clip-local start (seconds)"
+          },
+          "end": {
+            "type": "number",
+            "description": "Clip-local end (seconds)"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "text"
+        ]
+      },
+      "VideoProjectCaption": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "es",
+              "ru",
+              "de"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "srt_url": {
+            "type": "string"
+          },
+          "vtt_url": {
+            "type": "string"
+          },
+          "is_source": {
+            "type": "boolean",
+            "description": "True when this is the detected spoken language"
+          }
+        },
+        "required": [
+          "language",
+          "label",
+          "srt_url",
+          "vtt_url",
+          "is_source"
+        ]
+      },
+      "VideoProjectShortRender": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "language",
+          "label",
+          "url"
+        ]
+      },
+      "VideoProjectShort": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "start": {
+            "type": "number",
+            "description": "Start in the source video (seconds)"
+          },
+          "end": {
+            "type": "number",
+            "description": "End in the source video (seconds)"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "title": {
+            "type": "string"
+          },
+          "hook": {
+            "type": "string",
+            "description": "Scroll-stopping opening line"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the model picked this window"
+          },
+          "score": {
+            "type": "number",
+            "description": "Local transcript-based score"
+          },
+          "video_url": {
+            "type": "string"
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "renders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoProjectShortRender"
+            }
+          }
+        },
+        "required": [
+          "index",
+          "start",
+          "end",
+          "duration",
+          "title",
+          "hook",
+          "reason",
+          "score",
+          "renders"
+        ]
+      },
+      "VideoProjectAnalysis": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "hook": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "language": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "summary",
+          "hook",
+          "tags",
+          "topics",
+          "language"
+        ]
+      },
+      "VideoProjectAssets": {
+        "type": "object",
+        "properties": {
+          "poster_url": {
+            "type": "string"
+          },
+          "contact_sheet_url": {
+            "type": "string",
+            "description": "Grid of frames used for the AI analysis"
+          },
+          "preview_url": {
+            "type": "string",
+            "description": "Short burned-in captioned excerpt"
+          },
+          "preview_seconds": {
+            "type": "number"
+          },
+          "subtitled_url": {
+            "type": "string",
+            "description": "Full-length MP4 with four selectable mov_text subtitle tracks"
+          },
+          "source_url": {
+            "type": "string"
+          }
+        }
+      },
+      "VideoProject": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Omitted when the project is not attached to a client"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "uploaded",
+              "queued",
+              "processing",
+              "ready",
+              "failed"
+            ]
+          },
+          "progress": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Coarse progress used for polls"
+          },
+          "source_filename": {
+            "type": "string"
+          },
+          "source_size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "duration_seconds": {
+            "type": "number"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "language": {
+            "type": "string",
+            "description": "Detected spoken language (ISO 639-1)"
+          },
+          "error_message": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "transcript": {
+            "type": "string",
+            "description": "Full plain-text transcript (detail responses only)"
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoProjectSegment"
+            },
+            "description": "Timed segments (detail responses only)"
+          },
+          "captions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoProjectCaption"
+            }
+          },
+          "analysis": {
+            "$ref": "#/components/schemas/VideoProjectAnalysis"
+          },
+          "shorts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoProjectShort"
+            }
+          },
+          "assets": {
+            "$ref": "#/components/schemas/VideoProjectAssets"
+          },
+          "translation_errors": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Caption languages that fell back to the source text"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "progress",
+          "source_filename",
+          "source_size_bytes",
+          "duration_seconds",
+          "width",
+          "height",
+          "language",
+          "created_at",
+          "updated_at",
+          "captions",
+          "analysis",
+          "shorts",
+          "assets"
+        ]
+      },
+      "VideoProjectList": {
+        "type": "object",
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoProject"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "projects",
+          "total"
+        ]
+      },
+      "VideoProjectCreateResponse": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "$ref": "#/components/schemas/VideoProject"
+          }
+        },
+        "required": [
+          "project"
+        ]
+      },
+      "VideoProjectUploadMultipart": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Video file (MP4, MOV, M4V, WEBM, MKV, AVI or MPEG), up to 1 GB",
+            "format": "binary"
+          },
+          "client_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Optional client to attach the project to"
+          }
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "VideoProjectUpdateRequest": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "New title, max 140 characters"
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "VideoShortRenderRequest": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "es",
+              "ru",
+              "de"
+            ]
+          }
+        },
+        "required": [
+          "language"
         ]
       },
       "GenerateVideoRequest": {

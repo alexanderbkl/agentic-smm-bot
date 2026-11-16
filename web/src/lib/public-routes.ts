@@ -1,4 +1,13 @@
-const PUBLIC_PREFIXES = ["/login", "/terms", "/privacy", "/docs"];
+const PUBLIC_PREFIXES = [
+  "/",
+  "/login",
+  "/terms",
+  "/privacy",
+  "/docs",
+  // Marketing pages: public, indexable, no app shell.
+  "/image-to-video",
+  "/roast-my-post",
+];
 
 /** Routes reachable without logging in and rendered without the app shell. */
 export function isPublicRoute(pathname: string | null): boolean {

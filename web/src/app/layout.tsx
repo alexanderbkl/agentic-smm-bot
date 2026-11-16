@@ -12,8 +12,14 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Agentic SMM Web UI",
-  description: "Enterprise-style web interface for the agentic SMM bot.",
+  metadataBase: new URL("https://autosmm.app"),
+  title: {
+    default: "Agentic SMM — AI social media manager",
+    template: "%s · Agentic SMM",
+  },
+  description:
+    "Generate post ideas, images and videos with AI, then publish or schedule to Instagram, TikTok and LinkedIn.",
+  applicationName: "Agentic SMM",
   icons: {
     icon: [
       { url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" },

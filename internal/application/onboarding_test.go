@@ -1,0 +1,134 @@
+package application
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+// A brand-new Telegram user must get one concrete next step, not just an
+// eleven-button menu. Without a client the bot cannot generate anything, so a
+// user who never creates a brand never sees the product work.
+func TestStartNewUserGetsOnboardingCTA(t *testing.T) {
+	uc, tg, _, _, _, _, _ := newTestBotUseCaseWithImageProvider(t)
+	tgUser := TelegramUser{TelegramID: 777, FirstName: "Nia", LanguageCode: "en"}
+
+	if err := uc.HandleStart(context.Background(), 777, tgUser, "lp_reddit"); err != nil {
+		t.Fatalf("HandleStart: %v", err)
+	}
+
+	if len(tg.rowsHistory) != 1 {
+		t.Fatalf("want exactly one inline keyboard (the onboarding CTA), got %d", len(tg.rowsHistory))
+	}
+	rows := tg.rowsHistory[0]
+	if len(rows) != 1 || len(rows[0]) != 1 {
+		t.Fatalf("want a single inline button, got %#v", rows)
+	}
+	if got := rows[0][0].CallbackData; got != cbNewClient {
+		t.Fatalf("onboarding button callback = %q, want %q", got, cbNewClient)
+	}
+
+	last := tg.messages[len(tg.messages)-1]
+	if !strings.Contains(last, "$1") {
+		t.Fatalf("onboarding message should mention the $1 credit, got %q", last)
+	}
+}
+
+// Returning users must not be pushed through onboarding again.
+func TestStartReturningUserSkipsOnboarding(t *testing.T) {
+	uc, tg, _, _, _, _, _ := newTestBotUseCaseWithImageProvider(t)
+	tgUser := TelegramUser{TelegramID: 778, FirstName: "Sam", LanguageCode: "en"}
+	ctx := context.Background()
+
+	if err := uc.HandleStart(ctx, 778, tgUser, ""); err != nil {
+		t.Fatalf("first HandleStart: %v", err)
+	}
+	if len(tg.rowsHistory) != 1 {
+		t.Fatalf("first start should send the CTA, got %d keyboards", len(tg.rowsHistory))
+	}
+
+	if err := uc.HandleStart(ctx, 778, tgUser, ""); err != nil {
+		t.Fatalf("second HandleStart: %v", err)
+	}
+	if len(tg.rowsHistory) != 1 {
+		t.Fatalf("returning user got a second onboarding CTA (%d keyboards)", len(tg.rowsHistory))
+	}
+}
+
+// The onboarding button must actually start the client wizard.
+func TestOnboardingCallbackStartsClientWizard(t *testing.T) {
+	uc, tg, _, _, _, _, _ := newTestBotUseCaseWithImageProvider(t)
+	tgUser := TelegramUser{TelegramID: 779, FirstName: "Leo", LanguageCode: "en"}
+	ctx := context.Background()
+
+	if err := uc.HandleStart(ctx, 779, tgUser, ""); err != nil {
+		t.Fatalf("HandleStart: %v", err)
+	}
+	before := len(tg.messages)
+	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 779, TelegramUser: tgUser, Data: cbNewClient}); err != nil {
+		t.Fatalf("callback: %v", err)
+	}
+	if len(tg.messages) <= before {
+		t.Fatal("client wizard did not prompt for the first field")
+	}
+	if !strings.Contains(tg.messages[len(tg.messages)-1], "name") {
+		t.Fatalf("expected the first wizard field (name), got %q", tg.messages[len(tg.messages)-1])
+	}
+}
+
+// "Create Post" with no clients used to be a dead-end sentence. It now offers
+// the same one-tap path into the wizard.
+func TestClientListEmptyOffersOnboardingCTA(t *testing.T) {
+	uc, tg, _, _, _, _, _ := newTestBotUseCaseWithImageProvider(t)
+	tgUser := TelegramUser{TelegramID: 780, FirstName: "Ivy", LanguageCode: "en"}
+
+	if err := uc.HandleMyClientsButton(context.Background(), 780, tgUser); err != nil {
+		t.Fatalf("HandleMyClientsButton: %v", err)
+	}
+	if len(tg.rowsHistory) != 1 {
+		t.Fatalf("want an inline CTA when there are no clients, got %d keyboards", len(tg.rowsHistory))
+	}
+	if got := tg.rowsHistory[0][0][0].CallbackData; got != cbNewClient {
+		t.Fatalf("empty-list button callback = %q, want %q", got, cbNewClient)
+	}
+}
+
+// Completing the brand wizard must end on one obvious action — generate the
+// first posts — rather than a 17-button menu.
+func TestWizardCompletionOffersFirstPosts(t *testing.T) {
+	uc, tg, _, _, _, _, _ := newTestBotUseCaseWithImageProvider(t)
+	tgUser := TelegramUser{TelegramID: 781, FirstName: "Rui", LanguageCode: "en"}
+	ctx := context.Background()
+
+	if err := uc.HandleStart(ctx, 781, tgUser, ""); err != nil {
+		t.Fatalf("HandleStart: %v", err)
+	}
+	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 781, TelegramUser: tgUser, Data: cbNewClient}); err != nil {
+		t.Fatalf("start wizard: %v", err)
+	}
+
+	answers := []string{"Rosy Coffee", "specialty coffee in Barcelona", "sell beans online", "instagram", "en"}
+	for i, answer := range answers {
+		handled, err := uc.HandleWizardText(ctx, 781, answer)
+		if err != nil {
+			t.Fatalf("field %d: %v", i, err)
+		}
+		if !handled {
+			t.Fatalf("field %d was not handled by the wizard", i)
+		}
+	}
+
+	if len(tg.rowsHistory) == 0 {
+		t.Fatal("no inline keyboard after the wizard finished")
+	}
+	rows := tg.rowsHistory[len(tg.rowsHistory)-1]
+	first := rows[0][0]
+	if !strings.HasPrefix(first.CallbackData, cbClientGenerate+":") {
+		t.Fatalf("first action after brand creation = %q, want %s:<id>", first.CallbackData, cbClientGenerate)
+	}
+
+	last := tg.messages[len(tg.messages)-1]
+	if !strings.Contains(last, "Rosy Coffee") {
+		t.Fatalf("nudge should name the new brand, got %q", last)
+	}
+}

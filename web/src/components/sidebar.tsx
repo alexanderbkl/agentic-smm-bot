@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { CalendarDays, ChevronDown, History, Image as ImageIcon, Layers, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Sparkles, Video, Wallet } from "lucide-react";
+import { CalendarDays, ChevronDown, Clapperboard, History, Image as ImageIcon, Layers, Plus, Gift, GalleryVerticalEnd, MessageSquareText, PanelLeftClose, Sparkles, Video, Wallet } from "lucide-react";
 import { SidebarMoreMenu } from "@/components/sidebar-more-menu";
 import { useAuth } from "@/contexts/auth-context";
 import { useClient } from "@/contexts/client-context";
@@ -29,7 +29,7 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
   };
 
   const primaryNavItems = [
-    { href: "/", label: t("nav.contentEngine"), icon: MessageSquareText },
+    { href: "/app", label: t("nav.contentEngine"), icon: MessageSquareText },
     { href: "/create", label: t("nav.create"), icon: Sparkles },
     { href: "/gallery", label: t("nav.posts"), icon: GalleryVerticalEnd },
     { href: "/referral", label: t("nav.referrals"), icon: Gift },
@@ -41,6 +41,7 @@ export function Sidebar({ onOpenWizard, onClose, onPick, visible }: { onOpenWiza
     { href: "/plan", label: t("nav.plan"), icon: CalendarDays },
     { href: "/images", label: t("nav.images"), icon: ImageIcon },
     { href: "/videos", label: t("nav.videos"), icon: Video },
+    { href: "/video-studio", label: t("nav.videoStudio"), icon: Clapperboard },
   ];
   const planningMediaActive = planningMediaItems.some(({ href }) => pathname === href);
   const [planningMediaOpen, setPlanningMediaOpen] = useState(false);

@@ -81,7 +81,7 @@ export function ContentHistory() {
           <p className="text-sm text-foreground/70">{t("history.empty")}</p>
           <button
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
-            onClick={() => router.push("/")}
+            onClick={() => router.push("/app")}
             type="button"
           >
             <Sparkles className="h-4 w-4" /> {t("history.openEngine")}

@@ -138,7 +138,10 @@ type scheduleWizardState struct {
 }
 
 const (
-	cbClientList          = "client_list"
+	cbClientList = "client_list"
+	// cbNewClient starts the client wizard from an inline button (first-run
+	// onboarding), where there is no menu text to match.
+	cbNewClient           = "client_new"
 	cbClientMenu          = "client_menu"
 	cbClientGenerate      = "client_generate"
 	cbClientProfile       = "client_profile"
@@ -275,6 +278,17 @@ type imageWizardState struct {
 	images    []ports.ImageInput
 	// providerName is the image model picked by the user ("" = default).
 	providerName string
+}
+
+// sendFirstPostNudge turns a freshly created brand into one obvious next
+// action: generate the first posts. The full client menu has 17 buttons, which
+// is the wrong thing to show someone who has never seen the product work.
+func (u *BotUseCase) sendFirstPostNudge(chatID int64, lang i18n.Language, clientID int64, clientName string) error {
+	rows := [][]ports.InlineButton{
+		{{Text: i18n.T(lang, "onboarding.first_posts"), CallbackData: fmt.Sprintf("%s:%d", cbClientGenerate, clientID)}},
+		{{Text: i18n.T(lang, "onboarding.full_menu"), CallbackData: fmt.Sprintf("%s:%d", cbClientMenu, clientID)}},
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "onboarding.brand_ready", clientName), rows)
 }
 
 // HandleNewClientButton starts the "New Client" onboarding wizard, prompting
@@ -568,7 +582,11 @@ func (u *BotUseCase) finishWizard(ctx context.Context, chatID int64, state *clie
 		if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "client.created", state.draft.Name)); err != nil {
 			return err
 		}
-		return u.sendClientList(ctx, chatID, state.draft.UserID, state.lang)
+		// One tap to the first generated content instead of a 17-button menu.
+		if err := u.sendFirstPostNudge(chatID, state.lang, state.draft.ID, state.draft.Name); err != nil {
+			return u.sendClientList(ctx, chatID, state.draft.UserID, state.lang)
+		}
+		return nil
 	}
 
 	if err := u.clients.Update(ctx, &state.draft); err != nil {
@@ -604,6 +622,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 
 	var err error
 	switch action {
+	case cbNewClient:
+		err = u.HandleNewClientButton(ctx, cb.ChatID, cb.TelegramUser)
 	case cbClientList:
 		var user *domain.User
 		user, _, err = u.getOrCreateUser(ctx, cb.TelegramUser)
@@ -696,6 +716,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.handleWithdrawCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbBuy:
 		err = u.handleBuyCallback(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbVideoStudio:
+		err = u.handleVideoStudioCallback(ctx, cb, payload)
 	case cbUsage:
 		err = u.sendUsage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbPostRegen:
@@ -844,7 +866,11 @@ func (u *BotUseCase) sendClientList(ctx context.Context, chatID int64, userID in
 	}
 
 	if len(clients) == 0 {
-		return u.tg.SendMessage(chatID, i18n.T(lang, "client.none_yet"))
+		row := []ports.InlineButton{{
+			Text:         i18n.T(lang, "onboarding.first_run_button"),
+			CallbackData: cbNewClient,
+		}}
+		return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "client.none_yet"), [][]ports.InlineButton{row})
 	}
 
 	rows := make([][]ports.InlineButton, 0, len(clients))

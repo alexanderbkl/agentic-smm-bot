@@ -6,6 +6,9 @@ export const dynamic = "force-dynamic";
 
 const LEGAL_PATHS = ["/terms", "/privacy"];
 
+/** Feature landing pages that target a single long-tail query each. */
+const FEATURE_PATHS = ["/image-to-video", "/roast-my-post"];
+
 export default function sitemap(): MetadataRoute.Sitemap {
   const base = getSiteUrl();
   const lastModified = new Date();
@@ -16,7 +19,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: page.url === "/docs" ? 0.9 : 0.7,
   }));
   return [
-    { url: `${base}/login`, lastModified, changeFrequency: "weekly", priority: 1 },
+    { url: `${base}/`, lastModified, changeFrequency: "daily", priority: 1 },
+    ...FEATURE_PATHS.map((path) => ({
+      url: `${base}${path}`,
+      lastModified,
+      changeFrequency: "monthly" as const,
+      priority: 0.8,
+    })),
     ...docs,
     ...LEGAL_PATHS.map((path) => ({
       url: `${base}${path}`,

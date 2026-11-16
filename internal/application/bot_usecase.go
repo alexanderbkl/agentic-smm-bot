@@ -360,6 +360,7 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 
 	if isNew {
 		u.attachReferrer(ctx, user.ID, payload)
+		logAcquisition(user.ID, payload)
 	}
 
 	lang := i18n.Normalize(user.PreferredLanguage)
@@ -371,6 +372,12 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 	if err := u.tg.SendMessageWithKeyboard(chatID, greeting, u.menuButtonsFor(ctx, user, tgUser, lang)); err != nil {
 		return err
 	}
+	// First contact: one concrete next step beats an eleven-button menu with no
+	// context. Without a client the bot cannot generate anything, so this is
+	// where first-run conversion is won or lost.
+	if isNew && strings.TrimSpace(payload) != StartPayloadBuyCredits {
+		u.sendFirstRunOnboarding(ctx, chatID, user.ID, lang)
+	}
 	// The web UI's "Buy credits" button deep-links here (t.me/<bot>?start=buy_credits).
 	if strings.TrimSpace(payload) == StartPayloadBuyCredits {
 		return u.sendBuyOptions(chatID, lang)
@@ -381,6 +388,45 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 // StartPayloadBuyCredits is the /start deep-link payload that opens the
 // Telegram Stars top-up menu.
 const StartPayloadBuyCredits = "buy_credits"
+
+// logAcquisition records the /start payload of a brand-new user so marketing// channels can be told apart after the Telegram hop. A landing page forwards
+// its utm_source as "lp_<source>"; referrals use "ref_<code>" and are handled
+// separately. Everything else is reduced to a safe token and capped, because
+// the payload is attacker-controlled text.
+func logAcquisition(userID int64, payload string) {
+	payload = strings.TrimSpace(payload)
+	if payload == "" || strings.HasPrefix(payload, domain.ReferralStartPrefix) {
+		return
+	}
+	const maxLen = 48
+	var b strings.Builder
+	for _, r := range payload {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+			if b.Len() >= maxLen {
+				break
+			}
+		}
+	}
+	log.Printf("acquisition user=%d payload=%q", userID, b.String())
+}
+
+// sendFirstRunOnboarding gives a brand-new user a single, explicit next step.
+// New users get the $1 bonus but most never create a client, and without a
+// client nothing can be generated — so onboarding is the real conversion gate.
+func (u *BotUseCase) sendFirstRunOnboarding(ctx context.Context, chatID, userID int64, lang i18n.Language) {
+	clients, err := u.clients.ListByUserID(ctx, userID)
+	if err != nil || len(clients) > 0 {
+		return
+	}
+	row := []ports.InlineButton{{
+		Text:         i18n.T(lang, "onboarding.first_run_button"),
+		CallbackData: cbNewClient,
+	}}
+	// Best effort: a failed onboarding message must not break /start.
+	_ = u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "onboarding.first_run"), [][]ports.InlineButton{row})
+}
 
 // HandleLanguageButton shows the language picker inline keyboard, letting
 // the user switch their stored preferred language at any time.

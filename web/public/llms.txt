@@ -9,6 +9,13 @@
 - Generation is async: `POST /images`, `/images/edit`, `/videos` and `/posts/bulk-plan` return 202; poll the resource until `status` is final.
 - Key status codes: 400 invalid input or past `scheduled_at`, 401 bad credentials, 402 insufficient credit, 403 not yours, 409 already published, 413 too large, 422 missing platform credentials or media.
 
+## Product overview
+
+- [Agentic SMM](https://autosmm.app/): AI social media manager — post ideas, AI images, image-to-video, publishing and scheduling to Instagram, TikTok and LinkedIn
+- [AI image to video](/image-to-video): how a still becomes a 720p clip, clip length, motion prompts
+- [Roast my post](/roast-my-post): AI critique of a draft from the target audience's point of view
+- Try it: [@AgenticSMMBot](https://t.me/AgenticSMMBot) — new accounts get $1 of credit, no card required
+
 ## Specification
 
 - [OpenAPI 3.1 spec](/openapi.json): every endpoint, schema, security scheme and error response

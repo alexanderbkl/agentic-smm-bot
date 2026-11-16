@@ -1,4 +1,4 @@
-const DEFAULT_SITE_URL = "https://agentic-smm.duckdns.org";
+const DEFAULT_SITE_URL = "https://autosmm.app";
 
 // Public origin used for sitemap/robots. Read at request time so the value
 // from the systemd environment (WEB_UI_BASE_URL) is honoured after build.

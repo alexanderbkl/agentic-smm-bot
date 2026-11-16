@@ -72,7 +72,7 @@ export default function LoginPage() {
       });
       login(response.access_token);
       notify("Login successful.", "success");
-      router.replace("/");
+      router.replace("/app");
     } catch (caughtError) {
       setError(caughtError instanceof ApiError ? caughtError.message : "Telegram login failed. Please try again.");
     } finally {
@@ -90,7 +90,7 @@ export default function LoginPage() {
       });
       login(response.access_token);
       notify("Login successful.", "success");
-      router.replace("/");
+      router.replace("/app");
     } catch (caughtError) {
       const message =
         caughtError instanceof ApiError

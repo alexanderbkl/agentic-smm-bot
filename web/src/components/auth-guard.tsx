@@ -24,7 +24,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
     }
 
     if (isAuthenticated && isLoginRoute) {
-      router.replace("/");
+      router.replace("/app");
     }
   }, [isAuthenticated, isHydrated, isLoginRoute, isPublic, router]);
 

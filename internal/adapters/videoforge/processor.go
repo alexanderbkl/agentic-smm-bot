@@ -5,12 +5,15 @@
 package videoforge
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -144,13 +147,17 @@ func (p *Processor) DetectLanguage(ctx context.Context, path, workdir string) (s
 	if err := json.Unmarshal(out, &result); err != nil {
 		return "", fmt.Errorf("decode videoforge language: %w", err)
 	}
-	if result.Language == "" {
-		result.Language = "en"
+	// "auto" means the detector could not decide; whisper.cpp then detects
+	// per window during transcription, which is better than guessing a
+	// language and picking a model that cannot represent it.
+	switch result.Language {
+	case "", "auto":
+		return "auto", nil
 	}
 	return result.Language, nil
 }
 
-func (p *Processor) Transcribe(ctx context.Context, path, language, workdir string) (*domain.VideoTranscript, error) {
+func (p *Processor) Transcribe(ctx context.Context, path, language, workdir string, onProgress func(percent int)) (*domain.VideoTranscript, error) {
 	if workdir == "" {
 		dir, err := p.tempDir("vf-asr-")
 		if err != nil {
@@ -170,11 +177,17 @@ func (p *Processor) Transcribe(ctx context.Context, path, language, workdir stri
 	if lang == "en" {
 		model = p.cfg.ENModel
 	}
+	// Anything that is not English needs a multilingual model; an .en model
+	// fed other languages hallucinates rather than failing.
 	args := []string{"transcribe", path, "--lang", lang, "-o", filepath.Join(workdir, "transcript")}
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	if _, err := p.run(ctx, args...); err != nil {
+	if onProgress == nil {
+		if _, err := p.run(ctx, args...); err != nil {
+			return nil, err
+		}
+	} else if _, err := p.runWithProgress(ctx, onProgress, args...); err != nil {
 		return nil, err
 	}
 	raw, err := os.ReadFile(filepath.Join(workdir, "transcript.json"))
@@ -189,8 +202,57 @@ func (p *Processor) Transcribe(ctx context.Context, path, language, workdir stri
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, fmt.Errorf("decode videoforge transcript: %w", err)
 	}
-	return &domain.VideoTranscript{Words: parsed.Words, Segments: parsed.Segments}, nil
+	return &domain.VideoTranscript{Words: parsed.Words, Segments: parsed.Segments, Language: parsed.Language}, nil
 }
+
+// runWithProgress executes vf and parses whisper.cpp progress lines
+// ("progress =  42%") out of stderr, invoking onProgress with each one.
+// Whisper reports at most once per decoded window, so the value is throttled
+// to whole percent changes to avoid pointless database writes.
+func (p *Processor) runWithProgress(ctx context.Context, onProgress func(int), args ...string) ([]byte, error) {
+	full := append([]string{p.cfg.ScriptPath}, args...)
+	cmd := exec.CommandContext(ctx, p.cfg.PythonBinary, full...)
+	cmd.Env = p.env()
+
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	last := -1
+	scanner := bufio.NewScanner(stderr)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var tail bytes.Buffer
+	for scanner.Scan() {
+		line := scanner.Text()
+		// Keep the tail so a failure can report what vf said.
+		tail.WriteString(line + "\n")
+		if tail.Len() > 8192 {
+			tail.Reset()
+		}
+		if m := progressRe.FindStringSubmatch(line); m != nil {
+			if percent, err := strconv.Atoi(m[1]); err == nil && percent != last {
+				last = percent
+				onProgress(percent)
+			}
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		message := strings.TrimSpace(tail.String())
+		if message == "" {
+			message = err.Error()
+		}
+		return nil, fmt.Errorf("vf %s: %w: %s", strings.Join(args, " "), err, message)
+	}
+	return stdout.Bytes(), nil
+}
+
+var progressRe = regexp.MustCompile(`progress\s*=\s*(\d+)%`)
 
 func (p *Processor) WriteWordJSON(words []domain.VideoTranscriptWord, path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

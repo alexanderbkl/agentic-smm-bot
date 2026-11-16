@@ -111,6 +111,18 @@ def run(cmd: list[str], quiet: bool = True) -> str:
     return p.stdout
 
 
+def run_streaming(cmd: list[str]) -> None:
+    """Run cmd with stderr inherited so progress lines reach our own stderr.
+
+    whisper.cpp prints "progress = N%" to stderr. Capturing it (as run()
+    does) swallows the only signal a long transcription produces, which is
+    why the UI used to sit on one percentage for minutes.
+    """
+    p = subprocess.run(cmd, stdout=subprocess.DEVNULL)
+    if p.returncode != 0:
+        die("command failed:\n  " + " ".join(cmd))
+
+
 def ff(*args: str) -> str:
     return run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args])
 
@@ -275,13 +287,15 @@ def transcribe(path: str | Path, model: Path = MODEL, lang: str = "en",
     base = workdir / "asr"
     # Keep whisper's own segment timestamps: -nt collapses segments into
     # 30-second blocks, which produced one wall of text per caption cue.
+    # -pp prints "progress = N%" to stderr, which the Go adapter parses to
+    # report live progress during a long transcription.
     args = [str(WHISPER), "-m", str(model), "-f", str(wav),
-            "-oj", "-ojf", "-of", str(base), "-np"]
+            "-oj", "-ojf", "-of", str(base), "-np", "-pp"]
     if WHISPER_THREADS.isdigit():
         args += ["-t", WHISPER_THREADS]
     if lang and lang != "auto":
         args += ["-l", lang]
-    run(args)
+    run_streaming(args)
     js = json.loads(Path(str(base) + ".json").read_text())
     words = words_from_whisper(js)
     segs = [{
@@ -856,8 +870,12 @@ def cmd_detect_language(a):
     sample = Path(tempfile.mkdtemp(prefix="vf-lang-")) / "sample.wav"
     ff("-i", a.input, "-t", str(a.sample), "-vn", "-ac", "1", "-ar", "16000",
        "-c:a", "pcm_s16le", str(sample))
+    # -np (no prints) suppresses the very line this parses, which silently
+    # made every detection fall back to "en" — and an English model on
+    # Russian audio hallucinates fluent English instead of failing. Keep the
+    # prints, and return "auto" rather than guessing when parsing fails.
     p = subprocess.run([str(WHISPER), "-m", str(resolve_model(a.model)), "-f", str(sample),
-                        "-l", "auto", "-dl", "-np", "-nt"],
+                        "-l", "auto", "-dl", "-nt"],
                        capture_output=True, text=True)
     if p.returncode != 0:
         die("language detection failed: " + (p.stderr or p.stdout or "").strip()[-500:])
@@ -865,7 +883,7 @@ def cmd_detect_language(a):
     m = re.search(r"auto-detected language:\s*([a-zA-Z-]+)", blob)
     if not m:
         m = re.search(r"language:\s*([a-zA-Z-]+)\s*\(", blob)
-    lang = (m.group(1).lower() if m else "en")
+    lang = m.group(1).lower() if m else "auto"
     print(json.dumps({"language": lang}))
 
 

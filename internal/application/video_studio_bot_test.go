@@ -187,7 +187,7 @@ func (fakeVideoProcessor) Probe(context.Context, string) (*ports.VideoInfo, erro
 func (fakeVideoProcessor) DetectLanguage(context.Context, string, string) (string, error) {
 	return "en", nil
 }
-func (fakeVideoProcessor) Transcribe(context.Context, string, string, string) (*domain.VideoTranscript, error) {
+func (fakeVideoProcessor) Transcribe(context.Context, string, string, string, func(int)) (*domain.VideoTranscript, error) {
 	return &domain.VideoTranscript{}, nil
 }
 func (fakeVideoProcessor) WriteWordJSON([]domain.VideoTranscriptWord, string) error { return nil }

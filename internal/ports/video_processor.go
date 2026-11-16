@@ -44,7 +44,11 @@ type VideoProcessor interface {
 	DetectLanguage(ctx context.Context, path, workdir string) (string, error)
 	// Transcribe transcribes the whole file in language (empty/"auto"
 	// lets whisper detect it) and returns timed words and segments.
-	Transcribe(ctx context.Context, path, language, workdir string) (*domain.VideoTranscript, error)
+	//
+	// onProgress, when non-nil, is called with 0-100 while the ASR pass
+	// runs. A 20-minute video spends most of its processing time here, so
+	// without it the UI sits on one number for many minutes.
+	Transcribe(ctx context.Context, path, language, workdir string, onProgress func(percent int)) (*domain.VideoTranscript, error)
 	// WriteWordJSON persists the words in the shape vf clip/captions
 	// expects, so several renders can reuse one ASR pass.
 	WriteWordJSON(words []domain.VideoTranscriptWord, path string) error

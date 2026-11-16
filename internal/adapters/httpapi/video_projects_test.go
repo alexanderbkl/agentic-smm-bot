@@ -493,3 +493,28 @@ func TestVideoProjectProgressUsesPipelineStage(t *testing.T) {
 		t.Fatalf("stage = %q", payload.Stage)
 	}
 }
+
+// Progress was written as a JSON string for a while (jsonb_build_object with
+// an untyped parameter), so the API kept showing coarse milestones. Reading
+// must survive both shapes.
+func TestVideoProjectProgressReadsStringMetadata(t *testing.T) {
+	ts, repo, _, token := newVideoStudioHTTPServer(t, true)
+	project := &domain.VideoProject{
+		UserID:   1,
+		Status:   domain.VideoProjectStatusProcessing,
+		Metadata: map[string]any{"progress": "92", "stage": "Rendering clips"},
+	}
+	if err := repo.Create(context.Background(), project); err != nil {
+		t.Fatal(err)
+	}
+	resp := doAuthed(t, http.MethodGet, ts.URL+"/api/v1/video-projects/"+strconv.FormatInt(project.ID, 10), token, nil)
+	var payload struct {
+		Progress int `json:"progress"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Progress != 92 {
+		t.Fatalf("progress = %d, want 92", payload.Progress)
+	}
+}

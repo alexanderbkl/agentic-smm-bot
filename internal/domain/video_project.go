@@ -41,6 +41,9 @@ type VideoTranscriptSegment struct {
 type VideoTranscript struct {
 	Segments []VideoTranscriptSegment `json:"segments"`
 	Words    []VideoTranscriptWord    `json:"words"`
+	// Language is the language whisper actually transcribed in. It differs
+	// from the pre-detection guess when detection returns "auto".
+	Language string `json:"language,omitempty"`
 }
 
 // VideoCaptionFile points at the generated SRT/VTT files for one language.

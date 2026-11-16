@@ -265,18 +265,42 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 
 	v.reportProgress(ctx, project.ID, 25, "Transcribing the audio")
 	// 1. Detect language from a short sample, then transcribe everything.
-	language := "en"
+	// "auto" is a valid answer: whisper then detects per window during
+	// transcription, and the transcript reports the language it actually
+	// used, which is what we persist.
+	language := "auto"
 	if detected, err := v.processor.DetectLanguage(ctx, project.SourcePath, filepath.Join(dir, "work")); err != nil {
 		log.Printf("video studio: detect language project %d: %v", project.ID, err)
 	} else if detected != "" {
 		language = detected
 	}
-	transcript, err := v.processor.Transcribe(ctx, project.SourcePath, language, filepath.Join(dir, "work"))
+	// Transcription dominates the runtime of a long video, so map whisper's
+	// own 0-100% into the pipeline's 25-50% band rather than holding one
+	// number for several minutes.
+	transcript, err := v.processor.Transcribe(ctx, project.SourcePath, language, filepath.Join(dir, "work"),
+		func(percent int) {
+			// whisper.cpp can report past 100% on the last window.
+			if percent < 0 {
+				percent = 0
+			}
+			if percent > 100 {
+				percent = 100
+			}
+			v.reportProgress(ctx, project.ID, 25+percent/4, "Transcribing the audio")
+		})
 	if err != nil {
 		return fmt.Errorf("transcribe video: %w", err)
 	}
 	if transcript == nil {
 		transcript = &domain.VideoTranscript{}
+	}
+	if transcript.Language != "" && transcript.Language != "auto" {
+		language = transcript.Language
+	}
+	if language == "auto" {
+		// Nothing spoke (silent video) or nothing recognisable: fall back to
+		// the UI's default rather than storing a meaningless "auto".
+		language = "en"
 	}
 	if err := v.projects.UpdateTranscript(ctx, project.ID, language, *transcript); err != nil {
 		return err

@@ -292,7 +292,7 @@ func (r *VideoProjectRepository) UpdateMetadata(ctx context.Context, id int64, m
 func (r *VideoProjectRepository) UpdateProgress(ctx context.Context, id int64, progress int, stage string) error {
 	result := r.q.VideoProject.WithContext(ctx).UnderlyingDB().Exec(`
 		UPDATE video_projects
-		SET metadata = metadata || jsonb_build_object('progress', ?, 'stage', ?),
+		SET metadata = metadata || jsonb_build_object('progress', ?::int, 'stage', ?::text),
 		    updated_at = now()
 		WHERE id = ? AND deleted_at IS NULL`, progress, stage, id)
 	if result.Error != nil {

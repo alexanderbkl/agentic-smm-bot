@@ -614,12 +614,22 @@ func metadataInt(metadata map[string]any, key string) (int, bool) {
 		return int(value), true
 	case int:
 		return value, true
+	case int64:
+		return int(value), true
 	case json.Number:
 		parsed, err := value.Int64()
 		if err != nil {
 			return 0, false
 		}
 		return int(parsed), true
+	case string:
+		// Older rows stored progress as a JSON string because the
+		// jsonb_build_object parameter was untyped; keep reading them.
+		parsed, err := strconv.Atoi(value)
+		if err != nil {
+			return 0, false
+		}
+		return parsed, true
 	default:
 		return 0, false
 	}

@@ -109,6 +109,14 @@ func (f *fakeAISessions) PendingAction(_ context.Context, sessionID int64) (*dom
 
 func (f *fakeAISessions) SetActionMessage(context.Context, int64, int64) error { return nil }
 
+func (f *fakeAISessions) RecordActionResult(_ context.Context, id int64, status, result string) error {
+	if a, ok := f.actions[id]; ok {
+		a.Status = status
+		a.Result = result
+	}
+	return nil
+}
+
 func (f *fakeAISessions) DecideAction(_ context.Context, id int64, status, result string) (bool, error) {
 	a, ok := f.actions[id]
 	if !ok || a.Status != domain.AIActionPending {
@@ -325,5 +333,62 @@ func TestAIConsoleExposesToolCatalogue(t *testing.T) {
 		if !seen {
 			t.Errorf("tool %q was not offered to the model", name)
 		}
+	}
+}
+
+// The audit trail must record what the command actually printed, not just
+// that it was approved. An earlier version called the decision gate twice and
+// the second call was a no-op, so results were always empty.
+func TestAIConsoleRecordsActionResult(t *testing.T) {
+	model := &scriptedModel{completions: []*aiagent.Completion{
+		{ToolCalls: []domain.AIToolCall{{ID: "c1", Name: "run_command", Arguments: `{"command":"echo audit-trail"}`}}},
+		{Content: "done"},
+	}}
+	console, sessions := testConsole(t, model)
+	user := &domain.User{ID: 7, TelegramID: 42}
+	ctx := context.Background()
+
+	reply, err := console.Ask(ctx, user, 42, "echo something")
+	if err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if _, _, err := console.Approve(ctx, user, reply.PendingActionID); err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+	action := sessions.actions[reply.PendingActionID]
+	if action.Status != domain.AIActionApproved {
+		t.Fatalf("status = %q", action.Status)
+	}
+	if !strings.Contains(action.Result, "audit-trail") {
+		t.Fatalf("recorded result = %q, want the command output", action.Result)
+	}
+}
+
+// A repeated decision should say so rather than returning an empty reply.
+func TestAIConsoleRepeatDecisionExplains(t *testing.T) {
+	model := &scriptedModel{completions: []*aiagent.Completion{
+		{ToolCalls: []domain.AIToolCall{{ID: "c1", Name: "run_command", Arguments: `{"command":"echo once"}`}}},
+		{Content: "ok"},
+	}}
+	console, _ := testConsole(t, model)
+	user := &domain.User{ID: 7, TelegramID: 42}
+	ctx := context.Background()
+
+	reply, err := console.Ask(ctx, user, 42, "run once")
+	if err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if _, _, err := console.Approve(ctx, user, reply.PendingActionID); err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+	again, applied, err := console.Approve(ctx, user, reply.PendingActionID)
+	if err != nil {
+		t.Fatalf("second Approve: %v", err)
+	}
+	if applied {
+		t.Fatal("second approve applied again")
+	}
+	if again == nil || again.Text == "" {
+		t.Fatal("second approve returned an empty reply")
 	}
 }

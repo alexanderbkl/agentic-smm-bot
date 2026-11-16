@@ -130,6 +130,7 @@ func (s *Server) toAIReply(reply *application.AIReply) aiReplyResponse {
 	if reply.PendingActionID != 0 {
 		out.Pending = &aiPendingDTO{
 			ID:     reply.PendingActionID,
+			Tool:   reply.PendingTool,
 			Prompt: reply.PendingSummary,
 		}
 	}

@@ -91,6 +91,8 @@ type AIReply struct {
 	PendingActionID int64
 	// PendingSummary is the human-readable description of that action.
 	PendingSummary string
+	// PendingTool is the tool name, for display.
+	PendingTool string
 }
 
 // EnsureSession returns the user's open session, creating one if needed.
@@ -162,17 +164,21 @@ func (c *AIConsole) Approve(ctx context.Context, user *domain.User, actionID int
 		return nil, false, err
 	}
 	if !won {
-		return nil, false, nil
+		return &AIReply{Text: "That action was already handled."}, false, nil
 	}
 
 	runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	result, runErr := tool.Run(runCtx, action.Args)
+	finalStatus := domain.AIActionApproved
 	if runErr != nil {
 		result = fmt.Sprintf("error: %v\n%s", runErr, result)
-		_, _ = c.sessions.DecideAction(ctx, action.ID, domain.AIActionFailed, result)
-	} else {
-		_, _ = c.sessions.DecideAction(ctx, action.ID, domain.AIActionApproved, result)
+		finalStatus = domain.AIActionFailed
+	}
+	// Record what actually happened: the gate above already flipped the row
+	// out of pending, so this is a plain update, not a second decision.
+	if err := c.sessions.RecordActionResult(ctx, action.ID, finalStatus, result); err != nil {
+		log.Printf("ai console: record result for action %d: %v", action.ID, err)
 	}
 	log.Printf("ai console: user=%d approved action=%d tool=%s err=%v", user.ID, action.ID, action.Tool, runErr)
 
@@ -201,7 +207,7 @@ func (c *AIConsole) Reject(ctx context.Context, user *domain.User, actionID int6
 		return nil, false, err
 	}
 	if !won {
-		return nil, false, nil
+		return &AIReply{Text: "That action was already handled."}, false, nil
 	}
 	if err := c.sessions.AppendMessage(ctx, &domain.AIMessage{
 		SessionID:  session.ID,
@@ -335,6 +341,7 @@ func (c *AIConsole) run(ctx context.Context, session *domain.AISession) (*AIRepl
 					Text:            fmt.Sprintf("This needs your approval before it runs.\n\n%s", summary),
 					PendingActionID: action.ID,
 					PendingSummary:  summary,
+					PendingTool:     call.Name,
 				}, nil
 			}
 

@@ -32,4 +32,8 @@ type AIConsoleRepository interface {
 	// DecideAction records the outcome. It returns false when the action was
 	// no longer pending, so a double tap cannot execute twice.
 	DecideAction(ctx context.Context, id int64, status, result string) (bool, error)
+	// RecordActionResult stores what actually happened after execution.
+	// DecideAction is the atomic gate and cannot be reused for this, because
+	// by then the row is no longer pending.
+	RecordActionResult(ctx context.Context, id int64, status, result string) error
 }

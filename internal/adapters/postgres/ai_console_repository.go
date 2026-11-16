@@ -209,6 +209,16 @@ func (r *AIConsoleRepository) SetActionMessage(ctx context.Context, id, messageI
 		`UPDATE ai_actions SET message_id = ? WHERE id = ?`, messageID, id).Error
 }
 
+// RecordActionResult stores the execution outcome on an already-decided row.
+func (r *AIConsoleRepository) RecordActionResult(ctx context.Context, id int64, status, result string) error {
+	err := r.db.WithContext(ctx).Exec(
+		`UPDATE ai_actions SET status = ?, result = ? WHERE id = ?`, status, result, id).Error
+	if err != nil {
+		return fmt.Errorf("record ai action result: %w", err)
+	}
+	return nil
+}
+
 func (r *AIConsoleRepository) DecideAction(ctx context.Context, id int64, status, result string) (bool, error) {
 	res := r.db.WithContext(ctx).Exec(
 		`UPDATE ai_actions SET status = ?, result = ?, decided_at = now()

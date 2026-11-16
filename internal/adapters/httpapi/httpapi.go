@@ -35,6 +35,8 @@ type Server struct {
 	// telegramBotToken, when set, enables POST /api/v1/auth/telegram
 	// (Telegram Login Widget); the widget payload is signed with it.
 	telegramBotToken string
+	// videoStudio, when set, enables the /api/v1/video-projects routes.
+	videoStudio *application.VideoStudio
 }
 
 // NewServer constructs a Server. corsOrigin may be empty to disable CORS.
@@ -46,6 +48,11 @@ func NewServer(webUseCase *application.WebUseCase, tokens *auth.TokenIssuer, cor
 // the /api/v1/settings/tokens management routes.
 func (s *Server) SetAPITokens(apiTokens *application.APITokenUseCase) {
 	s.apiTokens = apiTokens
+}
+
+// SetVideoStudio enables the Video Studio REST + media routes.
+func (s *Server) SetVideoStudio(studio *application.VideoStudio) {
+	s.videoStudio = studio
 }
 
 // SetTelegramLogin enables Telegram Login Widget sign-in using the bot token
@@ -111,6 +118,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/images/{id}/keep", s.auth(s.handleKeepImage))
 	mux.Handle("POST /api/v1/images/{id}/discard", s.auth(s.handleDiscardImage))
 
+	mux.Handle("POST /api/v1/video-projects", s.auth(s.handleCreateVideoProject))
+	mux.Handle("GET /api/v1/video-projects", s.auth(s.handleListVideoProjects))
+	mux.Handle("GET /api/v1/video-projects/{id}", s.auth(s.handleGetVideoProject))
+	mux.Handle("PATCH /api/v1/video-projects/{id}", s.auth(s.handleUpdateVideoProject))
+	mux.Handle("DELETE /api/v1/video-projects/{id}", s.auth(s.handleDeleteVideoProject))
+	mux.Handle("POST /api/v1/video-projects/{id}/shorts/{index}/renders", s.auth(s.handleRenderVideoShort))
+
 	mux.Handle("POST /api/v1/videos", s.auth(s.handleGenerateVideo))
 	mux.Handle("GET /api/v1/videos", s.auth(s.handleListVideos))
 	mux.Handle("GET /api/v1/videos/{id}", s.auth(s.handleGetVideo))
@@ -134,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /api/v1/media/images/{id}", s.auth(s.handleMediaImage))
 	mux.Handle("GET /api/v1/media/videos/{id}", s.auth(s.handleMediaVideo))
+	mux.Handle("GET /api/v1/media/video-projects/{id}/{kind}", s.auth(s.handleVideoProjectMedia))
 
 	return s.withCORS(mux)
 }
@@ -146,7 +161,7 @@ func (s *Server) withCORS(next http.Handler) http.Handler {
 		if s.corsOrigin != "" {
 			w.Header().Set("Access-Control-Allow-Origin", s.corsOrigin)
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

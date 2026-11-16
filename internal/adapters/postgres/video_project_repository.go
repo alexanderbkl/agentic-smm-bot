@@ -1,0 +1,355 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/query"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+	"gorm.io/gorm"
+)
+
+// VideoProjectRepository persists Video Studio rows, encoding the pipeline
+// artifacts as JSONB (transcript, translations, analysis, shorts, assets,
+// metadata) so each stage can be checkpointed independently.
+type VideoProjectRepository struct {
+	q *query.Query
+}
+
+func NewVideoProjectRepository(db *gorm.DB) *VideoProjectRepository {
+	return &VideoProjectRepository{q: query.Use(db)}
+}
+
+func (r *VideoProjectRepository) Create(ctx context.Context, project *domain.VideoProject) error {
+	transcript, err := marshalJSON(project.Transcript, domain.VideoTranscript{})
+	if err != nil {
+		return fmt.Errorf("marshal video transcript: %w", err)
+	}
+	translations, err := marshalJSON(project.Translations, map[string][]domain.VideoTranscriptSegment{})
+	if err != nil {
+		return fmt.Errorf("marshal video translations: %w", err)
+	}
+	analysis, err := marshalJSON(project.Analysis, domain.VideoAnalysis{})
+	if err != nil {
+		return fmt.Errorf("marshal video analysis: %w", err)
+	}
+	shorts, err := marshalJSON(project.Shorts, []domain.VideoShort{})
+	if err != nil {
+		return fmt.Errorf("marshal video shorts: %w", err)
+	}
+	captions, err := marshalJSON(project.Captions, map[string]domain.VideoCaptionFile{})
+	if err != nil {
+		return fmt.Errorf("marshal video captions: %w", err)
+	}
+	assets, err := marshalJSON(project.Assets, domain.VideoProjectAssets{})
+	if err != nil {
+		return fmt.Errorf("marshal video assets: %w", err)
+	}
+	metadata, err := marshalJSON(project.Metadata, map[string]any{})
+	if err != nil {
+		return fmt.Errorf("marshal video metadata: %w", err)
+	}
+
+	record := &model.VideoProject{
+		UserID:          project.UserID,
+		ClientID:        project.ClientID,
+		Title:           project.Title,
+		SourceFilename:  project.SourceFilename,
+		SourcePath:      project.SourcePath,
+		SourceSizeBytes: project.SourceSizeBytes,
+		DurationSeconds: project.DurationSeconds,
+		Width:           int32(project.Width),
+		Height:          int32(project.Height),
+		Status:          project.Status,
+		Language:        project.Language,
+		ErrorMessage:    project.ErrorMessage,
+		Transcript:      transcript,
+		Translations:    translations,
+		Captions:        captions,
+		Analysis:        analysis,
+		Shorts:          shorts,
+		Assets:          assets,
+		Metadata:        metadata,
+	}
+	if err := r.q.VideoProject.WithContext(ctx).Create(record); err != nil {
+		return fmt.Errorf("create video project: %w", err)
+	}
+	project.ID = record.ID
+	project.CreatedAt = record.CreatedAt
+	project.UpdatedAt = record.UpdatedAt
+	return nil
+}
+
+func (r *VideoProjectRepository) FindByID(ctx context.Context, id int64) (*domain.VideoProject, error) {
+	vp := r.q.VideoProject
+	record, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).First()
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrVideoProjectNotFound
+		}
+		return nil, fmt.Errorf("find video project by id: %w", err)
+	}
+	return toDomainVideoProject(record)
+}
+
+func (r *VideoProjectRepository) ListByUserID(ctx context.Context, userID int64, clientID *int64, limit, offset int) ([]domain.VideoProject, int64, error) {
+	vp := r.q.VideoProject
+	do := vp.WithContext(ctx).Where(vp.UserID.Eq(userID))
+	if clientID != nil {
+		do = do.Where(vp.ClientID.Eq(*clientID))
+	}
+	total, err := do.Count()
+	if err != nil {
+		return nil, 0, fmt.Errorf("count video projects: %w", err)
+	}
+	records, err := do.Order(vp.CreatedAt.Desc(), vp.ID.Desc()).Limit(limit).Offset(offset).Find()
+	if err != nil {
+		return nil, 0, fmt.Errorf("list video projects: %w", err)
+	}
+	out := make([]domain.VideoProject, 0, len(records))
+	for _, record := range records {
+		project, err := toDomainVideoProject(record)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *project)
+	}
+	return out, total, nil
+}
+
+func (r *VideoProjectRepository) UpdateStatus(ctx context.Context, id int64, status, errorMessage string) error {
+	vp := r.q.VideoProject
+	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
+		vp.Status.Value(status),
+		vp.ErrorMessage.Value(errorMessage),
+	)
+	if err != nil {
+		return fmt.Errorf("update video project status: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+func (r *VideoProjectRepository) UpdateProbe(ctx context.Context, id int64, info *ports.VideoInfo) error {
+	vp := r.q.VideoProject
+	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
+		vp.DurationSeconds.Value(info.Duration),
+		vp.Width.Value(int32(info.Width)),
+		vp.Height.Value(int32(info.Height)),
+	)
+	if err != nil {
+		return fmt.Errorf("update video project probe: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+func (r *VideoProjectRepository) UpdateTranscript(ctx context.Context, id int64, language string, transcript domain.VideoTranscript) error {
+	encoded, err := marshalJSON(transcript, domain.VideoTranscript{})
+	if err != nil {
+		return fmt.Errorf("marshal video transcript: %w", err)
+	}
+	vp := r.q.VideoProject
+	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
+		vp.Language.Value(language),
+		vp.Transcript.Value(encoded),
+	)
+	if err != nil {
+		return fmt.Errorf("update video project transcript: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+func (r *VideoProjectRepository) UpdateTranslations(ctx context.Context, id int64, translations map[string][]domain.VideoTranscriptSegment, captions map[string]domain.VideoCaptionFile) error {
+	encoded, err := marshalJSON(translations, map[string][]domain.VideoTranscriptSegment{})
+	if err != nil {
+		return fmt.Errorf("marshal video translations: %w", err)
+	}
+	encodedCaptions, err := marshalJSON(captions, map[string]domain.VideoCaptionFile{})
+	if err != nil {
+		return fmt.Errorf("marshal video captions: %w", err)
+	}
+	vp := r.q.VideoProject
+	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
+		vp.Translations.Value(encoded),
+		vp.Captions.Value(encodedCaptions),
+	)
+	if err != nil {
+		return fmt.Errorf("update video project translations: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+func (r *VideoProjectRepository) UpdateAnalysis(ctx context.Context, id int64, analysis domain.VideoAnalysis) error {
+	encoded, err := marshalJSON(analysis, domain.VideoAnalysis{})
+	if err != nil {
+		return fmt.Errorf("marshal video analysis: %w", err)
+	}
+	vp := r.q.VideoProject
+	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
+		vp.Analysis.Value(encoded),
+	)
+	if err != nil {
+		return fmt.Errorf("update video project analysis: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+func (r *VideoProjectRepository) UpdateShorts(ctx context.Context, id int64, shorts []domain.VideoShort) error {
+	encoded, err := marshalJSON(shorts, []domain.VideoShort{})
+	if err != nil {
+		return fmt.Errorf("marshal video shorts: %w", err)
+	}
+	vp := r.q.VideoProject
+	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
+		vp.Shorts.Value(encoded),
+	)
+	if err != nil {
+		return fmt.Errorf("update video project shorts: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+func (r *VideoProjectRepository) UpdateAssets(ctx context.Context, id int64, assets domain.VideoProjectAssets) error {
+	encoded, err := marshalJSON(assets, domain.VideoProjectAssets{})
+	if err != nil {
+		return fmt.Errorf("marshal video assets: %w", err)
+	}
+	vp := r.q.VideoProject
+	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
+		vp.Assets.Value(encoded),
+	)
+	if err != nil {
+		return fmt.Errorf("update video project assets: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+func (r *VideoProjectRepository) UpdateMetadata(ctx context.Context, id int64, metadata map[string]any) error {
+	encoded, err := marshalJSON(metadata, map[string]any{})
+	if err != nil {
+		return fmt.Errorf("marshal video metadata: %w", err)
+	}
+	vp := r.q.VideoProject
+	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
+		vp.Metadata.Value(encoded),
+	)
+	if err != nil {
+		return fmt.Errorf("update video project metadata: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+func (r *VideoProjectRepository) UpdateTitle(ctx context.Context, id int64, title string) error {
+	vp := r.q.VideoProject
+	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
+		vp.Title.Value(title),
+	)
+	if err != nil {
+		return fmt.Errorf("update video project title: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+func (r *VideoProjectRepository) Delete(ctx context.Context, id int64) error {
+	vp := r.q.VideoProject
+	if _, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).Delete(); err != nil {
+		return fmt.Errorf("delete video project: %w", err)
+	}
+	return nil
+}
+
+func requireVideoProject(rowsAffected int64) error {
+	if rowsAffected == 0 {
+		return domain.ErrVideoProjectNotFound
+	}
+	return nil
+}
+
+func marshalJSON[T any](value T, zero T) (string, error) {
+	// Treat empty maps/slices as zero so the column falls back to its
+	// JSON default instead of storing null.
+	b, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	if string(b) == "null" {
+		b, err = json.Marshal(zero)
+		if err != nil {
+			return "", err
+		}
+	}
+	return string(b), nil
+}
+
+func toDomainVideoProject(record *model.VideoProject) (*domain.VideoProject, error) {
+	var transcript domain.VideoTranscript
+	if record.Transcript != "" {
+		if err := json.Unmarshal([]byte(record.Transcript), &transcript); err != nil {
+			return nil, fmt.Errorf("unmarshal video transcript: %w", err)
+		}
+	}
+	translations := map[string][]domain.VideoTranscriptSegment{}
+	if record.Translations != "" {
+		if err := json.Unmarshal([]byte(record.Translations), &translations); err != nil {
+			return nil, fmt.Errorf("unmarshal video translations: %w", err)
+		}
+	}
+	var analysis domain.VideoAnalysis
+	if record.Analysis != "" {
+		if err := json.Unmarshal([]byte(record.Analysis), &analysis); err != nil {
+			return nil, fmt.Errorf("unmarshal video analysis: %w", err)
+		}
+	}
+	shorts := []domain.VideoShort{}
+	if record.Shorts != "" {
+		if err := json.Unmarshal([]byte(record.Shorts), &shorts); err != nil {
+			return nil, fmt.Errorf("unmarshal video shorts: %w", err)
+		}
+	}
+	var assets domain.VideoProjectAssets
+	if record.Assets != "" {
+		if err := json.Unmarshal([]byte(record.Assets), &assets); err != nil {
+			return nil, fmt.Errorf("unmarshal video assets: %w", err)
+		}
+	}
+	metadata := map[string]any{}
+	if record.Metadata != "" {
+		if err := json.Unmarshal([]byte(record.Metadata), &metadata); err != nil {
+			return nil, fmt.Errorf("unmarshal video metadata: %w", err)
+		}
+	}
+	captions := map[string]domain.VideoCaptionFile{}
+	if record.Captions != "" {
+		if err := json.Unmarshal([]byte(record.Captions), &captions); err != nil {
+			return nil, fmt.Errorf("unmarshal video captions: %w", err)
+		}
+	}
+
+	return &domain.VideoProject{
+		ID:              record.ID,
+		UserID:          record.UserID,
+		ClientID:        record.ClientID,
+		Title:           record.Title,
+		SourceFilename:  record.SourceFilename,
+		SourcePath:      record.SourcePath,
+		SourceSizeBytes: record.SourceSizeBytes,
+		DurationSeconds: record.DurationSeconds,
+		Width:           int(record.Width),
+		Height:          int(record.Height),
+		Status:          record.Status,
+		Language:        record.Language,
+		ErrorMessage:    record.ErrorMessage,
+		Transcript:      transcript,
+		Translations:    translations,
+		Captions:        captions,
+		Analysis:        analysis,
+		Shorts:          shorts,
+		Assets:          assets,
+		Metadata:        metadata,
+		CreatedAt:       record.CreatedAt,
+		UpdatedAt:       record.UpdatedAt,
+	}, nil
+}

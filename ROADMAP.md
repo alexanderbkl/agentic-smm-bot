@@ -4,6 +4,7 @@ Here is the structured command map and routing architecture for your backend. Co
 
 ### Recent implementation updates
 
+* Added **🎬 Video Studio**: long-form video uploads are transcribed (whisper.cpp), translated into English, Spanish, Russian and German, and cut into up to five vertical shorts. It is available in the Telegram bot (`/video`, `menu.video_studio`, `vs:*`) and the web app (`/video-studio`), backed by `/api/v1/video-projects` and a background River `video` queue. The bot delivers shorts and SRT files into the chat; large uploads are routed to the web studio because of Telegram's download cap.
 * Image generation buttons under post variations were generalized from hardcoded DALL-E wording to provider-agnostic **🎨 Generate Image** routing through `ports.ImageProvider`.
 * Added a standalone video generation path from client menu with media upload (image or short video), optional prompt + negative prompt, and cached result that can be attached to a draft later.
 * Added direct custom media upload support inside create-post variation cards (**📤 Upload media**) with persistence as `provider=user_upload`.

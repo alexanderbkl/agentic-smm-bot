@@ -375,12 +375,44 @@ queue API has no webhook), so poll less aggressively (every ~5s).
   attach to the video's own draft or create one from its prompt (bot keepVideo semantics)
 - `POST /api/v1/videos/{id}/discard` → `204`
 
+## Video Studio (🎬 Captions & Shorts)
+
+Long-form uploads that are transcribed on-device (whisper.cpp), translated with the configured LLM
+into English, Spanish, Russian and German, and cut into up to five vertical shorts. Processing runs
+in a background River `video` queue (one worker), so the upload returns immediately and the client
+polls until `status` is `"ready"` or `"failed"`.
+
+- `POST /api/v1/video-projects` — `multipart/form-data` with a `file` (MP4, MOV, M4V, WEBM, MKV,
+  AVI or MPEG) and an optional `client_id`. Limited to `VIDEO_MAX_UPLOAD_MB` (1 GB by default);
+  larger uploads return `413`. → `202 Accepted` with `{ "project": VideoProject }` in
+  `status: "queued"`. `501` when the server has no video toolchain configured.
+- `GET /api/v1/video-projects?client_id=&limit=&offset=` → `{ "projects": VideoProject[],
+  "total": number }`, newest first. List responses omit `transcript`/`segments`.
+- `GET /api/v1/video-projects/{id}` — poll every ~5 s until `status` is `"ready"`/`"failed"`; the
+  full transcript and timed `segments` are included.
+- `PATCH /api/v1/video-projects/{id}` — `{ "title" }` (max 140 chars) → updated `VideoProject`.
+- `DELETE /api/v1/video-projects/{id}` → `204`; removes the row and every generated file.
+- `POST /api/v1/video-projects/{id}/shorts/{index}/renders` — `{ "language": "es" }` burns that
+  language's captions into the short and returns the updated project with a new `renders[]` entry.
+  The result is cached, so repeat requests are cheap.
+- `GET /api/v1/media/video-projects/{id}/{kind}` — streams `source`, `preview` (captioned excerpt),
+  `subtitled` (full MP4 with four selectable mov_text subtitle tracks), `poster`, `contact`
+  (contact sheet), `caption-srt`/`caption-vtt` (`?lang=`), `short`/`short-poster` (`?index=`) or
+  `short-render` (`?lang=&index=`). Add `download=1` to force an attachment.
+
+Each ready project carries one `captions` entry per language with `srt_url`/`vtt_url`, an `analysis`
+summary/hook/tags, `assets` URLs, and `shorts` with `start`/`end`, `title`, `hook`, `reason`,
+`score`, `video_url`, `poster_url` and cached `renders`. Shorts are 9:16 with the source-language
+captions burned in. If a translation fails, that track falls back to the source text and the reason
+is reported in `translation_errors`.
+
 ## Authenticated media streaming
 
-`GET /api/v1/media/images/{id}` / `GET /api/v1/media/videos/{id}` stream the generated file bytes
-with the correct `Content-Type`, gated by the same ownership check as every other endpoint
-(accepts the `Authorization` header with a JWT or API token, or — JWT only — an `?access_token=`
-query parameter).
+`GET /api/v1/media/images/{id}` / `GET /api/v1/media/videos/{id}` /
+`GET /api/v1/media/video-projects/{id}/{kind}` stream the generated file bytes with the correct
+`Content-Type`, gated by the same ownership check as every other endpoint (accepts the
+`Authorization` header with a JWT or API token, or — JWT only — an `?access_token=` query
+parameter). Range requests are supported, so video assets can be scrubbed by the browser.
 
 ## Errors
 
@@ -396,8 +428,9 @@ Everything the Telegram bot can do (see [`ENDPOINTS.md`](./ENDPOINTS.md)) is rea
 an API token: clients and social connections, post ideas / modify / ⚡ newsjack / 🔥 roast / 🗓 bulk
 plan and the interactive content planner, drafts (including text edits, AI rewrites and media
 regeneration), image generation + photo edits, standalone images, video generation (image-to-video
-or from an uploaded image/video), own-media uploads, keep/discard, publishing and scheduling,
-usage/pricing/referral and settings. Telegram-only flows are payments (Telegram Stars, see *Buying
+or from an uploaded image/video), Video Studio uploads with multi-language captions and extracted
+shorts, own-media uploads, keep/discard, publishing and scheduling, usage/pricing/referral and
+settings. Telegram-only flows are payments (Telegram Stars, see *Buying
 credits*) and the `/weblogin` login link itself. Items listed only in `ROADMAP.md` (reels, stories,
 competitors, analytics) are not implemented in the bot yet and therefore have no REST routes.
 

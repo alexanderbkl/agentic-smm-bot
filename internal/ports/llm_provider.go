@@ -134,6 +134,29 @@ type DraftCritique struct {
 	CostUSD *float64
 }
 
+// VideoTaskRequest is a generic text (+ optional vision) completion used by
+// the Video Studio for transcript translation, video analysis and short
+// ranking. Introducing one generic method (rather than a method per task)
+// keeps every provider adapter small while letting the application own all
+// prompts and JSON contracts.
+type VideoTaskRequest struct {
+	SystemPrompt string
+	UserPrompt   string
+	// Images are raw image bytes analyzed alongside the prompt (e.g. a
+	// contact-sheet JPEG of the video). Providers without vision support
+	// ignore them.
+	Images [][]byte
+	// JSONMode asks providers with native JSON support to constrain the
+	// response to a JSON object.
+	JSONMode bool
+}
+
+// VideoTaskResponse is the raw completion plus its estimated cost.
+type VideoTaskResponse struct {
+	Text    string
+	CostUSD *float64
+}
+
 type LLMProvider interface {
 	GeneratePostIdeas(ctx context.Context, req PostIdeasRequest) (*PostIdeasResponse, error)
 	ExplainModeration(ctx context.Context, req ModerationExplanationRequest) (string, error)
@@ -161,4 +184,8 @@ type LLMProvider interface {
 	// returns the critique written in language. draftImage, when non-empty,
 	// is analyzed with the provider's vision capabilities.
 	CritiqueDraft(ctx context.Context, clientProfile, draftText string, draftImage []byte, language string) (*DraftCritique, error)
+	// RunVideoTask performs a generic completion for the Video Studio:
+	// transcript translation, video understanding from a contact sheet,
+	// and short ranking. Implementations may ignore Images.
+	RunVideoTask(ctx context.Context, req VideoTaskRequest) (*VideoTaskResponse, error)
 }

@@ -31,6 +31,7 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		UsageEvent:           newUsageEvent(db, opts...),
 		User:                 newUser(db, opts...),
 		UserMessage:          newUserMessage(db, opts...),
+		VideoProject:         newVideoProject(db, opts...),
 		WebLoginToken:        newWebLoginToken(db, opts...),
 		WithdrawalMessage:    newWithdrawalMessage(db, opts...),
 		WithdrawalRequest:    newWithdrawalRequest(db, opts...),
@@ -55,6 +56,7 @@ type Query struct {
 	UsageEvent           usageEvent
 	User                 user
 	UserMessage          userMessage
+	VideoProject         videoProject
 	WebLoginToken        webLoginToken
 	WithdrawalMessage    withdrawalMessage
 	WithdrawalRequest    withdrawalRequest
@@ -82,6 +84,7 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		UsageEvent:           q.UsageEvent.clone(db),
 		User:                 q.User.clone(db),
 		UserMessage:          q.UserMessage.clone(db),
+		VideoProject:         q.VideoProject.clone(db),
 		WebLoginToken:        q.WebLoginToken.clone(db),
 		WithdrawalMessage:    q.WithdrawalMessage.clone(db),
 		WithdrawalRequest:    q.WithdrawalRequest.clone(db),
@@ -114,6 +117,7 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		UsageEvent:           q.UsageEvent.replaceDB(db),
 		User:                 q.User.replaceDB(db),
 		UserMessage:          q.UserMessage.replaceDB(db),
+		VideoProject:         q.VideoProject.replaceDB(db),
 		WebLoginToken:        q.WebLoginToken.replaceDB(db),
 		WithdrawalMessage:    q.WithdrawalMessage.replaceDB(db),
 		WithdrawalRequest:    q.WithdrawalRequest.replaceDB(db),
@@ -136,6 +140,7 @@ type queryCtx struct {
 	UsageEvent           *usageEventDo
 	User                 *userDo
 	UserMessage          *userMessageDo
+	VideoProject         *videoProjectDo
 	WebLoginToken        *webLoginTokenDo
 	WithdrawalMessage    *withdrawalMessageDo
 	WithdrawalRequest    *withdrawalRequestDo
@@ -158,6 +163,7 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		UsageEvent:           q.UsageEvent.WithContext(ctx),
 		User:                 q.User.WithContext(ctx),
 		UserMessage:          q.UserMessage.WithContext(ctx),
+		VideoProject:         q.VideoProject.WithContext(ctx),
 		WebLoginToken:        q.WebLoginToken.WithContext(ctx),
 		WithdrawalMessage:    q.WithdrawalMessage.WithContext(ctx),
 		WithdrawalRequest:    q.WithdrawalRequest.WithContext(ctx),

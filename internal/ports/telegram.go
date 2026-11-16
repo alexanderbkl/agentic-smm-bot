@@ -22,6 +22,10 @@ type TelegramSender interface {
 	// with a caption and inline keyboard, used to deliver generated videos
 	// with their Keep/Delete/Discard actions.
 	SendVideoWithInlineKeyboard(chatID int64, video []byte, filename string, caption string, rows [][]InlineButton) error
+	// SendDocumentWithInlineKeyboard sends raw file bytes as a document
+	// message with a caption and inline keyboard, used to deliver caption
+	// files (SRT/VTT) and other video attachments.
+	SendDocumentWithInlineKeyboard(chatID int64, document []byte, filename string, caption string, rows [][]InlineButton) error
 	// AnswerCallbackQuery acknowledges a callback query, optionally showing a
 	// short toast to the user, and stops the client-side loading spinner.
 	AnswerCallbackQuery(callbackID string, text string) error

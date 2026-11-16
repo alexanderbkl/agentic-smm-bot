@@ -1,0 +1,110 @@
+---
+title: Video Studio
+description: Upload a long video, get captions in English, Spanish, Russian and German, and cut up to five vertical shorts.
+---
+
+Video Studio turns a long video into publishable assets. Upload an MP4, MOV, WEBM or MKV and the API transcribes it, detects the spoken language, translates the transcript into English, Spanish, Russian and German, and extracts up to five vertical shorts with burned-in captions.
+
+Processing is **asynchronous** and can take a while for long videos, so the upload returns immediately with `status: "queued"`. Poll the project every ~5 s until `status` is `ready` or `failed`.
+
+| Method | Path | Body | Response |
+| --- | --- | --- | --- |
+| POST | `/api/v1/video-projects` | `multipart/form-data` with `file` and optional `client_id` | `202 { project }` |
+| GET | `/api/v1/video-projects?client_id=&limit=&offset=` | — | `{ "projects": VideoProject[], "total": number }` |
+| GET | `/api/v1/video-projects/{id}` | — | `VideoProject`, including transcript and segments |
+| PATCH | `/api/v1/video-projects/{id}` | `{ "title" }` | `VideoProject` |
+| DELETE | `/api/v1/video-projects/{id}` | — | `204` |
+| POST | `/api/v1/video-projects/{id}/shorts/{index}/renders` | `{ "language": "es" }` | `VideoProject` with the new render |
+| GET | `/api/v1/media/video-projects/{id}/{kind}` | — | Asset bytes |
+
+Uploads are limited to `VIDEO_MAX_UPLOAD_MB` (1 GB by default). Larger files return `413`.
+
+## Upload and poll
+
+```bash
+PROJECT=$(curl -s -X POST "$BASE/api/v1/video-projects" \
+  -H "Authorization: Bearer $SMM_TOKEN" \
+  -F "file=@episode.mp4" \
+  -F "client_id=7")
+ID=$(echo "$PROJECT" | jq -r .project.id)
+
+while :; do
+  s=$(curl -s "$BASE/api/v1/video-projects/$ID" -H "Authorization: Bearer $SMM_TOKEN" | jq -r .status)
+  [ "$s" = ready ] || [ "$s" = failed ] && break
+  sleep 5
+done
+```
+
+`progress` is a coarse 0–100 number for progress bars. List responses omit `transcript` and `segments`; fetch the project by ID for the full text.
+
+## Captions
+
+Every finished project exposes one entry per language in `captions`:
+
+```json
+{
+  "language": "de",
+  "label": "Deutsch",
+  "srt_url": "/api/v1/media/video-projects/12/caption-srt?lang=de",
+  "vtt_url": "/api/v1/media/video-projects/12/caption-vtt?lang=de",
+  "is_source": false
+}
+```
+
+`is_source` marks the detected spoken language. If the LLM translation fails for a language, that track falls back to the source text and `translation_errors` records why.
+
+The full-length video at `assets.subtitled_url` carries all four subtitle tracks as *selectable* `mov_text` streams. `assets.preview_url` is a short excerpt with captions burned in.
+
+## Shorts
+
+`shorts` holds up to five vertical clips, ranked from the transcript and refined by the LLM:
+
+```json
+{
+  "index": 0,
+  "start": 412.5,
+  "end": 447.2,
+  "duration": 34.7,
+  "title": "The pricing mistake nobody warns you about",
+  "hook": "Most founders get this wrong on day one.",
+  "reason": "Self-contained story with a clear payoff.",
+  "score": 0.87,
+  "video_url": "/api/v1/media/video-projects/12/short?index=0",
+  "poster_url": "/api/v1/media/video-projects/12/short-poster?index=0",
+  "renders": []
+}
+```
+
+Shorts are cropped to 9:16 with the source-language captions burned in. To burn another language, request a render:
+
+```bash
+curl -s -X POST "$BASE/api/v1/video-projects/$ID/shorts/0/renders" \
+  -H "Authorization: Bearer $SMM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"language":"es"}'
+```
+
+Renders are cached, so repeat requests return the existing file at `renders[].url`.
+
+## Media kinds
+
+`GET /api/v1/media/video-projects/{id}/{kind}` serves the generated files:
+
+| `kind` | Extra query | File |
+| --- | --- | --- |
+| `source` | — | Original upload |
+| `preview` | — | Captioned excerpt (MP4) |
+| `subtitled` | — | Full video with four subtitle tracks |
+| `poster` | — | Cover frame (JPEG) |
+| `contact` | — | Contact sheet of frames (JPEG) |
+| `caption-srt` | `lang` | SRT captions |
+| `caption-vtt` | `lang` | WebVTT captions |
+| `short` | `index` | Vertical short (MP4) |
+| `short-poster` | `index` | Short cover (JPEG) |
+| `short-render` | `lang`, `index` | Short with another language burned in |
+
+Add `download=1` to force `Content-Disposition: attachment`. Like other media routes, these accept the `Authorization` header (JWT or API token) or, for JWT only, `?access_token=`.
+
+## Telegram
+
+The bot exposes the same feature under **🎬 Video Studio**. Telegram limits bot file downloads to ~20 MB, so smaller videos are processed directly in the chat and larger ones link to the web studio. When a project finishes, the bot sends the shorts and one SRT file per language automatically.

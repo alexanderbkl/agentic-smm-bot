@@ -382,3 +382,92 @@ export type ContentPlanSaveResponse = {
   saved: number;
   failed: number;
 };
+
+// --- Video Studio ---------------------------------------------------------
+
+export type VideoProjectStatus = "uploaded" | "queued" | "processing" | "ready" | "failed";
+
+export type VideoProjectSegment = {
+  start: number;
+  end: number;
+  text: string;
+};
+
+export type VideoProjectCaption = {
+  language: string;
+  label: string;
+  srt_url: string;
+  vtt_url: string;
+  is_source: boolean;
+};
+
+export type VideoProjectShortRender = {
+  language: string;
+  label: string;
+  url: string;
+};
+
+export type VideoProjectShort = {
+  index: number;
+  start: number;
+  end: number;
+  duration: number;
+  title: string;
+  hook: string;
+  reason: string;
+  score: number;
+  video_url?: string;
+  poster_url?: string;
+  renders: VideoProjectShortRender[];
+};
+
+export type VideoProjectAnalysis = {
+  title: string;
+  summary: string;
+  hook: string;
+  tags: string[];
+  topics: string[];
+  language: string;
+};
+
+export type VideoProjectAssets = {
+  poster_url?: string;
+  contact_sheet_url?: string;
+  preview_url?: string;
+  preview_seconds?: number;
+  subtitled_url?: string;
+  source_url?: string;
+};
+
+export type VideoProject = {
+  id: number;
+  client_id?: number;
+  title: string;
+  status: VideoProjectStatus;
+  progress: number;
+  source_filename: string;
+  source_size_bytes: number;
+  duration_seconds: number;
+  width: number;
+  height: number;
+  language: string;
+  error_message?: string;
+  created_at: string;
+  updated_at: string;
+  transcript?: string;
+  segments?: VideoProjectSegment[];
+  captions: VideoProjectCaption[];
+  analysis: VideoProjectAnalysis;
+  shorts: VideoProjectShort[];
+  assets: VideoProjectAssets;
+  translation_errors?: Record<string, string>;
+};
+
+export type VideoProjectListResponse = {
+  projects: VideoProject[];
+  total: number;
+};
+
+export type VideoProjectCreateResponse = {
+  project: VideoProject;
+};

@@ -38,20 +38,21 @@ type CallbackQuery struct {
 // incoming reply-keyboard text against these keys with MatchesMenuButton
 // rather than comparing literal strings.
 const (
-	MenuKeyNewClient  = "menu.new_client"
-	MenuKeyMyClients  = "menu.my_clients"
-	MenuKeyCreatePost = "menu.create_post"
-	MenuKeySupport    = "menu.support"
-	MenuKeyLanguage   = "menu.language"
-	MenuKeyWebLogin   = "menu.web_login"
-	MenuKeyUsage      = "menu.usage"
-	MenuKeyTimezone   = "menu.timezone"
-	MenuKeyBuyCredit  = "menu.buy_credit"
-	MenuKeyReferral   = "menu.referral"
-	MenuKeyAdmin      = "menu.admin"
+	MenuKeyNewClient   = "menu.new_client"
+	MenuKeyMyClients   = "menu.my_clients"
+	MenuKeyCreatePost  = "menu.create_post"
+	MenuKeyVideoStudio = "menu.video_studio"
+	MenuKeySupport     = "menu.support"
+	MenuKeyLanguage    = "menu.language"
+	MenuKeyWebLogin    = "menu.web_login"
+	MenuKeyUsage       = "menu.usage"
+	MenuKeyTimezone    = "menu.timezone"
+	MenuKeyBuyCredit   = "menu.buy_credit"
+	MenuKeyReferral    = "menu.referral"
+	MenuKeyAdmin       = "menu.admin"
 )
 
-var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyBuyCredit, MenuKeyReferral, MenuKeyTimezone}
+var mainMenuKeys = []string{MenuKeyNewClient, MenuKeyMyClients, MenuKeyCreatePost, MenuKeyVideoStudio, MenuKeySupport, MenuKeyLanguage, MenuKeyWebLogin, MenuKeyUsage, MenuKeyBuyCredit, MenuKeyReferral, MenuKeyTimezone}
 
 // mainMenuButtons renders the persistent reply keyboard labels in lang.
 func mainMenuButtons(lang i18n.Language) []string {
@@ -128,6 +129,14 @@ type BotUseCase struct {
 	// jobs is optional: if nil, "Schedule Post" falls back to failing
 	// with a clear error rather than silently doing nothing.
 	jobs ports.JobEnqueuer
+	// video is optional: nil disables the Video Studio menu/upload flow.
+	video *VideoStudio
+	// videoUploadAwaiting marks chats where the next video/document upload
+	// belongs to the Video Studio.
+	videoUploadAwaiting sync.Map
+	// videoWatchers deduplicates the background status polls started for an
+	// uploaded project (keyed by project ID).
+	videoWatchers sync.Map
 	// usage is optional: if nil, text generation costs are not added to
 	// the per-user usage ledger (see SetUsageRepository).
 	usage ports.UsageRepository

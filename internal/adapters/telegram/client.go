@@ -90,6 +90,20 @@ func (c *Client) SendVideoWithInlineKeyboard(chatID int64, video []byte, filenam
 	return nil
 }
 
+// SendDocumentWithInlineKeyboard sends raw file bytes as a document message
+// with a caption and inline keyboard attached, used for Video Studio caption
+// files and oversized clips that cannot be sent as video messages.
+func (c *Client) SendDocumentWithInlineKeyboard(chatID int64, document []byte, filename string, caption string, rows [][]ports.InlineButton) error {
+	msg := tgbotapi.NewDocument(chatID, tgbotapi.FileBytes{Name: filename, Bytes: document})
+	msg.Caption = textlimit.TruncateUTF16(caption, textlimit.TelegramMediaCaption)
+	msg.ReplyMarkup = inlineKeyboard(rows)
+
+	if _, err := c.bot.Send(msg); err != nil {
+		return fmt.Errorf("send telegram document with inline keyboard: %w", err)
+	}
+	return nil
+}
+
 // AnswerCallbackQuery acknowledges a callback query so Telegram stops
 // showing the loading spinner on the tapped button.
 func (c *Client) AnswerCallbackQuery(callbackID string, text string) error {

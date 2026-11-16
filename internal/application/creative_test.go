@@ -68,6 +68,10 @@ func (s *scriptedCreativeLLM) CritiqueDraft(_ context.Context, profile, text str
 	return &ports.DraftCritique{Text: "Would not stop scrolling. 4/10."}, nil
 }
 
+func (s *scriptedCreativeLLM) RunVideoTask(_ context.Context, _ ports.VideoTaskRequest) (*ports.VideoTaskResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
 type fakePreviewer struct{ urls []string }
 
 func (f *fakePreviewer) Preview(_ context.Context, rawURL string) (*ports.LinkPreview, error) {

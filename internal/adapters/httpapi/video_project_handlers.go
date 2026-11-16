@@ -1,0 +1,508 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+)
+
+// --- DTOs -----------------------------------------------------------------
+
+type videoProjectSegmentDTO struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	Text  string  `json:"text"`
+}
+
+type videoProjectCaptionDTO struct {
+	Language string `json:"language"`
+	Label    string `json:"label"`
+	SRTURL   string `json:"srt_url"`
+	VTTURL   string `json:"vtt_url"`
+	IsSource bool   `json:"is_source"`
+}
+
+type videoProjectShortRenderDTO struct {
+	Language string `json:"language"`
+	Label    string `json:"label"`
+	URL      string `json:"url"`
+}
+
+type videoProjectShortDTO struct {
+	Index     int                          `json:"index"`
+	Start     float64                      `json:"start"`
+	End       float64                      `json:"end"`
+	Duration  float64                      `json:"duration"`
+	Title     string                       `json:"title"`
+	Hook      string                       `json:"hook"`
+	Reason    string                       `json:"reason"`
+	Score     float64                      `json:"score"`
+	VideoURL  string                       `json:"video_url,omitempty"`
+	PosterURL string                       `json:"poster_url,omitempty"`
+	Renders   []videoProjectShortRenderDTO `json:"renders"`
+}
+
+type videoProjectAssetsDTO struct {
+	PosterURL       string  `json:"poster_url,omitempty"`
+	ContactSheetURL string  `json:"contact_sheet_url,omitempty"`
+	PreviewURL      string  `json:"preview_url,omitempty"`
+	PreviewSeconds  float64 `json:"preview_seconds,omitempty"`
+	SubtitledURL    string  `json:"subtitled_url,omitempty"`
+	SourceURL       string  `json:"source_url,omitempty"`
+}
+
+type videoProjectAnalysisDTO struct {
+	Title    string   `json:"title"`
+	Summary  string   `json:"summary"`
+	Hook     string   `json:"hook"`
+	Tags     []string `json:"tags"`
+	Topics   []string `json:"topics"`
+	Language string   `json:"language"`
+}
+
+type videoProjectDTO struct {
+	ID                int64                    `json:"id"`
+	ClientID          *int64                   `json:"client_id,omitempty"`
+	Title             string                   `json:"title"`
+	Status            string                   `json:"status"`
+	Progress          int                      `json:"progress"`
+	SourceFilename    string                   `json:"source_filename"`
+	SourceSizeBytes   int64                    `json:"source_size_bytes"`
+	DurationSeconds   float64                  `json:"duration_seconds"`
+	Width             int                      `json:"width"`
+	Height            int                      `json:"height"`
+	Language          string                   `json:"language"`
+	ErrorMessage      string                   `json:"error_message,omitempty"`
+	CreatedAt         time.Time                `json:"created_at"`
+	UpdatedAt         time.Time                `json:"updated_at"`
+	Transcript        string                   `json:"transcript,omitempty"`
+	Segments          []videoProjectSegmentDTO `json:"segments,omitempty"`
+	Captions          []videoProjectCaptionDTO `json:"captions"`
+	Analysis          videoProjectAnalysisDTO  `json:"analysis"`
+	Shorts            []videoProjectShortDTO   `json:"shorts"`
+	Assets            videoProjectAssetsDTO    `json:"assets"`
+	TranslationErrors map[string]string        `json:"translation_errors,omitempty"`
+}
+
+type videoProjectListResponse struct {
+	Projects []videoProjectDTO `json:"projects"`
+	Total    int64             `json:"total"`
+}
+
+type videoProjectCreateResponse struct {
+	Project videoProjectDTO `json:"project"`
+}
+
+type videoProjectUpdateRequest struct {
+	Title string `json:"title"`
+}
+
+type videoShortRenderRequest struct {
+	Language string `json:"language"`
+}
+
+// --- Handlers -------------------------------------------------------------
+
+func (s *Server) requireVideoStudio(w http.ResponseWriter) bool {
+	if s.videoStudio == nil {
+		writeError(w, http.StatusNotImplemented, "video studio is not configured")
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleCreateVideoProject(w http.ResponseWriter, r *http.Request, userID int64) {
+	if !s.requireVideoStudio(w) {
+		return
+	}
+	limit := s.videoStudio.MaxUploadBytes
+	if limit <= 0 {
+		limit = 1 << 30
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit+16<<20)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		if strings.Contains(err.Error(), "request body too large") {
+			writeError(w, http.StatusRequestEntityTooLarge, "video file is too large")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid multipart upload")
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "missing file field")
+		return
+	}
+	defer file.Close()
+
+	var clientID *int64
+	if raw := strings.TrimSpace(r.FormValue("client_id")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid client_id")
+			return
+		}
+		clientID = &id
+	}
+
+	project, err := s.videoStudio.CreateProject(r.Context(), userID, clientID, header.Filename, file)
+	if err != nil {
+		if errors.Is(err, application.ErrVideoTooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "video file is too large")
+			return
+		}
+		if errors.Is(err, application.ErrForbidden) {
+			writeError(w, http.StatusForbidden, "client not found")
+			return
+		}
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, videoProjectCreateResponse{Project: s.videoProjectDTO(*project, false)})
+}
+
+func (s *Server) handleListVideoProjects(w http.ResponseWriter, r *http.Request, userID int64) {
+	if !s.requireVideoStudio(w) {
+		return
+	}
+	var clientID *int64
+	if raw := r.URL.Query().Get("client_id"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid client_id")
+			return
+		}
+		clientID = &id
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	projects, total, err := s.videoStudio.ListProjects(r.Context(), userID, clientID, limit, offset)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]videoProjectDTO, 0, len(projects))
+	for _, project := range projects {
+		out = append(out, s.videoProjectDTO(project, false))
+	}
+	writeJSON(w, http.StatusOK, videoProjectListResponse{Projects: out, Total: total})
+}
+
+func (s *Server) handleGetVideoProject(w http.ResponseWriter, r *http.Request, userID int64) {
+	if !s.requireVideoStudio(w) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid video project id")
+		return
+	}
+	project, err := s.videoStudio.GetProject(r.Context(), userID, id)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.videoProjectDTO(*project, true))
+}
+
+func (s *Server) handleUpdateVideoProject(w http.ResponseWriter, r *http.Request, userID int64) {
+	if !s.requireVideoStudio(w) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid video project id")
+		return
+	}
+	var req videoProjectUpdateRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	project, err := s.videoStudio.RenameProject(r.Context(), userID, id, req.Title)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.videoProjectDTO(*project, true))
+}
+
+func (s *Server) handleDeleteVideoProject(w http.ResponseWriter, r *http.Request, userID int64) {
+	if !s.requireVideoStudio(w) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid video project id")
+		return
+	}
+	if err := s.videoStudio.DeleteProject(r.Context(), userID, id); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleRenderVideoShort(w http.ResponseWriter, r *http.Request, userID int64) {
+	if !s.requireVideoStudio(w) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid video project id")
+		return
+	}
+	index, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil || index < 0 {
+		writeError(w, http.StatusBadRequest, "invalid short index")
+		return
+	}
+	var req videoShortRenderRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if _, err := s.videoStudio.RenderShortLanguage(r.Context(), userID, id, index, strings.ToLower(strings.TrimSpace(req.Language))); err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	project, err := s.videoStudio.GetProject(r.Context(), userID, id)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.videoProjectDTO(*project, true))
+}
+
+func (s *Server) handleVideoProjectMedia(w http.ResponseWriter, r *http.Request, userID int64) {
+	if !s.requireVideoStudio(w) {
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid video project id")
+		return
+	}
+	index := 0
+	if raw := r.URL.Query().Get("index"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			index = parsed
+		}
+	}
+	asset, err := s.videoStudio.Asset(r.Context(), userID, id, r.PathValue("kind"), r.URL.Query().Get("lang"), index)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), "video asset not found")
+		return
+	}
+
+	f, err := os.Open(asset.Path)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "video asset not found")
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read video asset")
+		return
+	}
+
+	contentType := mediaContentType(asset.Path)
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	if r.URL.Query().Get("download") != "" {
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", asset.Filename))
+	}
+	w.Header().Set("Accept-Ranges", "bytes")
+	http.ServeContent(w, r, asset.Filename, info.ModTime(), f)
+}
+
+func mediaContentType(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".srt":
+		return "application/x-subrip; charset=utf-8"
+	case ".vtt":
+		return "text/vtt; charset=utf-8"
+	default:
+		return mime.TypeByExtension(filepath.Ext(path))
+	}
+}
+
+func (s *Server) videoProjectDTO(project domain.VideoProject, detail bool) videoProjectDTO {
+	dto := videoProjectDTO{
+		ID:              project.ID,
+		ClientID:        project.ClientID,
+		Title:           project.Title,
+		Status:          project.Status,
+		Progress:        videoProjectProgress(project),
+		SourceFilename:  project.SourceFilename,
+		SourceSizeBytes: project.SourceSizeBytes,
+		DurationSeconds: project.DurationSeconds,
+		Width:           project.Width,
+		Height:          project.Height,
+		Language:        project.Language,
+		ErrorMessage:    project.ErrorMessage,
+		CreatedAt:       project.CreatedAt,
+		UpdatedAt:       project.UpdatedAt,
+		Captions:        []videoProjectCaptionDTO{},
+		Shorts:          []videoProjectShortDTO{},
+		Analysis: videoProjectAnalysisDTO{
+			Title:    project.Analysis.Title,
+			Summary:  project.Analysis.Summary,
+			Hook:     project.Analysis.Hook,
+			Tags:     nonNilStrings(project.Analysis.Tags),
+			Topics:   nonNilStrings(project.Analysis.Topics),
+			Language: project.Analysis.Language,
+		},
+		Assets: videoProjectAssetsDTO{
+			SourceURL:      fmt.Sprintf("/api/v1/media/video-projects/%d/source", project.ID),
+			SubtitledURL:   mediaURL(project.ID, "subtitled", "", 0),
+			PreviewSeconds: project.Assets.PreviewSeconds,
+		},
+	}
+	if project.Assets.Poster != "" {
+		dto.Assets.PosterURL = mediaURL(project.ID, "poster", "", 0)
+	}
+	if project.Assets.ContactSheet != "" {
+		dto.Assets.ContactSheetURL = mediaURL(project.ID, "contact", "", 0)
+	}
+	if project.Assets.Preview != "" {
+		dto.Assets.PreviewURL = mediaURL(project.ID, "preview", "", 0)
+	}
+	if project.Assets.Subtitled == "" {
+		dto.Assets.SubtitledURL = ""
+	}
+
+	for _, lang := range domain.CaptionLanguages {
+		caption, ok := project.Captions[lang]
+		if !ok || caption.SRT == "" {
+			continue
+		}
+		dto.Captions = append(dto.Captions, videoProjectCaptionDTO{
+			Language: lang,
+			Label:    domain.CaptionLanguageLabel(lang),
+			SRTURL:   mediaURL(project.ID, "caption-srt", lang, 0),
+			VTTURL:   mediaURL(project.ID, "caption-vtt", lang, 0),
+			IsSource: lang == project.Language,
+		})
+	}
+
+	for _, short := range project.Shorts {
+		item := videoProjectShortDTO{
+			Index:    short.Index,
+			Start:    short.Start,
+			End:      short.End,
+			Duration: short.End - short.Start,
+			Title:    short.Title,
+			Hook:     short.Hook,
+			Reason:   short.Reason,
+			Score:    short.Score,
+			Renders:  []videoProjectShortRenderDTO{},
+		}
+		if short.FilePath != "" {
+			item.VideoURL = mediaURL(project.ID, "short", "", short.Index)
+		}
+		if short.ThumbnailPath != "" {
+			item.PosterURL = mediaURL(project.ID, "short-poster", "", short.Index)
+		}
+		for _, lang := range domain.CaptionLanguages {
+			if short.Renders[lang] != "" {
+				item.Renders = append(item.Renders, videoProjectShortRenderDTO{
+					Language: lang,
+					Label:    domain.CaptionLanguageLabel(lang),
+					URL:      mediaURL(project.ID, "short-render", lang, short.Index),
+				})
+			}
+		}
+		dto.Shorts = append(dto.Shorts, item)
+	}
+
+	if detail {
+		var b strings.Builder
+		for _, seg := range project.Transcript.Segments {
+			if b.Len() > 0 {
+				b.WriteString(" ")
+			}
+			b.WriteString(seg.Text)
+		}
+		dto.Transcript = strings.TrimSpace(b.String())
+		dto.Segments = make([]videoProjectSegmentDTO, 0, len(project.Transcript.Segments))
+		for _, seg := range project.Transcript.Segments {
+			dto.Segments = append(dto.Segments, videoProjectSegmentDTO{Start: seg.Start, End: seg.End, Text: seg.Text})
+		}
+		if raw, ok := project.Metadata["translation_errors"]; ok {
+			if encoded, err := json.Marshal(raw); err == nil {
+				_ = json.Unmarshal(encoded, &dto.TranslationErrors)
+			}
+		}
+	}
+	return dto
+}
+
+func mediaURL(projectID int64, kind, lang string, index int) string {
+	url := fmt.Sprintf("/api/v1/media/video-projects/%d/%s", projectID, kind)
+	query := []string{}
+	if lang != "" {
+		query = append(query, "lang="+lang)
+	}
+	if kind == "short" || kind == "short-poster" || kind == "short-render" {
+		query = append(query, "index="+strconv.Itoa(index))
+	}
+	if len(query) > 0 {
+		url += "?" + strings.Join(query, "&")
+	}
+	return url
+}
+
+func videoProjectProgress(project domain.VideoProject) int {
+	switch project.Status {
+	case domain.VideoProjectStatusUploaded:
+		return 5
+	case domain.VideoProjectStatusQueued:
+		return 10
+	case domain.VideoProjectStatusProcessing:
+		if len(project.Transcript.Segments) > 0 {
+			if len(project.Shorts) > 0 {
+				return 85
+			}
+			return 55
+		}
+		return 25
+	case domain.VideoProjectStatusReady:
+		return 100
+	case domain.VideoProjectStatusFailed:
+		return 100
+	default:
+		return 0
+	}
+}
+
+func nonNilStrings(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}

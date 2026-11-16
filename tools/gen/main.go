@@ -94,6 +94,12 @@ func main() {
 			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableGeneratedVideoFields)))
 			continue
 		}
+		if tableName == "video_projects" {
+			// video_projects.client_id is nullable: a project can be a
+			// standalone upload not attached to any client.
+			tableModels = append(tableModels, g.GenerateModel(tableName, gen.FieldModify(nullableVideoProjectFields)))
+			continue
+		}
 		if tableName == "post_drafts" {
 			// post_drafts.scheduled_at/scheduled_chat_id/river_job_id are
 			// nullable: they're only set once a draft is scheduled for
@@ -253,6 +259,16 @@ func sanitizeGeneratedQuery(dir string) error {
 	}
 
 	return nil
+}
+
+// nullableVideoProjectFields renders video_projects.client_id as a pointer
+// so standalone projects are inserted with NULL instead of 0 (which would
+// violate the clients foreign key).
+func nullableVideoProjectFields(f gen.Field) gen.Field {
+	if f.ColumnName == "client_id" {
+		f.Type = "*int64"
+	}
+	return f
 }
 
 // nullableUserReferralFields renders users' nullable referral columns as

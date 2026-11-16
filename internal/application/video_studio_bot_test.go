@@ -1,0 +1,377 @@
+package application
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/videostore"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
+)
+
+// --- video studio test doubles --------------------------------------------
+
+type fakeVideoProjectRepository struct {
+	nextID   int64
+	projects map[int64]*domain.VideoProject
+	err      error
+}
+
+func newFakeVideoProjectRepository() *fakeVideoProjectRepository {
+	return &fakeVideoProjectRepository{projects: map[int64]*domain.VideoProject{}}
+}
+
+func (f *fakeVideoProjectRepository) Create(_ context.Context, project *domain.VideoProject) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.nextID++
+	project.ID = f.nextID
+	project.CreatedAt = time.Now()
+	project.UpdatedAt = project.CreatedAt
+	f.projects[project.ID] = project
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) FindByID(_ context.Context, id int64) (*domain.VideoProject, error) {
+	project, ok := f.projects[id]
+	if !ok {
+		return nil, domain.ErrVideoProjectNotFound
+	}
+	return project, nil
+}
+
+func (f *fakeVideoProjectRepository) ListByUserID(_ context.Context, userID int64, clientID *int64, limit, offset int) ([]domain.VideoProject, int64, error) {
+	var out []domain.VideoProject
+	for _, project := range f.projects {
+		if project.UserID != userID {
+			continue
+		}
+		if clientID != nil && (project.ClientID == nil || *project.ClientID != *clientID) {
+			continue
+		}
+		out = append(out, *project)
+	}
+	return out, int64(len(out)), nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateStatus(_ context.Context, id int64, status, errorMessage string) error {
+	if project, ok := f.projects[id]; ok {
+		project.Status = status
+		project.ErrorMessage = errorMessage
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateProbe(_ context.Context, id int64, info *ports.VideoInfo) error {
+	if project, ok := f.projects[id]; ok {
+		project.DurationSeconds = info.Duration
+		project.Width = info.Width
+		project.Height = info.Height
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateTranscript(_ context.Context, id int64, language string, transcript domain.VideoTranscript) error {
+	if project, ok := f.projects[id]; ok {
+		project.Language = language
+		project.Transcript = transcript
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateTranslations(_ context.Context, id int64, translations map[string][]domain.VideoTranscriptSegment, captions map[string]domain.VideoCaptionFile) error {
+	if project, ok := f.projects[id]; ok {
+		project.Translations = translations
+		project.Captions = captions
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateAnalysis(_ context.Context, id int64, analysis domain.VideoAnalysis) error {
+	if project, ok := f.projects[id]; ok {
+		project.Analysis = analysis
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateShorts(_ context.Context, id int64, shorts []domain.VideoShort) error {
+	if project, ok := f.projects[id]; ok {
+		project.Shorts = shorts
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateAssets(_ context.Context, id int64, assets domain.VideoProjectAssets) error {
+	if project, ok := f.projects[id]; ok {
+		project.Assets = assets
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateMetadata(_ context.Context, id int64, metadata map[string]any) error {
+	if project, ok := f.projects[id]; ok {
+		project.Metadata = metadata
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateTitle(_ context.Context, id int64, title string) error {
+	if project, ok := f.projects[id]; ok {
+		project.Title = title
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) Delete(_ context.Context, id int64) error {
+	delete(f.projects, id)
+	return nil
+}
+
+type fakeVideoJobEnqueuer struct {
+	enqueued []int64
+	err      error
+}
+
+func (f *fakeVideoJobEnqueuer) EnqueueProcessVideoProject(_ context.Context, projectID int64) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.enqueued = append(f.enqueued, projectID)
+	return nil
+}
+
+// fakeVideoProcessor satisfies ports.VideoProcessor; tests in this file only
+// exercise the orchestration/ Telegram layers, so every method is a no-op.
+type fakeVideoProcessor struct{}
+
+func (fakeVideoProcessor) Probe(context.Context, string) (*ports.VideoInfo, error) {
+	return &ports.VideoInfo{Duration: 60}, nil
+}
+func (fakeVideoProcessor) DetectLanguage(context.Context, string, string) (string, error) {
+	return "en", nil
+}
+func (fakeVideoProcessor) Transcribe(context.Context, string, string, string) (*domain.VideoTranscript, error) {
+	return &domain.VideoTranscript{}, nil
+}
+func (fakeVideoProcessor) WriteWordJSON([]domain.VideoTranscriptWord, string) error { return nil }
+func (fakeVideoProcessor) Poster(context.Context, string, string) error             { return nil }
+func (fakeVideoProcessor) ContactSheet(context.Context, string, string, int) error  { return nil }
+func (fakeVideoProcessor) PlanShorts(context.Context, string, int, string) ([]ports.ShortCandidate, error) {
+	return nil, nil
+}
+func (fakeVideoProcessor) RenderClip(context.Context, ports.VideoClipRequest) error { return nil }
+func (fakeVideoProcessor) MuxSubtitles(context.Context, string, []ports.SubtitleTrack, string) error {
+	return nil
+}
+func (fakeVideoProcessor) BurnSRT(context.Context, ports.VideoSRTRequest) error { return nil }
+
+func newVideoStudioTestRig(t *testing.T) (*BotUseCase, *fakeTelegramSender, *fakeVideoProjectRepository, *VideoStudio) {
+	t.Helper()
+	uc, tg, _, _, _, users, _ := newTestBotUseCase(t)
+	if _, _, err := uc.getOrCreateUser(context.Background(), TelegramUser{TelegramID: 999, LanguageCode: "en"}); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	_ = users
+
+	store, err := videostore.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("new video store: %v", err)
+	}
+	repo := newFakeVideoProjectRepository()
+	studio := NewVideoStudio(repo, nil, fakeVideoProcessor{}, nil, &fakeVideoJobEnqueuer{}, store)
+	uc.SetVideoStudio(studio)
+	return uc, tg, repo, studio
+}
+
+func TestHandleVideoStudioButtonShowsMenu(t *testing.T) {
+	uc, tg, _, _ := newVideoStudioTestRig(t)
+	uc.webUIBaseURL = "https://app.example/"
+
+	if err := uc.HandleVideoStudioButton(context.Background(), 100, TelegramUser{TelegramID: 999, LanguageCode: "en"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(tg.messages) != 1 || !strings.Contains(tg.messages[0], "Video Studio") {
+		t.Fatalf("unexpected messages: %v", tg.messages)
+	}
+	if len(tg.rowsHistory) != 1 {
+		t.Fatalf("expected one keyboard, got %d", len(tg.rowsHistory))
+	}
+	var urls []string
+	for _, row := range tg.rowsHistory[0] {
+		for _, button := range row {
+			if button.URL != "" {
+				urls = append(urls, button.URL)
+			}
+		}
+	}
+	if len(urls) != 1 || urls[0] != "https://app.example/video-studio" {
+		t.Fatalf("unexpected web link: %v", urls)
+	}
+}
+
+func TestVideoStudioUploadStateCancelAndPrompt(t *testing.T) {
+	uc, tg, _, _ := newVideoStudioTestRig(t)
+
+	if err := uc.handleVideoStudioCallback(context.Background(), CallbackQuery{ChatID: 100, TelegramUser: TelegramUser{TelegramID: 999, LanguageCode: "en"}}, "upload"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := uc.videoUploadAwaiting.Load(int64(100)); !ok {
+		t.Fatal("expected upload state")
+	}
+
+	handled, err := uc.HandleVideoStudioText(context.Background(), 100, TelegramUser{TelegramID: 999}, "hello")
+	if !handled || err != nil {
+		t.Fatalf("text while pending should be handled: handled=%v err=%v", handled, err)
+	}
+	if !strings.Contains(tg.messages[len(tg.messages)-1], "video") {
+		t.Fatalf("expected upload prompt, got %q", tg.messages[len(tg.messages)-1])
+	}
+
+	handled, err = uc.HandleVideoStudioText(context.Background(), 100, TelegramUser{TelegramID: 999}, "/cancel")
+	if !handled || err != nil {
+		t.Fatalf("cancel should be handled: handled=%v err=%v", handled, err)
+	}
+	if _, ok := uc.videoUploadAwaiting.Load(int64(100)); ok {
+		t.Fatal("upload state should be cleared")
+	}
+	if !strings.Contains(tg.messages[len(tg.messages)-1], "cancelled") {
+		t.Fatalf("expected cancellation confirmation, got %q", tg.messages[len(tg.messages)-1])
+	}
+}
+
+func TestVideoStudioRefusesOversizedTelegramUpload(t *testing.T) {
+	uc, tg, repo, _ := newVideoStudioTestRig(t)
+	uc.videoUploadAwaiting.Store(int64(100), time.Now())
+
+	handled, err := uc.HandleVideoStudioVideo(context.Background(), 100, TelegramUser{TelegramID: 999}, "file-id", "big.mp4", 21<<20)
+	if !handled || err != nil {
+		t.Fatalf("expected handled refusal, got handled=%v err=%v", handled, err)
+	}
+	if len(repo.projects) != 0 {
+		t.Fatalf("no project should be created for an oversized upload: %+v", repo.projects)
+	}
+	if msg := tg.messages[len(tg.messages)-1]; !strings.Contains(msg, "20 MB") {
+		t.Fatalf("expected size explanation, got %q", msg)
+	}
+}
+
+func TestVideoStudioRejectsNonVideoDocument(t *testing.T) {
+	uc, tg, repo, _ := newVideoStudioTestRig(t)
+	uc.videoUploadAwaiting.Store(int64(100), time.Now())
+
+	handled, err := uc.HandleVideoStudioDocument(context.Background(), 100, TelegramUser{TelegramID: 999}, "file-id", "notes.txt", "text/plain", 100)
+	if !handled || err != nil {
+		t.Fatalf("expected handled rejection, got handled=%v err=%v", handled, err)
+	}
+	if len(repo.projects) != 0 {
+		t.Fatalf("no project should be created: %+v", repo.projects)
+	}
+	if msg := tg.messages[len(tg.messages)-1]; !strings.Contains(msg, "isn't a video") {
+		t.Fatalf("expected invalid-file message, got %q", msg)
+	}
+	if _, ok := uc.videoUploadAwaiting.Load(int64(100)); !ok {
+		t.Fatal("upload state should stay pending after a non-video document")
+	}
+}
+
+func TestDeliverVideoStudioCaptionsSendsOneSRTPerLanguage(t *testing.T) {
+	uc, tg, _, _ := newVideoStudioTestRig(t)
+
+	dir := t.TempDir()
+	captions := map[string]domain.VideoCaptionFile{}
+	for _, lang := range domain.CaptionLanguages {
+		path := filepath.Join(dir, lang+".srt")
+		if err := os.WriteFile(path, []byte("1\n00:00:00,000 --> 00:00:01,000\nHi\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		captions[lang] = domain.VideoCaptionFile{Language: lang, SRT: path}
+	}
+	project := domain.VideoProject{ID: 5, Captions: captions}
+
+	if err := uc.deliverVideoStudioCaptions(100, "en", project); err != nil {
+		t.Fatal(err)
+	}
+	if tg.documents != len(domain.CaptionLanguages) {
+		t.Fatalf("got %d documents, want %d", tg.documents, len(domain.CaptionLanguages))
+	}
+}
+
+func TestDeliverVideoStudioShortsSendsVideos(t *testing.T) {
+	uc, tg, _, _ := newVideoStudioTestRig(t)
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "short.mp4")
+	if err := os.WriteFile(path, []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	project := domain.VideoProject{
+		ID: 5,
+		Shorts: []domain.VideoShort{
+			{Index: 0, Title: "Great clip", Hook: "Watch this", FilePath: path},
+			{Index: 1, Title: "", FilePath: path},
+		},
+	}
+
+	if err := uc.deliverVideoStudioShorts(100, "en", project); err != nil {
+		t.Fatal(err)
+	}
+	if tg.videos != 2 {
+		t.Fatalf("got %d videos, want 2", tg.videos)
+	}
+	if !strings.Contains(tg.messages[1], "Great clip") || !strings.Contains(tg.messages[1], "Watch this") {
+		t.Fatalf("short caption missing title/hook: %q", tg.messages[1])
+	}
+}
+
+func TestVideoStudioDeleteFlow(t *testing.T) {
+	uc, tg, repo, _ := newVideoStudioTestRig(t)
+	project := &domain.VideoProject{ID: 1, UserID: 1, Title: "Episode", Status: domain.VideoProjectStatusReady}
+	repo.projects[1] = project
+
+	if err := uc.handleVideoStudioCallback(context.Background(), CallbackQuery{ChatID: 100, TelegramUser: TelegramUser{TelegramID: 999, LanguageCode: "en"}}, "delete:1"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tg.messages[len(tg.messages)-1], "Delete") {
+		t.Fatalf("expected confirmation, got %q", tg.messages[len(tg.messages)-1])
+	}
+
+	if err := uc.handleVideoStudioCallback(context.Background(), CallbackQuery{ChatID: 100, TelegramUser: TelegramUser{TelegramID: 999, LanguageCode: "en"}}, "delete_confirm:1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.projects) != 0 {
+		t.Fatalf("project should be deleted: %+v", repo.projects)
+	}
+	if !strings.Contains(tg.messages[len(tg.messages)-1], "deleted") {
+		t.Fatalf("expected deletion confirmation, got %q", tg.messages[len(tg.messages)-1])
+	}
+}
+
+func TestVideoStudioProjectViewShowsStatusAndActions(t *testing.T) {
+	uc, tg, repo, _ := newVideoStudioTestRig(t)
+	repo.projects[1] = &domain.VideoProject{
+		ID:              1,
+		UserID:          1,
+		Title:           "Episode",
+		Status:          domain.VideoProjectStatusReady,
+		DurationSeconds: 65,
+		Language:        "en",
+		Analysis:        domain.VideoAnalysis{Summary: "A talk about pricing."},
+		Captions:        map[string]domain.VideoCaptionFile{"en": {Language: "en"}},
+		Shorts:          []domain.VideoShort{{Index: 0, Title: "Clip"}},
+	}
+
+	if err := uc.handleVideoStudioCallback(context.Background(), CallbackQuery{ChatID: 100, TelegramUser: TelegramUser{TelegramID: 999, LanguageCode: "en"}}, "view:1"); err != nil {
+		t.Fatal(err)
+	}
+	msg := tg.messages[len(tg.messages)-1]
+	for _, want := range []string{"Episode", "1:05", "A talk about pricing.", "Captions", "Shorts"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("project view missing %q:\n%s", want, msg)
+		}
+	}
+}

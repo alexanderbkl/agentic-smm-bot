@@ -27,6 +27,12 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
 
 ## Latest flow updates
 
+- Added **🎬 Video Studio** (`/video`, `menu.video_studio`, `vs:*`): upload a video and the bot
+  transcribes it, generates English/Spanish/Russian/German captions and delivers up to five vertical
+  shorts. Telegram caps bot downloads at ~20 MB, so larger uploads are redirected to the web studio.
+  Processing runs in the web API's River `video` queue; the bot polls in the background and pushes
+  the shorts plus one SRT per language into the chat when the project is ready. See
+  "Video Studio" below.
 - Added **⚡ Newsjack Trend** (`client_newsjack`): paste a trending URL, tweet or headline; linked
   pages are previewed server-side (`internal/adapters/linkpreview`, public hosts only) and
   `LLMProvider.GenerateNewsjackIdeas` returns 3 variations bridging the trend to the client, shown
@@ -81,6 +87,7 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
 | `/language` | `BotUseCase.HandleLanguageButton` | Shows an inline keyboard listing every supported language (see below). Equivalent to tapping the **🌐 Language** menu button. |
 | `/weblogin` | `BotUseCase.HandleWebLoginButton` | Mints a one-time, 10-minute-lived login token and replies with a link to the Next.js web frontend (`{WEB_UI_BASE_URL}/login?token=...`). Equivalent to tapping the **🌐 Web UI Login** menu button. See [`API.md`](./API.md) for the web REST API this authenticates against. |
 | `/create_post` | `BotUseCase.HandleCreatePostCommand` | Shortcut that delegates to the same client list shown by **My Clients** (`HandleMyClientsButton`), since post creation requires an active client. |
+| `/video` | `BotUseCase.HandleVideoStudioButton` | Opens the **🎬 Video Studio** menu (upload a video, list projects, open the web studio). Equivalent to the `menu.video_studio` reply-keyboard button. |
 | `/cancel` | handled inline inside `BotUseCase.HandleWizardText` | Cancels any in-progress "New Client"/"Edit Client" wizard for the current chat and confirms the cancellation. Only meaningful while a client wizard is active. |
 | `/skip` | handled inline inside `BotUseCase.handlePostWizardText` | Sent as the topic reply during the "Create Post" wizard to skip giving a topic and let the LLM pick one freely. |
 
@@ -94,6 +101,7 @@ Rendered by `mainMenuButtons` after `/start` or a language change, matched via
 | **➕ New Client** (`menu.new_client`) | `BotUseCase.HandleNewClientButton` | Starts the "New Client" creation wizard (see below). |
 | **📋 My Clients** (`menu.my_clients`) | `BotUseCase.HandleMyClientsButton` | Lists the user's clients as an inline keyboard (one button per client, `client_menu:<id>`). If none exist, replies that there are no clients yet. |
 | **📝 Create Post** (`menu.create_post`) | `BotUseCase.HandleCreatePostCommand` | Same as `/create_post`: shows the client list to pick which client to generate content for. |
+| **🎬 Video Studio** (`menu.video_studio`) | `BotUseCase.HandleVideoStudioButton` | Same as `/video`: opens the Video Studio inline menu. |
 | **🌐 Language** (`menu.language`) | `BotUseCase.HandleLanguageButton` | Same as `/language`. |
 | **🌐 Web UI Login** (`menu.web_login`) | `BotUseCase.HandleWebLoginButton` | Same as `/weblogin`. Replies "not configured" if `WEB_UI_BASE_URL` is unset. |
 
@@ -109,6 +117,7 @@ Rendered by `mainMenuButtons` after `/start` or a language change, matched via
 | Any text not matching a command/button, with no active wizard | `BotUseCase.HandleUnrecognizedText` | Replies that no valid response could be produced for the given text, in the user's preferred language. |
 | Any text while a client wizard is active | `BotUseCase.HandleWizardText` → `finishWizard` | Feeds the "New Client"/"Edit Client" wizard (see below). |
 | Any text while a "Create Post" topic prompt is pending | `BotUseCase.HandleWizardText` → `handlePostWizardText` | Feeds the "Create Post" wizard (see below). |
+| Any text or file while a Video Studio upload is pending | `BotUseCase.HandleVideoStudioText` / `HandleVideoStudioVideo` / `HandleVideoStudioDocument` | Feeds the Video Studio upload state: `/cancel` aborts, text re-prompts for a video, and a video or video document starts processing. |
 
 ---
 
@@ -343,6 +352,23 @@ Content Posting API only accepts video uploads, unlike Instagram which also acce
    clients connected only to those (LinkedIn has no native scheduling API, so the job fires the publisher
    at the scheduled UTC time).
 
+### Video Studio (per-user, `/video`)
+
+The bot is a thin client over the web API's Video Studio: it creates the project, polls it and
+delivers the results. The actual pipeline (ffmpeg + whisper.cpp + LLM) runs in `cmd/webapi`.
+
+1. **🎬 Video Studio** (`/video` or `menu.video_studio`) opens an inline menu with **📤 Upload a video**,
+   **📂 My videos** and a **🌐 Open web studio** URL (when `WEB_UI_BASE_URL` is set).
+2. **Upload** (`vs:upload`) marks the chat as awaiting a video. The next video message or video
+   document creates a `video_projects` row; files over 20 MB (Telegram's bot download cap) are refused
+   with a web-studio link. Accepted uploads reply "🎬 Got …" and start a background watcher.
+3. The watcher polls `GET /api/v1/video-projects/{id}` every 20 s for up to 90 min. On `ready` it sends
+   the vertical shorts as videos (falling back to a web-studio link above 48 MB) and one SRT document
+   per language; on `failed` it forwards the error.
+4. **📂 My videos** (`vs:list`) and **📄 View video** (`vs:view`) show status, duration, detected
+   language, AI summary and per-project actions: **💬 Captions** (`vs:captions`), **✂️ Shorts**
+   (`vs:shorts`), **🔄 Refresh**, **🗑 Delete** (`vs:delete` → `vs:delete_confirm`).
+
 ---
 
 ## Inline keyboard callback actions
@@ -395,6 +421,14 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `client_bulk_month` | client ID | `startBulkMonthWizard` | Shows the estimated cost and asks for a general theme, with a **⏭ Skip (varied topics)** button (`bulk_skip:<id>`). Credit for the whole plan is checked before starting. |
 | `bulk_skip` | client ID | `bulkSkip` → `startBulkMonth` | Starts the One-Click Month job without a theme. Sending a text theme instead starts it with that theme. Replies immediately with "⏳ Planning your month in the background…"; when done, sends a summary of created/scheduled posts with **📄 View Posts** / **⬅️ Back** buttons. |
 | `client_img_gen_standalone` | client ID | `startStandaloneImageWizard` | Starts the "Generate Image" (detached, from-scratch) wizard: prompts for a text prompt, calls the default `ImageProvider.GenerateImage` in the background (see "Non-blocking media generation" above), and saves the result to `generated_images` with `post_draft_id = NULL` and status `saved`; replies with **📎 Attach to New Draft** (reusing `img_keep`), **🚫 Discard**, and **🎬 Generate Video** buttons. |
+| `vs:menu` | — | `HandleVideoStudioButton` | Re-opens the Video Studio menu. |
+| `vs:upload` | — | `beginVideoStudioUpload` | Asks for a video upload (video message or file attachment, ≤ 20 MB) and marks the chat as pending. |
+| `vs:list` | — | `sendVideoStudioProjects` | Lists the user's 10 newest video projects with status and a **📤 Upload** button. |
+| `vs:view` | project ID | `sendVideoStudioProject` | Shows one project (status, duration, detected language, caption/short counts, AI summary) with Captions, Shorts, Refresh, Delete and web-studio buttons. |
+| `vs:captions` | project ID | `sendVideoStudioCaptions` | Sends one SRT file per language plus a link to VTT/full-video downloads. |
+| `vs:shorts` | project ID | `sendVideoStudioShorts` | Sends each vertical short as a video message; clips over 48 MB fall back to a web-studio link. |
+| `vs:delete` | project ID | `confirmVideoStudioDelete` | Shows a delete confirmation. |
+| `vs:delete_confirm` | project ID | `deleteVideoStudioProject` | Deletes the project row and every generated file, then re-renders the menu. |
 
 ### Client profile sub-actions (nested under `client_profile`)
 

@@ -53,6 +53,9 @@ func (c *creativeLLM) CritiqueDraft(_ context.Context, _, text string, image []b
 	c.critiqueText, c.critiqueImage, c.critiqueLang = text, image, lang
 	return &ports.DraftCritique{Text: "Too salesy."}, nil
 }
+func (c *creativeLLM) RunVideoTask(_ context.Context, _ ports.VideoTaskRequest) (*ports.VideoTaskResponse, error) {
+	return nil, errors.New("not implemented")
+}
 
 // memContentSessions implements ports.ContentSessionRepository in memory so
 // the endpoint tests can assert Content Engine persistence over the API.

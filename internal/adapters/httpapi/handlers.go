@@ -618,6 +618,7 @@ func statusForOwnedResourceErr(err error) int {
 		errors.Is(err, domain.ErrPostDraftNotFound),
 		errors.Is(err, domain.ErrGeneratedImageNotFound),
 		errors.Is(err, domain.ErrGeneratedVideoNotFound),
+		errors.Is(err, domain.ErrVideoProjectNotFound),
 		errors.Is(err, domain.ErrContentSessionNotFound):
 		return http.StatusNotFound
 	default:

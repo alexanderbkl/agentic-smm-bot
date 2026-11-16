@@ -18,10 +18,11 @@ import (
 // --- fakes -----------------------------------------------------------------
 
 type fakeTelegramSender struct {
-	messages []string
-	deleted  []int
-	photos   int
-	videos   int
+	messages  []string
+	deleted   []int
+	photos    int
+	videos    int
+	documents int
 	// rowsHistory records the inline keyboard rows passed to every
 	// SendMessageWithInlineKeyboard/SendPhotoWithInlineKeyboard/
 	// SendVideoWithInlineKeyboard call, in call order, so tests can assert
@@ -48,6 +49,13 @@ func (f *fakeTelegramSender) SendMessageWithInlineKeyboard(chatID int64, text st
 
 func (f *fakeTelegramSender) SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	f.photos++
+	f.messages = append(f.messages, caption)
+	f.rowsHistory = append(f.rowsHistory, rows)
+	return nil
+}
+
+func (f *fakeTelegramSender) SendDocumentWithInlineKeyboard(chatID int64, document []byte, filename string, caption string, rows [][]ports.InlineButton) error {
+	f.documents++
 	f.messages = append(f.messages, caption)
 	f.rowsHistory = append(f.rowsHistory, rows)
 	return nil
@@ -480,6 +488,10 @@ func (fakeLLMProvider) GenerateNewsjackIdeas(ctx context.Context, systemPrompt, 
 }
 
 func (fakeLLMProvider) CritiqueDraft(ctx context.Context, clientProfile, draftText string, draftImage []byte, language string) (*ports.DraftCritique, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (fakeLLMProvider) RunVideoTask(ctx context.Context, req ports.VideoTaskRequest) (*ports.VideoTaskResponse, error) {
 	return nil, errors.New("not implemented")
 }
 

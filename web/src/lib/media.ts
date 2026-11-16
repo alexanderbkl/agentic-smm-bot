@@ -57,3 +57,19 @@ export function getPlatformCaptions(source: { caption_instagram?: unknown; capti
   const clean = (value: unknown) => (typeof value === "string" && value.trim().length > 0 ? value : undefined);
   return { instagram: clean(source.caption_instagram), tiktok: clean(source.caption_tiktok), linkedin: clean(source.caption_linkedin) };
 }
+
+/** Authenticated URL for Video Studio media (video/shorts/captions). */
+export function buildVideoProjectMediaUrl(url: string | undefined, options?: { download?: boolean }) {
+  if (!url) {
+    return "";
+  }
+  const token = getStoredAuthToken();
+  const absolute = new URL(url, typeof window === "undefined" ? "http://localhost" : window.location.origin);
+  if (token) {
+    absolute.searchParams.set("access_token", token);
+  }
+  if (options?.download) {
+    absolute.searchParams.set("download", "1");
+  }
+  return typeof window === "undefined" ? `${absolute.pathname}${absolute.search}` : absolute.toString();
+}

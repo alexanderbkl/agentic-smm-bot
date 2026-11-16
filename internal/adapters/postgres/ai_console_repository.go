@@ -105,18 +105,7 @@ func (r *AIConsoleRepository) Messages(ctx context.Context, sessionID int64, lim
 		ToolCalls  string
 		CreatedAt  interface{}
 	}
-	query := `SELECT id, session_id, role, content, tool_name, tool_call_id, tool_calls::text AS tool_calls, created_at
-	          FROM ai_messages WHERE session_id = ?`
-	args := []any{sessionID}
-	if limit > 0 {
-		// Newest N, then reverse below so callers always get oldest-first.
-		query = `SELECT * FROM (
-		            SELECT id, session_id, role, content, tool_name, tool_call_id, tool_calls::text AS tool_calls, created_at
-		            FROM ai_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?
-		          ) t ORDER BY id ASC`
-		args = append(args, limit)
-	}
-	query += ` ORDER BY id ASC`
+	query, args := messagesQuery(sessionID, limit)
 	if err := r.db.WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list ai messages: %w", err)
 	}
@@ -134,6 +123,22 @@ func (r *AIConsoleRepository) Messages(ctx context.Context, sessionID int64, lim
 		out = append(out, message)
 	}
 	return out, nil
+}
+
+// messagesQuery builds the history query. It is a separate function so the
+// shape can be unit-tested: an earlier version appended the outer ORDER BY to
+// the subquery form as well, which Postgres rejected at runtime.
+func messagesQuery(sessionID int64, limit int) (string, []any) {
+	const columns = `id, session_id, role, content, tool_name, tool_call_id, tool_calls::text AS tool_calls, created_at`
+	if limit > 0 {
+		// Newest N, then the outer ORDER BY restores oldest-first for callers.
+		return `SELECT * FROM (
+		            SELECT ` + columns + `
+		            FROM ai_messages WHERE session_id = ? ORDER BY id DESC LIMIT ?
+		          ) t ORDER BY id ASC`, []any{sessionID, limit}
+	}
+	return `SELECT ` + columns + `
+	        FROM ai_messages WHERE session_id = ? ORDER BY id ASC`, []any{sessionID}
 }
 
 func (r *AIConsoleRepository) CreateAction(ctx context.Context, action *domain.AIAction) error {

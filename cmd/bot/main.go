@@ -190,7 +190,11 @@ func main() {
 		aiConsole.SetAllowlist(cfg.AdminTelegramIDs)
 	}
 	useCase.SetAIConsole(aiConsole)
-	log.Printf("ai console: enabled=%t allowlist=%d model=%s", aiConsole.Enabled(), len(cfg.AIConsoleTelegramIDs), aiConsole.Model())
+	if aiConsole.Enabled() && len(cfg.AIConsoleTelegramIDs) == 0 && len(cfg.AdminTelegramIDs) == 0 {
+		log.Printf("ai console: model is configured but the allowlist is empty (set AI_CONSOLE_TELEGRAM_IDS), so nobody can use it")
+	} else {
+		log.Printf("ai console: enabled=%t allowlist=%d model=%s", aiConsole.Enabled(), len(cfg.AIConsoleTelegramIDs), aiConsole.Model())
+	}
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetLinkPreviewer(linkpreview.New())
 	useCase.SetTikTokOAuth(tiktokOAuth)

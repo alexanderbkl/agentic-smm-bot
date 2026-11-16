@@ -135,7 +135,7 @@ export default function ConsolePage() {
           onClick={() => void reset()}
           type="button"
         >
-          <RotateCcw className="h-4 w-4" /> New
+          <RotateCcw className="h-4 w-4" /> New conversation
         </button>
       </div>
 

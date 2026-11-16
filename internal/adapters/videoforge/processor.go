@@ -31,6 +31,9 @@ type Config struct {
 	ENModel      string
 	MultiModel   string
 	FontsDir     string
+	// Threads caps whisper.cpp CPU usage so a render does not starve the
+	// web API on a small host. Empty leaves whisper's own default.
+	Threads string
 	// WorkRoot is where per-call scratch directories are created; empty
 	// uses the OS temp dir.
 	WorkRoot string
@@ -76,6 +79,9 @@ func (p *Processor) env() []string {
 	}
 	if p.cfg.FontsDir != "" {
 		env = append(env, "VIDEOFORGE_FONTS_DIR="+p.cfg.FontsDir)
+	}
+	if p.cfg.Threads != "" {
+		env = append(env, "WHISPER_THREADS="+p.cfg.Threads)
 	}
 	return env
 }

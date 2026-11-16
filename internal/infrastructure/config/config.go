@@ -51,6 +51,7 @@ type Config struct {
 	WhisperModelsDir        string
 	WhisperENModel          string
 	WhisperMultiModel       string
+	WhisperThreads          string
 	VideoForgeFontsDir      string
 	VideoMaxUploadMB        int64
 
@@ -169,6 +170,7 @@ func Load() Config {
 		WhisperModelsDir:        getenv("WHISPER_MODELS_DIR", "/usr/tests/video-lab/models"),
 		WhisperENModel:          getenv("WHISPER_EN_MODEL", ""),
 		WhisperMultiModel:       getenv("WHISPER_MULTI_MODEL", ""),
+		WhisperThreads:          getenv("WHISPER_THREADS", ""),
 		VideoForgeFontsDir:      getenv("VIDEOFORGE_FONTS_DIR", "/usr/share/fonts/truetype/dejavu"),
 		VideoMaxUploadMB:        parseInt64Default(getenv("VIDEO_MAX_UPLOAD_MB", "1024"), 1024),
 

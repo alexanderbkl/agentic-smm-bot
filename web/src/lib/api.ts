@@ -116,3 +116,57 @@ export async function apiFetch<T>(path: string, init?: RequestInit) {
 export async function publicApiFetch<T>(path: string, init?: RequestInit) {
   return request<T>(path, init, false);
 }
+/**
+ * Uploads a file with real progress reporting.
+ *
+ * fetch() cannot report upload progress, and a 300 MB video on a phone can
+ * take many minutes — which is exactly why the upload looked stuck forever.
+ * XMLHttpRequest exposes upload.onprogress, so the UI can show real numbers.
+ */
+export function apiUpload<T>(
+  path: string,
+  form: FormData,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${getApiBaseUrl()}${path}`);
+
+    const token = getStoredAuthToken();
+    if (token) {
+      xhr.setRequestHeader("Authorization", "Bearer " + token);
+    }
+
+    if (onProgress) {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) {
+          onProgress(event.loaded, event.total);
+        }
+      };
+    }
+
+    xhr.onerror = () => reject(new ApiError(0, "Network error during upload."));
+    xhr.onabort = () => reject(new ApiError(0, "Upload cancelled."));
+    xhr.onload = () => {
+      let payload: unknown;
+      try {
+        payload = xhr.responseText ? JSON.parse(xhr.responseText) : undefined;
+      } catch {
+        payload = xhr.responseText;
+      }
+      if (xhr.status === 401) {
+        notifyUnauthorized();
+        reject(new ApiError(401, "Your session expired. Please log in again.", payload));
+        return;
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new ApiError(xhr.status, extractErrorMessage(payload) ?? `Request failed with status ${xhr.status}`, payload));
+        return;
+      }
+      resolve(payload as T);
+    };
+
+    xhr.send(form);
+  });
+}
+

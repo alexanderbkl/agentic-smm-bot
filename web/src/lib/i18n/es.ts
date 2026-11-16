@@ -749,6 +749,7 @@ export const es: Dict = {
   "videoStudio.tooLarge": "Ese vídeo es demasiado grande. Sube un archivo de hasta 1 GB.",
   "videoStudio.uploaded": "Vídeo subido. Los subtítulos y clips aparecerán al terminar el procesamiento.",
   "videoStudio.uploadFailed": "No se pudo subir el vídeo. Inténtalo de nuevo.",
+  "videoStudio.queueFull": "Ya tienes vídeos procesándose. Espera a que termine uno y sube el siguiente.",
   "videoStudio.projects": "Tus vídeos",
   "videoStudio.empty": "Aún no hay vídeos. Sube uno para obtener subtítulos y clips.",
   "videoStudio.selectProject": "Selecciona un vídeo para ver sus subtítulos, transcripción y clips.",

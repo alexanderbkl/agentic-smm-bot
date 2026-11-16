@@ -445,6 +445,8 @@ export type VideoProject = {
   title: string;
   status: VideoProjectStatus;
   progress: number;
+  /** Human-readable pipeline stage, e.g. "Transcribing the audio". */
+  stage?: string;
   source_filename: string;
   source_size_bytes: number;
   duration_seconds: number;

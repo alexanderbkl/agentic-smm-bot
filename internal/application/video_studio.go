@@ -59,6 +59,16 @@ func (v *VideoStudio) SetJobEnqueuer(jobs ports.VideoJobEnqueuer) {
 // ErrVideoTooLarge is returned when an upload exceeds MaxUploadBytes.
 var ErrVideoTooLarge = errors.New("video file too large")
 
+// MaxActiveProjectsPerUser caps how many of one user's videos can be waiting
+// or processing at once. The video queue runs a single worker (one whisper +
+// ffmpeg pipeline at a time on four cores), so without a cap one user could
+// upload twenty clips and make everyone else wait behind them.
+const MaxActiveProjectsPerUser = 2
+
+// ErrVideoQueueFull is returned when a user already has MaxActiveProjectsPerUser
+// videos waiting or processing.
+var ErrVideoQueueFull = errors.New("too many videos are already processing")
+
 // CreateProject stores the uploaded source and enqueues processing.
 func (v *VideoStudio) CreateProject(ctx context.Context, userID int64, clientID *int64, filename string, r io.Reader) (*domain.VideoProject, error) {
 	if v.jobs == nil {
@@ -69,6 +79,11 @@ func (v *VideoStudio) CreateProject(ctx context.Context, userID int64, clientID 
 		if err != nil || client.UserID != userID {
 			return nil, ErrForbidden
 		}
+	}
+	if active, err := v.projects.CountActive(ctx, userID); err != nil {
+		log.Printf("video studio: count active projects for user %d: %v", userID, err)
+	} else if active >= MaxActiveProjectsPerUser {
+		return nil, ErrVideoQueueFull
 	}
 
 	dir, err := v.store.NewDir()
@@ -185,6 +200,23 @@ func (v *VideoStudio) DeleteProject(ctx context.Context, userID, projectID int64
 // ProcessProject runs the whole pipeline for one project. It is called from
 // the River video queue (never from an HTTP request) and checkpoints each
 // stage so the UI can poll progress.
+// reportProgress records a pipeline stage. Failures are logged and ignored:
+// progress is a UX nicety and must never fail a job that is otherwise fine.
+func (v *VideoStudio) reportProgress(ctx context.Context, projectID int64, progress int, stage string) {
+	if err := v.projects.UpdateProgress(ctx, projectID, progress, stage); err != nil {
+		log.Printf("video studio: progress project %d: %v", projectID, err)
+	}
+}
+
+// ReconcileOrphans fails projects that no live job will ever finish. Call it
+// at startup and periodically: a killed worker (OOM, deploy restart) leaves a
+// row stuck in "processing" forever, because the code that would have written
+// a terminal status never ran.
+func (v *VideoStudio) ReconcileOrphans(ctx context.Context) (int64, error) {
+	return v.projects.FailOrphaned(ctx,
+		"processing was interrupted before it finished (the server restarted or ran out of memory). Upload the video again.")
+}
+
 func (v *VideoStudio) ProcessProject(ctx context.Context, projectID int64) error {
 	project, err := v.projects.FindByID(ctx, projectID)
 	if err != nil {
@@ -216,6 +248,7 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 		}
 	}
 
+	v.reportProgress(ctx, project.ID, 15, "Reading the video")
 	info, err := v.processor.Probe(ctx, project.SourcePath)
 	if err != nil {
 		return fmt.Errorf("probe video: %w", err)
@@ -230,6 +263,7 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 	project.Width = info.Width
 	project.Height = info.Height
 
+	v.reportProgress(ctx, project.ID, 25, "Transcribing the audio")
 	// 1. Detect language from a short sample, then transcribe everything.
 	language := "en"
 	if detected, err := v.processor.DetectLanguage(ctx, project.SourcePath, filepath.Join(dir, "work")); err != nil {
@@ -255,6 +289,7 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 		return err
 	}
 
+	v.reportProgress(ctx, project.ID, 55, "Translating captions")
 	// 2. Translate the timed segments into the four UI languages and
 	// write SRT/VTT for each.
 	translations, captions, translationErrors := v.buildCaptionTracks(ctx, language, transcript.Segments, dir)
@@ -271,6 +306,7 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 		project.Metadata = metadata
 	}
 
+	v.reportProgress(ctx, project.ID, 65, "Building previews")
 	// 3. Poster + contact sheet for the UI and the vision analysis.
 	posterPath := filepath.Join(dir, "poster.jpg")
 	if err := v.processor.Poster(ctx, project.SourcePath, posterPath); err != nil {
@@ -283,6 +319,7 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 		contactSheetPath = ""
 	}
 
+	v.reportProgress(ctx, project.ID, 72, "Analysing the video")
 	// 4. LLM analysis (vision on the contact sheet + transcript excerpt).
 	analysis := v.analyzeVideo(ctx, project, contactSheetPath, transcript.Segments)
 	if err := v.projects.UpdateAnalysis(ctx, project.ID, analysis); err != nil {
@@ -295,6 +332,7 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 		}
 	}
 
+	v.reportProgress(ctx, project.ID, 82, "Picking the best moments")
 	// 5. Pick and render the shorts.
 	shorts := v.buildShorts(ctx, project, wordsPath, dir, info.Duration)
 	if err := v.projects.UpdateShorts(ctx, project.ID, shorts); err != nil {
@@ -302,6 +340,7 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 	}
 	project.Shorts = shorts
 
+	v.reportProgress(ctx, project.ID, 92, "Rendering clips")
 	// 6. Full-length MP4 carrying every subtitle track, plus a short
 	// burned-in captioned preview.
 	assets := domain.VideoProjectAssets{Poster: posterPath, ContactSheet: contactSheetPath}

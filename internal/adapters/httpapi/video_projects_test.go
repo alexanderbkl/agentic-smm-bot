@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -64,6 +65,35 @@ func (f *fakeVideoProjectRepo) UpdateStatus(_ context.Context, id int64, status,
 		project.ErrorMessage = message
 	}
 	return nil
+}
+
+func (f *fakeVideoProjectRepo) CountActive(_ context.Context, userID int64) (int, error) {
+	active := 0
+	for _, project := range f.projects {
+		if project.UserID != userID {
+			continue
+		}
+		switch project.Status {
+		case domain.VideoProjectStatusUploaded, domain.VideoProjectStatusQueued, domain.VideoProjectStatusProcessing:
+			active++
+		}
+	}
+	return active, nil
+}
+
+func (f *fakeVideoProjectRepo) UpdateProgress(_ context.Context, id int64, progress int, stage string) error {
+	if project, ok := f.projects[id]; ok {
+		if project.Metadata == nil {
+			project.Metadata = map[string]any{}
+		}
+		project.Metadata["progress"] = progress
+		project.Metadata["stage"] = stage
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepo) FailOrphaned(_ context.Context, _ string) (int64, error) {
+	return 0, nil
 }
 
 func (f *fakeVideoProjectRepo) UpdateTitle(_ context.Context, id int64, title string) error {
@@ -311,5 +341,155 @@ func TestVideoProjectCaptionMedia(t *testing.T) {
 	resp = doAuthed(t, http.MethodGet, ts.URL+"/api/v1/media/video-projects/3/caption-srt?lang=de", token, nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("missing language status = %d, want 404", resp.StatusCode)
+	}
+}
+
+// The upload used to go through ParseMultipartForm, which writes the whole
+// body to os.TempDir() (tmpfs, i.e. RAM on this host) before anything is
+// stored. A 300 MB video therefore cost 300 MB of memory and the API was
+// OOM-killed mid-upload. Streaming must not buffer: the handler must accept a
+// body larger than the multipart memory threshold without holding it.
+func TestCreateVideoProjectStreamsLargeUpload(t *testing.T) {
+	ts, repo, _, token := newVideoStudioHTTPServer(t, true)
+
+	// 40 MB is well past any in-memory threshold; if the handler buffered it,
+	// this test would allocate 40 MB here as well as in the handler.
+	content := bytes.Repeat([]byte("v"), 40<<20)
+	body, contentType := multipartVideo(t, "big.mp4", content)
+
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/video-projects", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", contentType)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		data, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want 202: %s", resp.StatusCode, data)
+	}
+
+	var created *domain.VideoProject
+	for _, project := range repo.projects {
+		created = project
+	}
+	if created == nil {
+		t.Fatal("no project stored")
+	}
+	if created.SourceSizeBytes != int64(len(content)) {
+		t.Fatalf("stored %d bytes, want %d", created.SourceSizeBytes, len(content))
+	}
+}
+
+// client_id now travels as a query parameter so ownership is checked before
+// the body is read.
+func TestCreateVideoProjectAcceptsClientIDFromQuery(t *testing.T) {
+	ts, repo, _, token := newVideoStudioHTTPServer(t, true)
+	body, contentType := multipartVideo(t, "clip.mp4", []byte("bytes"))
+
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/video-projects?client_id=42", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", contentType)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		data, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want 202: %s", resp.StatusCode, data)
+	}
+	for _, project := range repo.projects {
+		if project.ClientID == nil || *project.ClientID != 42 {
+			t.Fatalf("client_id = %v, want 42", project.ClientID)
+		}
+	}
+}
+
+func TestCreateVideoProjectRejectsInvalidClientID(t *testing.T) {
+	ts, _, _, token := newVideoStudioHTTPServer(t, true)
+	body, contentType := multipartVideo(t, "clip.mp4", []byte("bytes"))
+
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/video-projects?client_id=abc", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", contentType)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+}
+
+// A user with two videos already waiting must get 429 rather than silently
+// queueing behind everyone else on the single video worker.
+func TestCreateVideoProjectRejectsWhenQueueFull(t *testing.T) {
+	ts, repo, _, token := newVideoStudioHTTPServer(t, true)
+	for i := 0; i < application.MaxActiveProjectsPerUser; i++ {
+		project := &domain.VideoProject{UserID: 1, Status: domain.VideoProjectStatusQueued}
+		if err := repo.Create(context.Background(), project); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	body, contentType := multipartVideo(t, "third.mp4", []byte("bytes"))
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/video-projects", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", contentType)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		data, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want 429: %s", resp.StatusCode, data)
+	}
+}
+
+// progress/stage must come from the pipeline's own metadata once it is
+// written, instead of the flat "25%" the UI showed while a long transcript ran.
+func TestVideoProjectProgressUsesPipelineStage(t *testing.T) {
+	ts, repo, _, token := newVideoStudioHTTPServer(t, true)
+	project := &domain.VideoProject{
+		UserID:   1,
+		Status:   domain.VideoProjectStatusProcessing,
+		Metadata: map[string]any{"progress": float64(55), "stage": "Translating captions"},
+	}
+	if err := repo.Create(context.Background(), project); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := doAuthed(t, http.MethodGet, ts.URL+"/api/v1/video-projects/"+strconv.FormatInt(project.ID, 10), token, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var payload struct {
+		Progress int    `json:"progress"`
+		Stage    string `json:"stage"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Progress != 55 {
+		t.Fatalf("progress = %d, want 55", payload.Progress)
+	}
+	if payload.Stage != "Translating captions" {
+		t.Fatalf("stage = %q", payload.Stage)
 	}
 }

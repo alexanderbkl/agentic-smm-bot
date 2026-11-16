@@ -30,6 +30,12 @@ func NewClient(dbPool *sql.DB, worker *PublishPostWorker, videoWorker *ProcessVi
 		queues[QueueVideo] = river.QueueConfig{MaxWorkers: 1}
 	}
 
+	// The bot enqueues process_video_project jobs but deliberately does not
+	// run them (see ProcessVideoWorker), so it must be allowed to insert a
+	// kind it has no worker for. Without this, every Telegram upload failed
+	// with "job kind is not registered in the client's Workers bundle".
+	skipUnknownJobCheck := videoWorker == nil
+
 	client, err := river.NewClient(riverdatabasesql.New(dbPool), &river.Config{
 		Queues: queues,
 		// Video pipelines (whisper + several ffmpeg renders) routinely run
@@ -38,6 +44,7 @@ func NewClient(dbPool *sql.DB, worker *PublishPostWorker, videoWorker *ProcessVi
 		JobTimeout:           3 * time.Hour,
 		RescueStuckJobsAfter: 4 * time.Hour,
 		Workers:              workers,
+		SkipUnknownJobCheck:  skipUnknownJobCheck,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create river client: %w", err)

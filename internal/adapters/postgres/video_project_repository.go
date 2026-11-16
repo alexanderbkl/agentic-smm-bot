@@ -121,6 +121,51 @@ func (r *VideoProjectRepository) ListByUserID(ctx context.Context, userID int64,
 	return out, total, nil
 }
 
+// CountActive reports how many of the user's projects are still waiting to be
+// processed. It backs the per-user queue cap so one person cannot occupy the
+// single video worker for everyone else.
+func (r *VideoProjectRepository) CountActive(ctx context.Context, userID int64) (int, error) {
+	vp := r.q.VideoProject
+	count, err := vp.WithContext(ctx).
+		Where(vp.UserID.Eq(userID), vp.Status.In(
+			domain.VideoProjectStatusUploaded,
+			domain.VideoProjectStatusQueued,
+			domain.VideoProjectStatusProcessing,
+		)).
+		Count()
+	if err != nil {
+		return 0, fmt.Errorf("count active video projects: %w", err)
+	}
+	return int(count), nil
+}
+
+// FailOrphaned marks projects failed when no live River job will ever finish
+// them. This is the safety net for the case that produced a project stuck at
+// "processing 25%" forever: the worker was OOM-killed, so no Go code ran to
+// write a terminal status, and River had already discarded the job.
+//
+// A job counts as live while it is available, running, scheduled, pending or
+// retryable; discarded/cancelled/completed rows are done.
+func (r *VideoProjectRepository) FailOrphaned(ctx context.Context, message string) (int64, error) {
+	result := r.q.VideoProject.WithContext(ctx).UnderlyingDB().Exec(`
+		UPDATE video_projects p
+		SET status = ?, error_message = ?, updated_at = now()
+		WHERE p.deleted_at IS NULL
+		  AND p.status IN (?, ?)
+		  AND NOT EXISTS (
+			SELECT 1 FROM river_job j
+			WHERE j.kind = 'process_video_project'
+			  AND (j.args->>'project_id')::bigint = p.id
+			  AND j.state IN ('available', 'running', 'scheduled', 'pending', 'retryable')
+		  )`,
+		domain.VideoProjectStatusFailed, message,
+		domain.VideoProjectStatusQueued, domain.VideoProjectStatusProcessing)
+	if result.Error != nil {
+		return 0, fmt.Errorf("fail orphaned video projects: %w", result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
 func (r *VideoProjectRepository) UpdateStatus(ctx context.Context, id int64, status, errorMessage string) error {
 	vp := r.q.VideoProject
 	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
@@ -238,6 +283,20 @@ func (r *VideoProjectRepository) UpdateMetadata(ctx context.Context, id int64, m
 	)
 	if err != nil {
 		return fmt.Errorf("update video project metadata: %w", err)
+	}
+	return requireVideoProject(result.RowsAffected)
+}
+
+// UpdateProgress merges progress/stage into metadata with a JSONB ||, so the
+// translation_errors key written elsewhere in the pipeline is preserved.
+func (r *VideoProjectRepository) UpdateProgress(ctx context.Context, id int64, progress int, stage string) error {
+	result := r.q.VideoProject.WithContext(ctx).UnderlyingDB().Exec(`
+		UPDATE video_projects
+		SET metadata = metadata || jsonb_build_object('progress', ?, 'stage', ?),
+		    updated_at = now()
+		WHERE id = ? AND deleted_at IS NULL`, progress, stage, id)
+	if result.Error != nil {
+		return fmt.Errorf("update video progress: %w", result.Error)
 	}
 	return requireVideoProject(result.RowsAffected)
 }

@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -76,6 +78,7 @@ type videoProjectDTO struct {
 	Title             string                   `json:"title"`
 	Status            string                   `json:"status"`
 	Progress          int                      `json:"progress"`
+	Stage             string                   `json:"stage,omitempty"`
 	SourceFilename    string                   `json:"source_filename"`
 	SourceSizeBytes   int64                    `json:"source_size_bytes"`
 	DurationSeconds   float64                  `json:"duration_seconds"`
@@ -121,6 +124,18 @@ func (s *Server) requireVideoStudio(w http.ResponseWriter) bool {
 	return true
 }
 
+// handleCreateVideoProject accepts a multipart upload and streams the file
+// part straight into storage.
+//
+// It deliberately avoids r.ParseMultipartForm: that writes the whole body to
+// os.TempDir() first, which on this host is tmpfs, i.e. RAM. A 300 MB upload
+// therefore cost 300 MB of memory before a single byte reached the video
+// directory, and the web API was OOM-killed mid-upload. Streaming means the
+// upload costs a 32 KB copy buffer regardless of file size.
+//
+// client_id is read from the query string so ownership can be checked before
+// any data is stored; the legacy multipart field still works when it arrives
+// before the file part.
 func (s *Server) handleCreateVideoProject(w http.ResponseWriter, r *http.Request, userID int64) {
 	if !s.requireVideoStudio(w) {
 		return
@@ -129,48 +144,115 @@ func (s *Server) handleCreateVideoProject(w http.ResponseWriter, r *http.Request
 	if limit <= 0 {
 		limit = 1 << 30
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, limit+16<<20)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		if strings.Contains(err.Error(), "request body too large") {
-			writeError(w, http.StatusRequestEntityTooLarge, "video file is too large")
-			return
-		}
+
+	clientID, err := parseClientIDParam(r.URL.Query().Get("client_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid client_id")
+		return
+	}
+
+	// Multipart boundaries and headers are small; the slack only has to cover
+	// them, not the file.
+	r.Body = http.MaxBytesReader(w, r.Body, limit+1<<20)
+	reader, err := r.MultipartReader()
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid multipart upload")
 		return
 	}
-	defer r.MultipartForm.RemoveAll()
 
-	file, header, err := r.FormFile("file")
-	if err != nil {
+	var project *domain.VideoProject
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			if writeUploadError(w, err) {
+				return
+			}
+			writeError(w, http.StatusBadRequest, "invalid multipart upload")
+			return
+		}
+
+		switch part.FormName() {
+		case "file":
+			if project != nil {
+				_ = part.Close()
+				writeError(w, http.StatusBadRequest, "only one file may be uploaded")
+				return
+			}
+			project, err = s.videoStudio.CreateProject(r.Context(), userID, clientID, part.FileName(), part)
+			_ = part.Close()
+			if err != nil {
+				if writeUploadError(w, err) {
+					return
+				}
+				if errors.Is(err, application.ErrVideoTooLarge) {
+					writeError(w, http.StatusRequestEntityTooLarge, "video file is too large")
+					return
+				}
+				if errors.Is(err, application.ErrVideoQueueFull) {
+					writeError(w, http.StatusTooManyRequests, "you already have videos processing; wait for one to finish")
+					return
+				}
+				if errors.Is(err, application.ErrForbidden) {
+					writeError(w, http.StatusForbidden, "client not found")
+					return
+				}
+				writeError(w, statusForOwnedResourceErr(err), err.Error())
+				return
+			}
+		case "client_id":
+			// Only meaningful before the file part; the frontend now sends
+			// the value as a query parameter instead.
+			if clientID == nil {
+				raw, err := io.ReadAll(io.LimitReader(part, 32))
+				if err == nil {
+					clientID, _ = parseClientIDParam(string(raw))
+				}
+			}
+			_ = part.Close()
+		default:
+			_ = part.Close()
+		}
+	}
+
+	if project == nil {
 		writeError(w, http.StatusBadRequest, "missing file field")
 		return
 	}
-	defer file.Close()
-
-	var clientID *int64
-	if raw := strings.TrimSpace(r.FormValue("client_id")); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid client_id")
-			return
-		}
-		clientID = &id
-	}
-
-	project, err := s.videoStudio.CreateProject(r.Context(), userID, clientID, header.Filename, file)
-	if err != nil {
-		if errors.Is(err, application.ErrVideoTooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "video file is too large")
-			return
-		}
-		if errors.Is(err, application.ErrForbidden) {
-			writeError(w, http.StatusForbidden, "client not found")
-			return
-		}
-		writeError(w, statusForOwnedResourceErr(err), err.Error())
-		return
-	}
 	writeJSON(w, http.StatusAccepted, videoProjectCreateResponse{Project: s.videoProjectDTO(*project, false)})
+}
+
+// writeUploadError maps an upload read failure onto an HTTP response and
+// reports whether it handled it.
+func writeUploadError(w http.ResponseWriter, err error) bool {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) || strings.Contains(err.Error(), "request body too large") {
+		writeError(w, http.StatusRequestEntityTooLarge, "video file is too large")
+		return true
+	}
+	if errors.Is(err, application.ErrVideoTooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "video file is too large")
+		return true
+	}
+	if errors.Is(err, context.Canceled) {
+		// The browser gave up; nothing to report to it.
+		return true
+	}
+	return false
+}
+
+func parseClientIDParam(raw string) (*int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
 }
 
 func (s *Server) handleListVideoProjects(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -358,6 +440,7 @@ func (s *Server) videoProjectDTO(project domain.VideoProject, detail bool) video
 		Title:           project.Title,
 		Status:          project.Status,
 		Progress:        videoProjectProgress(project),
+		Stage:           videoProjectStage(project),
 		SourceFilename:  project.SourceFilename,
 		SourceSizeBytes: project.SourceSizeBytes,
 		DurationSeconds: project.DurationSeconds,
@@ -484,6 +567,12 @@ func videoProjectProgress(project domain.VideoProject) int {
 	case domain.VideoProjectStatusQueued:
 		return 10
 	case domain.VideoProjectStatusProcessing:
+		// The pipeline writes its own stage progress, which is the only
+		// honest number for a long transcription. Fall back to coarse
+		// milestones for rows written before that existed.
+		if value, ok := metadataInt(project.Metadata, "progress"); ok {
+			return clampPercent(value)
+		}
 		if len(project.Transcript.Segments) > 0 {
 			if len(project.Shorts) > 0 {
 				return 85
@@ -498,6 +587,52 @@ func videoProjectProgress(project domain.VideoProject) int {
 	default:
 		return 0
 	}
+}
+
+func videoProjectStage(project domain.VideoProject) string {
+	switch project.Status {
+	case domain.VideoProjectStatusUploaded, domain.VideoProjectStatusQueued:
+		return "Waiting in the queue"
+	case domain.VideoProjectStatusProcessing:
+		if stage, ok := project.Metadata["stage"].(string); ok {
+			return stage
+		}
+		return "Processing"
+	case domain.VideoProjectStatusFailed:
+		return "Failed"
+	default:
+		return ""
+	}
+}
+
+func metadataInt(metadata map[string]any, key string) (int, bool) {
+	if metadata == nil {
+		return 0, false
+	}
+	switch value := metadata[key].(type) {
+	case float64:
+		return int(value), true
+	case int:
+		return value, true
+	case json.Number:
+		parsed, err := value.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return int(parsed), true
+	default:
+		return 0, false
+	}
+}
+
+func clampPercent(value int) int {
+	if value < 0 {
+		return 0
+	}
+	if value > 100 {
+		return 100
+	}
+	return value
 }
 
 func nonNilStrings(values []string) []string {

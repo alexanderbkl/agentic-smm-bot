@@ -20,7 +20,7 @@ import { useClient } from "@/contexts/client-context";
 import { useT } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
 import { usePolling } from "@/hooks/use-polling";
-import { apiFetch, ApiError } from "@/lib/api";
+import { apiFetch, apiUpload, ApiError } from "@/lib/api";
 import { buildVideoProjectMediaUrl } from "@/lib/media";
 import { cn, formatDateTime } from "@/lib/utils";
 import type {
@@ -68,6 +68,7 @@ export function VideoStudio() {
   const [detail, setDetail] = useState<VideoProject | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [uploadClientId, setUploadClientId] = useState<string>(activeClientId ? String(activeClientId) : "");
   const [titleDraft, setTitleDraft] = useState("");
   const [isSavingTitle, setIsSavingTitle] = useState(false);
@@ -136,24 +137,31 @@ export function VideoStudio() {
     async (file: File) => {
       setIsUploading(true);
       try {
+        // client_id travels in the query string: the backend validates
+        // ownership before reading the body, which lets it stream the file
+        // straight to disk instead of buffering 300 MB in memory.
+        const query = uploadClientId ? `?client_id=${encodeURIComponent(uploadClientId)}` : "";
         const form = new FormData();
         form.append("file", file);
-        if (uploadClientId) {
-          form.append("client_id", uploadClientId);
-        }
-        const response = await apiFetch<VideoProjectCreateResponse>("/video-projects", {
-          method: "POST",
-          body: form,
+        setUploadPercent(0);
+        const response = await apiUpload<VideoProjectCreateResponse>(`/video-projects${query}`, form, (loaded, total) => {
+          setUploadPercent(total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null);
         });
         notify(t("videoStudio.uploaded"), "success");
         await loadProjects();
         setSelectedId(response.project.id);
         setTab("overview");
       } catch (error) {
-        const message = error instanceof ApiError && error.status === 413 ? t("videoStudio.tooLarge") : t("videoStudio.uploadFailed");
+        const message =
+          error instanceof ApiError && error.status === 413
+            ? t("videoStudio.tooLarge")
+            : error instanceof ApiError && error.status === 429
+              ? t("videoStudio.queueFull")
+              : t("videoStudio.uploadFailed");
         notify(message, "error");
       } finally {
         setIsUploading(false);
+        setUploadPercent(null);
         if (fileInputRef.current) {
           fileInputRef.current.value = "";
         }
@@ -310,7 +318,11 @@ export function VideoStudio() {
               type="button"
             >
               {isUploading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-              {isUploading ? t("videoStudio.uploading") : t("videoStudio.chooseFile")}
+              {isUploading
+                ? uploadPercent !== null
+                  ? `${t("videoStudio.uploading")} ${uploadPercent}%`
+                  : t("videoStudio.uploading")
+                : t("videoStudio.chooseFile")}
             </button>
             <input
               accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi"
@@ -440,6 +452,7 @@ function StatusBadge({ project }: { project: VideoProject }) {
       {project.status === "processing" || project.status === "queued" ? <LoaderCircle className="h-3 w-3 animate-spin" /> : null}
       {labels[project.status]}
       {project.status === "processing" ? ` · ${project.progress}%` : null}
+      {project.status === "processing" && project.stage ? ` · ${project.stage}` : null}
     </span>
   );
 }
@@ -529,7 +542,7 @@ function ProjectDetail({
           <div className="mt-3">
             <div className="flex items-center justify-between text-xs text-foreground/70">
               <span className="inline-flex items-center gap-2">
-                <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> {t("videoStudio.processingHint")}
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> {detail.stage || t("videoStudio.processingHint")}
               </span>
               <span>{detail.progress}%</span>
             </div>

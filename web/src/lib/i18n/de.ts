@@ -749,6 +749,7 @@ export const de: Dict = {
   "videoStudio.tooLarge": "Das Video ist zu groß. Lade eine Datei bis 1 GB hoch.",
   "videoStudio.uploaded": "Video hochgeladen. Untertitel und Shorts erscheinen, sobald die Verarbeitung fertig ist.",
   "videoStudio.uploadFailed": "Das Video konnte nicht hochgeladen werden. Bitte versuche es erneut.",
+  "videoStudio.queueFull": "Es werden bereits Videos verarbeitet. Warte, bis eines fertig ist, und lade dann das nächste hoch.",
   "videoStudio.projects": "Deine Videos",
   "videoStudio.empty": "Noch keine Videos. Lade eines hoch, um Untertitel und Shorts zu erhalten.",
   "videoStudio.selectProject": "Wähle ein Video, um Untertitel, Transkript und Shorts zu sehen.",

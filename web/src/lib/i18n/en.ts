@@ -747,6 +747,7 @@ export const en = {
   "videoStudio.tooLarge": "That video is too large. Upload a file up to 1 GB.",
   "videoStudio.uploaded": "Video uploaded. Captions and shorts will appear as processing finishes.",
   "videoStudio.uploadFailed": "Could not upload the video. Please try again.",
+  "videoStudio.queueFull": "You already have videos processing. Wait for one to finish, then upload the next.",
   "videoStudio.projects": "Your videos",
   "videoStudio.empty": "No videos yet. Upload one to get captions and shorts.",
   "videoStudio.selectProject": "Select a video to see its captions, transcript and shorts.",

@@ -132,6 +132,7 @@ func main() {
 			ModelsDir:    cfg.WhisperModelsDir,
 			ENModel:      cfg.WhisperENModel,
 			MultiModel:   cfg.WhisperMultiModel,
+			Threads:      cfg.WhisperThreads,
 			FontsDir:     cfg.VideoForgeFontsDir,
 		}),
 		llm.NewLLMProvider(cfg.LLMProvider),

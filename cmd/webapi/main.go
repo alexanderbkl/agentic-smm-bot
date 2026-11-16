@@ -145,6 +145,7 @@ func main() {
 			ModelsDir:    cfg.WhisperModelsDir,
 			ENModel:      cfg.WhisperENModel,
 			MultiModel:   cfg.WhisperMultiModel,
+			Threads:      cfg.WhisperThreads,
 			FontsDir:     cfg.VideoForgeFontsDir,
 		}),
 		llm.NewLLMProvider(cfg.LLMProvider),
@@ -256,6 +257,33 @@ func main() {
 			_ = riverClient.Stop(shutdownCtx)
 		}()
 	}
+
+	// Video Studio safety net. A worker that is OOM-killed or restarted mid
+	// render never gets to write a terminal status, and River has by then
+	// discarded the job, so the project sits at "processing" forever. Reap
+	// those rows on boot and then every few minutes.
+	go func() {
+		reap := func() {
+			reapCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if n, err := videoStudio.ReconcileOrphans(reapCtx); err != nil {
+				log.Printf("video studio: reconcile orphaned projects: %v", err)
+			} else if n > 0 {
+				log.Printf("video studio: marked %d orphaned project(s) as failed", n)
+			}
+		}
+		reap()
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				reap()
+			}
+		}
+	}()
 
 	go func() {
 		<-ctx.Done()

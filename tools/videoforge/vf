@@ -52,6 +52,22 @@ MODELS_DIR = _env_path("WHISPER_MODELS_DIR", "/usr/tests/video-lab/models")
 MODEL_EN = _env_path("WHISPER_EN_MODEL", MODELS_DIR / "ggml-small.en.bin")
 MODEL_MULTI = _env_path("WHISPER_MULTI_MODEL", MODELS_DIR / "ggml-medium.bin")
 MODEL = MODEL_EN
+# whisper.cpp defaults to every core, which starves the web API on a small
+# box. Leave one core for the rest of the process tree.
+WHISPER_THREADS = os.environ.get("WHISPER_THREADS", "").strip()
+
+
+def model_for(lang: str) -> Path:
+    """Pick the model that can actually transcribe `lang`.
+
+    The .en models are English-only: feeding them Russian audio does not
+    error, it hallucinates fluent English nonsense, which is worse than
+    failing. Anything that is not English must use a multilingual model.
+    """
+    lang = (lang or "").strip().lower()
+    if lang in ("", "en", "english"):
+        return MODEL_EN if MODEL_EN.exists() else MODEL_MULTI
+    return MODEL_MULTI
 FONT = os.environ.get("VIDEOFORGE_FONT", "DejaVu Sans")
 FONT_CYR = "DejaVu Sans"  # Anton ships no Cyrillic glyphs
 CYR = re.compile(r"[\u0400-\u04FF]")
@@ -232,6 +248,19 @@ def local_words(words: list[dict], t0: float, t1: float, edge: float = 0.15) -> 
 
 def transcribe(path: str | Path, model: Path = MODEL, lang: str = "en",
                workdir: Path | None = None) -> dict:
+    """Transcribe speech to timed words.
+
+    A video with no audio track is not an error: it simply has no words.
+    Extracting audio from it used to fail ffmpeg with "Output file does not
+    contain any stream", which failed the whole project. Returning an empty
+    transcript lets the pipeline carry on to scenes, analysis and shorts.
+    """
+    if not media_info(path).get("has_audio"):
+        return {"words": [], "segments": [], "audio": None,
+                "language": lang, "no_audio": True}
+    model = Path(model)
+    if (lang or "").strip().lower() not in ("", "en", "english") and ".en." in model.name:
+        model = MODEL_MULTI
     if not WHISPER.exists():
         die(f"whisper-cli not built at {WHISPER} (run tools/build-whisper.sh)")
     if not Path(model).exists():
@@ -239,12 +268,17 @@ def transcribe(path: str | Path, model: Path = MODEL, lang: str = "en",
     workdir = workdir or Path(tempfile.mkdtemp(prefix="vf-"))
     workdir.mkdir(parents=True, exist_ok=True)
     wav = workdir / "audio.wav"
-    ff("-i", str(path), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav))
+    # -map is an *output* option, so it must follow -i. The trailing "?"
+    # makes a missing audio stream a no-op instead of an error.
+    ff("-i", str(path), "-map", "0:a:0?", "-vn", "-ac", "1", "-ar", "16000",
+       "-c:a", "pcm_s16le", str(wav))
     base = workdir / "asr"
     # Keep whisper's own segment timestamps: -nt collapses segments into
     # 30-second blocks, which produced one wall of text per caption cue.
     args = [str(WHISPER), "-m", str(model), "-f", str(wav),
             "-oj", "-ojf", "-of", str(base), "-np"]
+    if WHISPER_THREADS.isdigit():
+        args += ["-t", WHISPER_THREADS]
     if lang and lang != "auto":
         args += ["-l", lang]
     run(args)
@@ -671,7 +705,7 @@ def cmd_probe(a):
 def cmd_transcribe(a):
     out = Path(a.output or (Path(a.input).with_suffix("").as_posix() + ".asr"))
     out.parent.mkdir(parents=True, exist_ok=True)
-    tr = transcribe(a.input, model=resolve_model(a.model), lang=a.lang, workdir=out.parent / (out.name + ".work"))
+    tr = transcribe(a.input, model=resolve_model(a.model or model_for(a.lang)), lang=a.lang, workdir=out.parent / (out.name + ".work"))
     write_srt(tr["segments"], out.with_suffix(".srt"))
     write_vtt(tr["segments"], out.with_suffix(".vtt"))
     (out.with_suffix(".json")).write_text(json.dumps(tr, indent=1))
@@ -707,7 +741,7 @@ def cmd_clip(a):
             tr = json.loads(Path(a.asr).read_text())
             words = tr["words"]
         else:
-            words = transcribe(a.input, model=resolve_model(a.model), lang=a.lang)["words"]
+            words = transcribe(a.input, model=resolve_model(a.model or model_for(a.lang)), lang=a.lang)["words"]
         t0 = parse_time(a.start)
         t1 = parse_time(a.end) if a.end else media_info(a.input)["duration"]
         info = media_info(a.input)
@@ -730,7 +764,7 @@ def cmd_captions(a):
     if a.words_json:
         words = json.loads(Path(a.words_json).read_text())["words"]
     else:
-        tr = transcribe(a.input, model=resolve_model(a.model), lang=a.lang)
+        tr = transcribe(a.input, model=resolve_model(a.model or model_for(a.lang)), lang=a.lang)
         write_srt(tr["segments"], Path(a.output).with_suffix(".srt"))
         words = tr["words"]
     ass = build_ass(words, info["width"], info["height"], style=a.style,
@@ -778,7 +812,7 @@ def cmd_shorts(a):
     outdir = Path(a.output)
     outdir.mkdir(parents=True, exist_ok=True)
     print(json.dumps({"stage": "transcribe", "input": src}), file=sys.stderr)
-    tr = transcribe(src, model=resolve_model(a.model), lang=a.lang)
+    tr = transcribe(src, model=resolve_model(a.model or model_for(a.lang)), lang=a.lang)
     (outdir / "transcript.json").write_text(json.dumps(tr, indent=1))
     write_srt(tr["segments"], outdir / "transcript.srt")
 
@@ -816,6 +850,9 @@ def cmd_shorts(a):
 
 def cmd_detect_language(a):
     """Detect the spoken language from a short audio sample."""
+    if not media_info(a.input).get("has_audio"):
+        print(json.dumps({"language": "en", "no_audio": True}, indent=2))
+        return
     sample = Path(tempfile.mkdtemp(prefix="vf-lang-")) / "sample.wav"
     ff("-i", a.input, "-t", str(a.sample), "-vn", "-ac", "1", "-ar", "16000",
        "-c:a", "pcm_s16le", str(sample))
@@ -1076,7 +1113,7 @@ def main():
 
     p = sub.add_parser("transcribe")
     p.add_argument("input"); p.add_argument("-o", "--output")
-    p.add_argument("--model", default=str(MODEL)); p.add_argument("--lang", default="en")
+    p.add_argument("--model", default=None); p.add_argument("--lang", default="en")
     p.set_defaults(fn=cmd_transcribe)
 
     p = sub.add_parser("scenes")
@@ -1091,12 +1128,12 @@ def main():
     p.add_argument("--style", default="karaoke", choices=["karaoke", "boxed", "minimal"])
     p.add_argument("--upper", action="store_true"); p.add_argument("--words-per-cap", type=int, default=3)
     p.add_argument("--font", help="caption font (default: auto - Anton, or DejaVu Sans for Cyrillic)")
-    p.add_argument("--asr"); p.add_argument("--model", default=str(MODEL)); p.add_argument("--lang", default="en")
+    p.add_argument("--asr"); p.add_argument("--model", default=None); p.add_argument("--lang", default="en")
     p.add_argument("--crf", type=int, default=18); p.set_defaults(fn=cmd_clip)
 
     p = sub.add_parser("captions")
     p.add_argument("input"); p.add_argument("-o", "--output", required=True)
-    p.add_argument("--words-json"); p.add_argument("--model", default=str(MODEL)); p.add_argument("--lang", default="en")
+    p.add_argument("--words-json"); p.add_argument("--model", default=None); p.add_argument("--lang", default="en")
     p.add_argument("--style", default="karaoke", choices=["karaoke", "boxed", "minimal"])
     p.add_argument("--upper", action="store_true"); p.add_argument("--words-per-cap", type=int, default=3)
     p.add_argument("--font", help="caption font (default: auto - Anton, or DejaVu Sans for Cyrillic)")
@@ -1131,7 +1168,7 @@ def main():
     p.add_argument("--style", default="karaoke", choices=["karaoke", "boxed", "minimal"])
     p.add_argument("--upper", action="store_true"); p.add_argument("--words-per-cap", type=int, default=3)
     p.add_argument("--font", help="caption font (default: auto - Anton, or DejaVu Sans for Cyrillic)")
-    p.add_argument("--model", default=str(MODEL)); p.add_argument("--lang", default="en")
+    p.add_argument("--model", default=None); p.add_argument("--lang", default="en")
     p.add_argument("--crf", type=int, default=18); p.set_defaults(fn=cmd_shorts)
 
     p = sub.add_parser("detect-language")

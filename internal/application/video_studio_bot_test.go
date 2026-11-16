@@ -25,6 +25,38 @@ func newFakeVideoProjectRepository() *fakeVideoProjectRepository {
 	return &fakeVideoProjectRepository{projects: map[int64]*domain.VideoProject{}}
 }
 
+func (f *fakeVideoProjectRepository) CountActive(_ context.Context, userID int64) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	active := 0
+	for _, project := range f.projects {
+		if project.UserID != userID {
+			continue
+		}
+		switch project.Status {
+		case domain.VideoProjectStatusUploaded, domain.VideoProjectStatusQueued, domain.VideoProjectStatusProcessing:
+			active++
+		}
+	}
+	return active, nil
+}
+
+func (f *fakeVideoProjectRepository) UpdateProgress(_ context.Context, id int64, progress int, stage string) error {
+	if project, ok := f.projects[id]; ok {
+		if project.Metadata == nil {
+			project.Metadata = map[string]any{}
+		}
+		project.Metadata["progress"] = progress
+		project.Metadata["stage"] = stage
+	}
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) FailOrphaned(_ context.Context, _ string) (int64, error) {
+	return 0, nil
+}
+
 func (f *fakeVideoProjectRepository) Create(_ context.Context, project *domain.VideoProject) error {
 	if f.err != nil {
 		return f.err

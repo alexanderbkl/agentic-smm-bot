@@ -412,6 +412,7 @@ const responses = {
   NotFound: errorResponse("Resource not found."),
   Conflict: errorResponse("The post draft is already published."),
   PayloadTooLarge: errorResponse("Upload exceeds the size limit."),
+  TooManyRequests: errorResponse("Too many video projects are already waiting or processing for this user."),
   UnprocessableEntity: errorResponse("Cannot publish/schedule: missing platform credentials, no attached media (TikTok publishing needs a video; LinkedIn accepts text-only posts), or publishing/scheduling not configured on the server."),
   NotImplemented: errorResponse("Feature not configured on this server."),
   InternalError: errorResponse("Unexpected server error."),
@@ -682,12 +683,16 @@ const paths = {
         { name: "offset", in: "query", schema: { type: "integer", minimum: 0 } },
       ],
     }),
-    post: op(T.videoStudio, "createVideoProject", "Upload a long video and start the caption/shorts pipeline", "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default). Returns 202 immediately; processing runs in a background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s.", {
+    post: op(T.videoStudio, "createVideoProject", "Upload a long video and start the caption/shorts pipeline", "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default). The file part is streamed straight to disk, so memory use does not grow with file size. Returns 202 when the upload is stored; processing then runs in a single background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s and read `progress` (0-100) plus `stage` for the current step. At most 2 projects per user may be uploaded/queued/processing at once; further uploads get 429.", {
       202: ok("Upload accepted", ref("VideoProjectCreateResponse")),
       413: res("PayloadTooLarge"),
+      429: res("TooManyRequests"),
       501: res("NotImplemented"),
       ...OWNED,
     }, {
+      parameters: [
+        { name: "client_id", in: "query", schema: { type: "integer", format: "int64" }, description: "Optional client (brand) to attach the video to" },
+      ],
       requestBody: { required: true, content: { "multipart/form-data": { schema: ref("VideoProjectUploadMultipart") } } },
     }),
   },

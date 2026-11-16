@@ -613,13 +613,19 @@ func statusForOwnedResourceErr(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, application.ErrReferralsUnavailable):
 		return http.StatusNotImplemented
+	case errors.Is(err, application.ErrSelfDemotion), errors.Is(err, application.ErrLastAdmin):
+		// A valid request that conflicts with the current role state, not a
+		// server fault and not bad input.
+		return http.StatusConflict
 	case errors.Is(err, domain.ErrUserNotFound),
 		errors.Is(err, domain.ErrClientNotFound),
 		errors.Is(err, domain.ErrPostDraftNotFound),
 		errors.Is(err, domain.ErrGeneratedImageNotFound),
 		errors.Is(err, domain.ErrGeneratedVideoNotFound),
 		errors.Is(err, domain.ErrVideoProjectNotFound),
-		errors.Is(err, domain.ErrContentSessionNotFound):
+		errors.Is(err, domain.ErrContentSessionNotFound),
+		errors.Is(err, domain.ErrAIActionNotFound),
+		errors.Is(err, domain.ErrAISessionNotFound):
 		return http.StatusNotFound
 	default:
 		return http.StatusInternalServerError

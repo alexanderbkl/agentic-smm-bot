@@ -192,6 +192,20 @@ def vtt_ts(sec: float) -> str:
 SENT_END = re.compile(r"[.!?]$")
 
 
+# whisper.cpp mixes control tokens into its token stream: <|startoftranscript|>,
+# <|ru|>, <|transcribe|> and, at every segment boundary, timestamp tokens like
+# [_TT_376] or [_BEG_]. They are timing markers, not words, and any that slips
+# through ends up burned into a caption ("длиннее[_TT_1328]").
+# The old pattern here was `\[_?[A-Z]+_?\]`, which cannot match the digits in
+# [_TT_376], and the token loop looked for the prefix "_[" instead of "[".
+WHISPER_SPECIAL = re.compile(r"\[_[A-Z0-9_]+\]|<\|[^|]*\|>")
+
+
+def strip_specials(text: str) -> str:
+    """Remove whisper control tokens from a piece of text."""
+    return WHISPER_SPECIAL.sub("", text)
+
+
 def words_from_whisper(js: dict) -> list[dict]:
     """whisper.cpp emits sub-word pieces; merge them into real words."""
     words: list[dict] = []
@@ -199,7 +213,7 @@ def words_from_whisper(js: dict) -> list[dict]:
         cur: dict | None = None
         for tok in seg.get("tokens", []):
             raw = tok["text"]
-            if raw.startswith("<|") or raw.startswith("_[") or raw.strip() == "":
+            if not raw.strip() or WHISPER_SPECIAL.fullmatch(raw.strip()):
                 continue
             t0 = tok["offsets"]["from"] / 1000.0
             t1 = tok["offsets"]["to"] / 1000.0
@@ -219,6 +233,7 @@ def words_from_whisper(js: dict) -> list[dict]:
         seg_txt = seg.get("text", "").strip()
         # guard: nothing usable from tokens -> fall back to the segment text
         if not any(words):
+            seg_txt = strip_specials(seg_txt).strip()
             if seg_txt:
                 words.append({
                     "start": seg["offsets"]["from"] / 1000.0,
@@ -229,9 +244,9 @@ def words_from_whisper(js: dict) -> list[dict]:
     out: list[dict] = []
     last = 0.0
     for w in words:
-        t = re.sub(r"\s+", " ", w["text"]).strip()
-        t = re.sub(r"\[_?[A-Z]+_?\]", "", t).strip()  # whisper specials glued to the token
-        if not t or t.startswith("<|"):
+        t = strip_specials(w["text"])
+        t = re.sub(r"\s+", " ", t).strip()
+        if not t:
             continue
         if not re.search(r"[^\W_]", t) and out:  # unicode-aware: Cyrillic/Greek count as words
             out[-1]["text"] += t

@@ -28,3 +28,4 @@ Thumbs.db
 
 # Compiled bot binary
 /bot
+__pycache__/

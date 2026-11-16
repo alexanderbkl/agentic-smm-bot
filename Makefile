@@ -31,6 +31,8 @@ run-webapi:
 
 test:
 	go test ./...
+	# vf's word/token handling (whisper control tokens leaking into captions).
+	python3 -m unittest discover -s tools/videoforge -p "test_*.py"
 
 migration-up:
 	migrate -path $(MIGRATIONS_DIR) -database ${DATABASE_URL} up

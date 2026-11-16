@@ -392,3 +392,132 @@ func TestAIConsoleRepeatDecisionExplains(t *testing.T) {
 		t.Fatal("second approve returned an empty reply")
 	}
 }
+
+// assertTranscriptValid enforces the rule the model provider enforces: every
+// tool_call in an assistant message must be answered exactly once, and no tool
+// message may answer a call that does not exist. Violating it is a 400 on the
+// *next* request, so it has to be checked after every turn.
+func assertTranscriptValid(t *testing.T, sessions *fakeAISessions, sessionID int64) {
+	t.Helper()
+	answered := map[string]int{}
+	for _, m := range sessions.messages[sessionID] {
+		if m.Role == domain.AIRoleTool {
+			answered[m.ToolCallID]++
+		}
+	}
+	for _, m := range sessions.messages[sessionID] {
+		if m.Role != domain.AIRoleAssistant {
+			continue
+		}
+		for _, call := range m.ToolCalls {
+			switch answered[call.ID] {
+			case 0:
+				t.Errorf("assistant message %d: tool call %s (%s) has no answer", m.ID, call.ID, call.Name)
+			case 1:
+				// fine
+			default:
+				t.Errorf("assistant message %d: tool call %s answered %d times", m.ID, call.ID, answered[call.ID])
+			}
+		}
+	}
+	for id := range answered {
+		found := false
+		for _, m := range sessions.messages[sessionID] {
+			for _, call := range m.ToolCalls {
+				if call.ID == id {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Errorf("tool message answers unknown call %s", id)
+		}
+	}
+}
+
+// Models ask for several tools at once. The first version returned as soon as
+// it hit a mutating call, leaving the siblings unanswered — which made the very
+// next request fail with "An assistant message with 'tool_calls' must be
+// followed by tool messages responding to each 'tool_call_id'".
+func TestAIConsoleAnswersEveryParallelToolCall(t *testing.T) {
+	model := &scriptedModel{completions: []*aiagent.Completion{
+		{ToolCalls: []domain.AIToolCall{
+			{ID: "call_a", Name: "list_files", Arguments: `{"path":"."}`},
+			{ID: "call_b", Name: "run_command", Arguments: `{"command":"hostname"}`},
+			{ID: "call_c", Name: "run_command", Arguments: `{"command":"whoami"}`},
+		}},
+	}}
+	console, sessions := testConsole(t, model)
+	user := &domain.User{ID: 7, TelegramID: 42}
+	ctx := context.Background()
+
+	reply, err := console.Ask(ctx, user, 42, "three things please")
+	if err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if reply.PendingActionID == 0 {
+		t.Fatal("expected the mutating call to be parked")
+	}
+
+	assertTranscriptValid(t, sessions, 1)
+
+	// Exactly one action may wait at a time; the third call must have been
+	// answered as deferred rather than silently dropped.
+	pending := 0
+	for _, a := range sessions.actions {
+		if a.Status == domain.AIActionPending {
+			pending++
+		}
+	}
+	if pending != 1 {
+		t.Fatalf("pending actions = %d, want 1", pending)
+	}
+}
+
+// The parked call is answered with "queued", so approving must not answer it a
+// second time (a duplicate tool_call_id is also a 400).
+func TestAIConsoleApproveKeepsTranscriptValid(t *testing.T) {
+	model := &scriptedModel{completions: []*aiagent.Completion{
+		{ToolCalls: []domain.AIToolCall{
+			{ID: "call_a", Name: "run_command", Arguments: `{"command":"echo one"}`},
+			{ID: "call_b", Name: "system_status", Arguments: `{}`},
+		}},
+		{Content: "Done."},
+	}}
+	console, sessions := testConsole(t, model)
+	user := &domain.User{ID: 7, TelegramID: 42}
+	ctx := context.Background()
+
+	reply, err := console.Ask(ctx, user, 42, "do two things")
+	if err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	assertTranscriptValid(t, sessions, 1)
+
+	if _, _, err := console.Approve(ctx, user, reply.PendingActionID); err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+	assertTranscriptValid(t, sessions, 1)
+}
+
+// Rejecting must also keep the transcript valid.
+func TestAIConsoleRejectKeepsTranscriptValid(t *testing.T) {
+	model := &scriptedModel{completions: []*aiagent.Completion{
+		{ToolCalls: []domain.AIToolCall{
+			{ID: "call_a", Name: "run_command", Arguments: `{"command":"echo nope"}`},
+		}},
+		{Content: "Fine."},
+	}}
+	console, sessions := testConsole(t, model)
+	user := &domain.User{ID: 7, TelegramID: 42}
+	ctx := context.Background()
+
+	reply, err := console.Ask(ctx, user, 42, "run something")
+	if err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if _, _, err := console.Reject(ctx, user, reply.PendingActionID); err != nil {
+		t.Fatalf("Reject: %v", err)
+	}
+	assertTranscriptValid(t, sessions, 1)
+}

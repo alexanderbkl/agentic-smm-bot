@@ -75,6 +75,18 @@ func (c *AIConsole) Allowed(telegramID int64) bool {
 	return c != nil && c.allowed[telegramID]
 }
 
+// Provider names the environment variable that supplied the key, for startup
+// logging. It never exposes the key itself.
+func (c *AIConsole) Provider() string {
+	if c == nil {
+		return ""
+	}
+	if p, ok := c.agent.(interface{ Provider() string }); ok {
+		return p.Provider()
+	}
+	return ""
+}
+
 // Model is the model name shown in the UI.
 func (c *AIConsole) Model() string {
 	if c == nil || c.agent == nil {
@@ -182,13 +194,13 @@ func (c *AIConsole) Approve(ctx context.Context, user *domain.User, actionID int
 	}
 	log.Printf("ai console: user=%d approved action=%d tool=%s err=%v", user.ID, action.ID, action.Tool, runErr)
 
-	// Feed the result back to the model as the tool's return value.
+	// The model's tool_call_id was already answered when the action was
+	// queued (see run), and a call id may only be answered once. The decision
+	// is therefore delivered as the owner speaking, which is what it is.
 	if err := c.sessions.AppendMessage(ctx, &domain.AIMessage{
-		SessionID:  session.ID,
-		Role:       domain.AIRoleTool,
-		Content:    result,
-		ToolName:   action.Tool,
-		ToolCallID: toolCallIDForAction(action),
+		SessionID: session.ID,
+		Role:      domain.AIRoleUser,
+		Content:   fmt.Sprintf("Owner APPROVED action #%d (%s). Output:\n\n%s", action.ID, action.Tool, result),
 	}); err != nil {
 		return nil, true, err
 	}
@@ -210,11 +222,9 @@ func (c *AIConsole) Reject(ctx context.Context, user *domain.User, actionID int6
 		return &AIReply{Text: "That action was already handled."}, false, nil
 	}
 	if err := c.sessions.AppendMessage(ctx, &domain.AIMessage{
-		SessionID:  session.ID,
-		Role:       domain.AIRoleTool,
-		Content:    "The owner rejected this action. Do not retry it; ask what to do instead.",
-		ToolName:   action.Tool,
-		ToolCallID: toolCallIDForAction(action),
+		SessionID: session.ID,
+		Role:      domain.AIRoleUser,
+		Content:   fmt.Sprintf("Owner REJECTED action #%d (%s). It did not run. Do not retry it; ask what to do instead.", action.ID, action.Tool),
 	}); err != nil {
 		return nil, true, err
 	}
@@ -309,20 +319,34 @@ func (c *AIConsole) run(ctx context.Context, session *domain.AISession) (*AIRepl
 			ToolCalls: completion.ToolCalls,
 		})
 
+		// Every tool call in this turn must be answered, even the one we park
+		// for approval. Models routinely ask for several calls at once, and an
+		// assistant message whose tool_call_ids are not all answered is
+		// rejected outright on the next request:
+		//   "An assistant message with 'tool_calls' must be followed by tool
+		//    messages responding to each 'tool_call_id'."
+		// So a parked action answers its own call with "queued", and the
+		// decision arrives later as an owner message.
+		var pending *domain.AIAction
+		var pendingSummary, pendingTool string
+
 		for _, call := range completion.ToolCalls {
 			args := decodeArgs(call.Arguments)
 			tool, ok := c.tools.Get(call.Name)
 			if !ok {
-				result := fmt.Sprintf("unknown tool %q", call.Name)
-				messages = append(messages, toolMessage(call, result))
-				_ = c.sessions.AppendMessage(ctx, &domain.AIMessage{
-					SessionID: session.ID, Role: domain.AIRoleTool,
-					Content: result, ToolName: call.Name, ToolCallID: call.ID,
-				})
+				c.answerToolCall(ctx, session.ID, messages, &messages, call, fmt.Sprintf("unknown tool %q", call.Name))
 				continue
 			}
 
 			if tool.Mutating {
+				if pending != nil {
+					// Only one action may wait at a time, otherwise the owner
+					// sees a prompt for an action that is not the one they
+					// think they are approving.
+					result := fmt.Sprintf("Not executed: action #%d is already awaiting the owner's decision. Propose this again after that is decided.", pending.ID)
+					c.answerToolCall(ctx, session.ID, messages, &messages, call, result)
+					continue
+				}
 				summary := aiagent.SummarizeToolCall(tool, args)
 				action := &domain.AIAction{
 					SessionID: session.ID,
@@ -330,19 +354,17 @@ func (c *AIConsole) run(ctx context.Context, session *domain.AISession) (*AIRepl
 					Summary:   summary,
 					Args:      args,
 				}
-				// Stash the originating call id so the resumed turn can answer
-				// it; kept inside args to avoid a schema change for one field.
+				// Keep the originating call id for the audit trail.
 				action.Args["__tool_call_id"] = call.ID
 				if err := c.sessions.CreateAction(ctx, action); err != nil {
 					return nil, err
 				}
-				_ = c.sessions.TouchSession(ctx, session.ID)
-				return &AIReply{
-					Text:            fmt.Sprintf("This needs your approval before it runs.\n\n%s", summary),
-					PendingActionID: action.ID,
-					PendingSummary:  summary,
-					PendingTool:     call.Name,
-				}, nil
+				pending = action
+				pendingSummary = summary
+				pendingTool = call.Name
+				result := fmt.Sprintf("Queued for owner approval as action #%d. It has NOT run yet, and it may be rejected. The owner is shown:\n\n%s", action.ID, summary)
+				c.answerToolCall(ctx, session.ID, messages, &messages, call, result)
+				continue
 			}
 
 			runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -354,13 +376,17 @@ func (c *AIConsole) run(ctx context.Context, session *domain.AISession) (*AIRepl
 			if result == "" {
 				result = "(no output)"
 			}
-			messages = append(messages, toolMessage(call, result))
-			if err := c.sessions.AppendMessage(ctx, &domain.AIMessage{
-				SessionID: session.ID, Role: domain.AIRoleTool,
-				Content: result, ToolName: call.Name, ToolCallID: call.ID,
-			}); err != nil {
-				return nil, err
-			}
+			c.answerToolCall(ctx, session.ID, messages, &messages, call, result)
+		}
+
+		if pending != nil {
+			_ = c.sessions.TouchSession(ctx, session.ID)
+			return &AIReply{
+				Text:            fmt.Sprintf("This needs your approval before it runs.\n\n%s", pendingSummary),
+				PendingActionID: pending.ID,
+				PendingSummary:  pendingSummary,
+				PendingTool:     pendingTool,
+			}, nil
 		}
 	}
 
@@ -373,6 +399,22 @@ func (c *AIConsole) run(ctx context.Context, session *domain.AISession) (*AIRepl
 	return &AIReply{Text: text}, nil
 }
 
+// answerToolCall records one tool result in the transcript and in the
+// in-flight message slice. Both must stay in step, otherwise the next request
+// replays a history the model provider considers invalid.
+func (c *AIConsole) answerToolCall(ctx context.Context, sessionID int64, _ []aiagent.ChatMessage, messages *[]aiagent.ChatMessage, call domain.AIToolCall, result string) {
+	if result == "" {
+		result = "(no output)"
+	}
+	*messages = append(*messages, toolMessage(call, result))
+	if err := c.sessions.AppendMessage(ctx, &domain.AIMessage{
+		SessionID: sessionID, Role: domain.AIRoleTool,
+		Content: result, ToolName: call.Name, ToolCallID: call.ID,
+	}); err != nil {
+		log.Printf("ai console: record tool answer %s: %v", call.ID, err)
+	}
+}
+
 func toolMessage(call domain.AIToolCall, result string) aiagent.ChatMessage {
 	return aiagent.ChatMessage{
 		Role:       domain.AIRoleTool,
@@ -380,14 +422,6 @@ func toolMessage(call domain.AIToolCall, result string) aiagent.ChatMessage {
 		ToolCallID: call.ID,
 		Name:       call.Name,
 	}
-}
-
-// toolCallIDForAction recovers the model's tool_call id for a parked action.
-func toolCallIDForAction(action *domain.AIAction) string {
-	if id, ok := action.Args["__tool_call_id"].(string); ok && id != "" {
-		return id
-	}
-	return fmt.Sprintf("action-%d", action.ID)
 }
 
 func decodeArgs(raw string) map[string]any {

@@ -193,7 +193,8 @@ func main() {
 	if aiConsole.Enabled() && len(cfg.AIConsoleTelegramIDs) == 0 && len(cfg.AdminTelegramIDs) == 0 {
 		log.Printf("ai console: model is configured but the allowlist is empty (set AI_CONSOLE_TELEGRAM_IDS), so nobody can use it")
 	} else {
-		log.Printf("ai console: enabled=%t allowlist=%d model=%s", aiConsole.Enabled(), len(cfg.AIConsoleTelegramIDs), aiConsole.Model())
+		log.Printf("ai console: enabled=%t allowlist=%d model=%s key=%s",
+			aiConsole.Enabled(), len(cfg.AIConsoleTelegramIDs), aiConsole.Model(), aiConsole.Provider())
 	}
 	useCase.SetLLMProviders(llm.NewLLMProviders())
 	useCase.SetLinkPreviewer(linkpreview.New())

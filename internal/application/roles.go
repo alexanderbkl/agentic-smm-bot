@@ -21,12 +21,12 @@ var ErrSelfDemotion = errors.New("cannot remove your own admin role")
 // RoleChange is one role transition, recorded so the admin log can explain
 // who granted what to whom.
 type RoleChange struct {
-	ActorUserID  int64
-	ActorTelegramID int64
-	TargetUserID int64
+	ActorUserID      int64
+	ActorTelegramID  int64
+	TargetUserID     int64
 	TargetTelegramID int64
-	From         string
-	To           string
+	From             string
+	To               string
 }
 
 // changeRole applies the guards shared by the Telegram and web admin
@@ -37,7 +37,7 @@ func changeRole(ctx context.Context, accounts ports.AccountRepository, actorUser
 		return RoleChange{}, fmt.Errorf("accounts are not configured")
 	}
 	if to != domain.RoleUser && to != domain.RoleAdmin {
-		return RoleChange{}, fmt.Errorf("invalid role %q", to)
+		return RoleChange{}, fmt.Errorf("%w: role must be %q or %q", ErrInvalidInput, domain.RoleUser, domain.RoleAdmin)
 	}
 	if actorUserID == targetUserID && to == domain.RoleUser {
 		return RoleChange{}, ErrSelfDemotion

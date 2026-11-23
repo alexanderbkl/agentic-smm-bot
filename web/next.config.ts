@@ -9,6 +9,11 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // Proxy API calls through Next so the browser only talks to the (HTTPS)
   // site origin; the backend may be plain HTTP. Evaluated at build time.
+  //
+  // This proxy forwards at most experimental.proxyClientMaxBodySize (10 MB)
+  // of a request body and silently drops the rest, so the backend then waits
+  // for bytes that never arrive. Raising the limit makes Next buffer bodies
+  // in memory, so large uploads are chunked instead (src/lib/video-upload.ts).
   async rewrites() {
     const backend = (
       process.env.API_PROXY_TARGET ??

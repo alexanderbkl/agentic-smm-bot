@@ -20,12 +20,12 @@ import { useClient } from "@/contexts/client-context";
 import { useT } from "@/contexts/i18n-context";
 import { useToast } from "@/contexts/toast-context";
 import { usePolling } from "@/hooks/use-polling";
-import { apiFetch, apiUpload, ApiError } from "@/lib/api";
+import { apiFetch, ApiError } from "@/lib/api";
 import { buildVideoProjectMediaUrl } from "@/lib/media";
+import { uploadVideoInChunks } from "@/lib/video-upload";
 import { cn, formatDateTime } from "@/lib/utils";
 import type {
   VideoProject,
-  VideoProjectCreateResponse,
   VideoProjectListResponse,
   VideoProjectShort,
 } from "@/types/api";
@@ -137,19 +137,20 @@ export function VideoStudio() {
     async (file: File) => {
       setIsUploading(true);
       try {
-        // client_id travels in the query string: the backend validates
-        // ownership before reading the body, which lets it stream the file
-        // straight to disk instead of buffering 300 MB in memory.
-        const query = uploadClientId ? `?client_id=${encodeURIComponent(uploadClientId)}` : "";
-        const form = new FormData();
-        form.append("file", file);
         setUploadPercent(0);
-        const response = await apiUpload<VideoProjectCreateResponse>(`/video-projects${query}`, form, (loaded, total) => {
-          setUploadPercent(total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : null);
+        // Chunked so no request exceeds the proxy's body limit; the server
+        // checks size, client and queue before any bytes are sent.
+        const project = await uploadVideoInChunks(file, {
+          clientId: uploadClientId ? Number(uploadClientId) : null,
+          onProgress: (sent, total) => {
+            setUploadPercent(total > 0 ? Math.min(100, Math.floor((sent / total) * 100)) : null);
+          },
         });
         notify(t("videoStudio.uploaded"), "success");
         await loadProjects();
-        setSelectedId(response.project.id);
+        if (project) {
+          setSelectedId(project.id);
+        }
         setTab("overview");
       } catch (error) {
         const message =

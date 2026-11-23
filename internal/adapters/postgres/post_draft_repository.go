@@ -165,7 +165,7 @@ func (r *PostDraftRepository) Schedule(ctx context.Context, id int64, scheduledA
 		return fmt.Errorf("enqueue publish job: %w", err)
 	}
 
-	gtx, err := gorm.Open(postgres.New(postgres.Config{Conn: tx}), &gorm.Config{})
+	gtx, err := gorm.Open(postgres.New(postgres.Config{Conn: tx}), gormConfig())
 	if err != nil {
 		return fmt.Errorf("wrap transaction with gorm: %w", err)
 	}

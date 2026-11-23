@@ -20,6 +20,7 @@ const bool = (description) => ({ type: "boolean", ...(description ? { descriptio
 const time = (description, nullable = false) => ({ type: nullable ? ["string", "null"] : "string", format: "date-time", ...(description ? { description } : {}) });
 const arr = (items, description) => ({ type: "array", items, ...(description ? { description } : {}) });
 const idParam = (description = "Resource ID") => ({ name: "id", in: "path", required: true, description, schema: { type: "integer", format: "int64" } });
+const uploadIDParam = { name: "id", in: "path", required: true, description: "Upload ID", schema: { type: "string", pattern: "^[0-9a-f]{32}$" } };
 const queryClientID = { name: "client_id", in: "query", required: true, description: "Client ID", schema: { type: "integer", format: "int64" } };
 
 const COMMON = { 401: res("Unauthorized"), 500: res("InternalError") };
@@ -264,6 +265,29 @@ const schemas = {
     ["file"],
   ),
   VideoProjectUpdateRequest: obj({ title: str("New title, max 140 characters") }, ["title"]),
+  VideoUploadCreateRequest: obj(
+    {
+      filename: str("Original file name; its extension is kept and the base name becomes the project title"),
+      size_bytes: int("Exact file size in bytes, up to `VIDEO_MAX_UPLOAD_MB` (1 GB by default)"),
+      client_id: { type: ["integer", "null"], format: "int64", description: "Optional client (brand) to attach the video to" },
+    },
+    ["filename", "size_bytes"],
+  ),
+  VideoUpload: obj(
+    {
+      id: str("Upload ID (32 hex characters)"),
+      client_id: { type: ["integer", "null"], format: "int64" },
+      filename: str(),
+      size_bytes: int("Declared file size"),
+      received_bytes: int("Bytes stored so far; send the next chunk at this offset"),
+      chunk_size_bytes: int("Largest accepted chunk (8 MiB)"),
+      created_at: time(),
+      updated_at: time("When data was last written"),
+      complete: bool("True when received_bytes equals size_bytes"),
+      progress: num("received_bytes / size_bytes (0-1)"),
+    },
+    ["id", "client_id", "filename", "size_bytes", "received_bytes", "chunk_size_bytes", "created_at", "updated_at", "complete", "progress"],
+  ),
   VideoShortRenderRequest: obj({ language: str(undefined, { enum: ["en", "es", "ru", "de"] }) }, ["language"]),
   GenerateVideoRequest: obj(
     {
@@ -705,7 +729,7 @@ const paths = {
         { name: "offset", in: "query", schema: { type: "integer", minimum: 0 } },
       ],
     }),
-    post: op(T.videoStudio, "createVideoProject", "Upload a long video and start the caption/shorts pipeline", "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default). The file part is streamed straight to disk, so memory use does not grow with file size. Returns 202 when the upload is stored; processing then runs in a single background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s and read `progress` (0-100) plus `stage` for the current step. At most 2 projects per user may be uploaded/queued/processing at once; further uploads get 429.", {
+    post: op(T.videoStudio, "createVideoProject", "Upload a long video and start the caption/shorts pipeline", "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default) in a single request. The file part is streamed straight to disk, so memory use does not grow with file size. For large files prefer the resumable `POST /api/v1/video-uploads` flow: a single request can be cut short by a proxy, and an upload that stops sending data for 60 s gets 408. Returns 202 when the upload is stored; processing then runs in a single background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s and read `progress` (0-100) plus `stage` for the current step. At most 2 projects per user may be uploaded/queued/processing at once; further uploads get 429.", {
       202: ok("Upload accepted", ref("VideoProjectCreateResponse")),
       413: res("PayloadTooLarge"),
       429: res("TooManyRequests"),
@@ -717,6 +741,39 @@ const paths = {
       ],
       requestBody: { required: true, content: { "multipart/form-data": { schema: ref("VideoProjectUploadMultipart") } } },
     }),
+  },
+  "/api/v1/video-uploads": {
+    post: op(T.videoStudio, "startVideoUpload", "Start a resumable (chunked) video upload", "Recommended for anything larger than a few MB, and what the web app uses: a single large request can be cut short by proxies (the web app's `/api/v1` proxy forwards at most 10 MB of a body). The size limit, client ownership and the 2-projects-per-user processing limit are all checked here, before any video data is sent. Send the bytes with `PATCH /api/v1/video-uploads/{id}`, then call `/complete`. A user keeps at most 3 unfinished uploads (starting another discards the oldest), and uploads that receive no data for 24 hours are deleted.", {
+      201: ok("Upload started", ref("VideoUpload")),
+      413: res("PayloadTooLarge"),
+      429: res("TooManyRequests"),
+      501: res("NotImplemented"),
+      ...OWNED,
+    }, { requestBody: body(ref("VideoUploadCreateRequest")) }),
+  },
+  "/api/v1/video-uploads/{id}": {
+    get: op(T.videoStudio, "getVideoUpload", "Get a resumable upload's progress", "Use `received_bytes` to resume after a failed or interrupted chunk.", { 200: ok("Upload", ref("VideoUpload")), 501: res("NotImplemented"), ...OWNED }, { parameters: [uploadIDParam] }),
+    patch: op(T.videoStudio, "writeVideoUploadChunk", "Upload one chunk", "The raw request body (`application/octet-stream`, at most `chunk_size_bytes`) is written at `offset`. `offset` must not be past `received_bytes`; it may be earlier to re-send a chunk whose response was lost, which replaces everything from that offset onwards. A chunk that fails or stalls for 60 s is discarded in full, so resume from `received_bytes`.", {
+      200: ok("Chunk stored", ref("VideoUpload")),
+      408: errorResponse("No data arrived for 60 seconds; the partial chunk was discarded."),
+      409: errorResponse("`offset` is past `received_bytes`, or another request is still writing this upload. Re-read the upload and resume from `received_bytes`."),
+      413: errorResponse("The chunk is larger than `chunk_size_bytes` or than the remaining file size."),
+      501: res("NotImplemented"),
+      ...OWNED,
+    }, {
+      parameters: [uploadIDParam, { name: "offset", in: "query", required: true, description: "Byte offset of this chunk", schema: { type: "integer", format: "int64", minimum: 0 } }],
+      requestBody: { required: true, content: { "application/octet-stream": { schema: str(undefined, { format: "binary" }) } } },
+    }),
+    delete: op(T.videoStudio, "cancelVideoUpload", "Cancel a resumable upload", "Deletes the upload and its partial data.", { 204: ok("Cancelled"), 501: res("NotImplemented"), ...OWNED }, { parameters: [uploadIDParam] }),
+  },
+  "/api/v1/video-uploads/{id}/complete": {
+    post: op(T.videoStudio, "completeVideoUpload", "Finish a resumable upload and start processing", "Turns a fully received upload into a video project, exactly like `POST /api/v1/video-projects`. On 429 the upload is kept, so it can be completed once a project finishes.", {
+      202: ok("Upload accepted", ref("VideoProjectCreateResponse")),
+      409: errorResponse("Not every byte has been received yet, or a chunk is still being written."),
+      429: res("TooManyRequests"),
+      501: res("NotImplemented"),
+      ...OWNED,
+    }, { parameters: [uploadIDParam] }),
   },
   "/api/v1/video-projects/{id}": {
     get: op(T.videoStudio, "getVideoProject", "Get/poll a video project", "Detail responses include the full transcript and timed segments.", { 200: ok("Project", ref("VideoProject")), ...OWNED }, { parameters: [idParam("Video project ID")] }),

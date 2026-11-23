@@ -10,6 +10,11 @@ Processing is **asynchronous** and can take a while for long videos, so the uplo
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
 | POST | `/api/v1/video-projects` | `multipart/form-data` with `file` and optional `client_id` | `202 { project }` |
+| POST | `/api/v1/video-uploads` | `{ "filename", "size_bytes", "client_id"? }` | `201 VideoUpload` |
+| PATCH | `/api/v1/video-uploads/{id}?offset=N` | Raw chunk bytes (≤ `chunk_size_bytes`) | `VideoUpload` |
+| GET | `/api/v1/video-uploads/{id}` | — | `VideoUpload` |
+| POST | `/api/v1/video-uploads/{id}/complete` | — | `202 { project }` |
+| DELETE | `/api/v1/video-uploads/{id}` | — | `204` |
 | GET | `/api/v1/video-projects?client_id=&limit=&offset=` | — | `{ "projects": VideoProject[], "total": number }` |
 | GET | `/api/v1/video-projects/{id}` | — | `VideoProject`, including transcript and segments |
 | PATCH | `/api/v1/video-projects/{id}` | `{ "title" }` | `VideoProject` |
@@ -17,9 +22,11 @@ Processing is **asynchronous** and can take a while for long videos, so the uplo
 | POST | `/api/v1/video-projects/{id}/shorts/{index}/renders` | `{ "language": "es" }` | `VideoProject` with the new render |
 | GET | `/api/v1/media/video-projects/{id}/{kind}` | — | Asset bytes |
 
-Uploads are limited to `VIDEO_MAX_UPLOAD_MB` (1 GB by default). Larger files return `413`.
+Uploads are limited to `VIDEO_MAX_UPLOAD_MB` (1 GB by default). Larger files return `413`. An upload whose body stops arriving for 60 s returns `408`, and a user can have at most two projects queued or processing at once (`429`).
 
 ## Upload and poll
+
+For small files, a single multipart request is enough:
 
 ```bash
 PROJECT=$(curl -s -X POST "$BASE/api/v1/video-projects" \
@@ -36,6 +43,36 @@ done
 ```
 
 `progress` is a coarse 0–100 number for progress bars. List responses omit `transcript` and `segments`; fetch the project by ID for the full text.
+
+## Resumable uploads
+
+Use the chunked flow for anything larger than a few MB. A single large request can be cut short by a proxy, and one dropped connection would restart the whole upload. The web app always uploads this way.
+
+1. `POST /api/v1/video-uploads` with the file name and exact size. The size limit, client ownership and the processing limit are checked before any data is sent.
+2. `PATCH /api/v1/video-uploads/{id}?offset=N` with the raw bytes for each chunk, at most `chunk_size_bytes` (8 MiB) each.
+3. `POST /api/v1/video-uploads/{id}/complete` to create the project (`202 { project }`).
+
+If a chunk fails, read `received_bytes` with `GET /api/v1/video-uploads/{id}` and continue from there. A failed chunk is always discarded in full. `offset` may rewind to re-send a chunk whose response was lost, but it may not skip past `received_bytes` (`409`). On `429` from `/complete` the upload is kept, so you can complete it once a project finishes. Starting a fourth unfinished upload discards your oldest one, and uploads that receive no data for 24 hours are deleted.
+
+```bash
+FILE=episode.mp4
+SIZE=$(stat -c %s "$FILE")
+UPLOAD=$(curl -s -X POST "$BASE/api/v1/video-uploads" \
+  -H "Authorization: Bearer $SMM_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"filename\":\"$FILE\",\"size_bytes\":$SIZE,\"client_id\":7}")
+UPLOAD_ID=$(echo "$UPLOAD" | jq -r .id)
+CHUNK=$(echo "$UPLOAD" | jq -r .chunk_size_bytes)
+
+for ((offset = 0; offset < SIZE; offset += CHUNK)); do
+  tail -c +$((offset + 1)) "$FILE" | head -c "$CHUNK" | curl -s -X PATCH \
+    "$BASE/api/v1/video-uploads/$UPLOAD_ID?offset=$offset" \
+    -H "Authorization: Bearer $SMM_TOKEN" -H "Content-Type: application/octet-stream" \
+    --data-binary @- --fail-with-body > /dev/null || break
+done
+
+ID=$(curl -s -X POST "$BASE/api/v1/video-uploads/$UPLOAD_ID/complete" \
+  -H "Authorization: Bearer $SMM_TOKEN" | jq -r .project.id)
+```
 
 ## Captions
 

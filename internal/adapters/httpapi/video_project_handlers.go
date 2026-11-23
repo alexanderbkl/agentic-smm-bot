@@ -136,6 +136,10 @@ func (s *Server) requireVideoStudio(w http.ResponseWriter) bool {
 // client_id is read from the query string so ownership can be checked before
 // any data is stored; the legacy multipart field still works when it arrives
 // before the file part.
+//
+// Uploads larger than a few MB should use the resumable /video-uploads flow
+// instead: proxies in front of the API (including the Next.js rewrite, which
+// forwards at most 10 MB of a body) may cut a single large request short.
 func (s *Server) handleCreateVideoProject(w http.ResponseWriter, r *http.Request, userID int64) {
 	if !s.requireVideoStudio(w) {
 		return
@@ -153,7 +157,13 @@ func (s *Server) handleCreateVideoProject(w http.ResponseWriter, r *http.Request
 
 	// Multipart boundaries and headers are small; the slack only has to cover
 	// them, not the file.
+	if r.ContentLength > limit+1<<20 {
+		writeError(w, http.StatusRequestEntityTooLarge, "video file is too large")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit+1<<20)
+	restore := withUploadIdleTimeout(w, r)
+	defer restore()
 	reader, err := r.MultipartReader()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid multipart upload")
@@ -167,6 +177,10 @@ func (s *Server) handleCreateVideoProject(w http.ResponseWriter, r *http.Request
 			break
 		}
 		if err != nil {
+			if errors.Is(err, errUploadStalled) {
+				writeError(w, http.StatusRequestTimeout, "upload stalled")
+				return
+			}
 			if writeUploadError(w, err) {
 				return
 			}
@@ -184,6 +198,10 @@ func (s *Server) handleCreateVideoProject(w http.ResponseWriter, r *http.Request
 			project, err = s.videoStudio.CreateProject(r.Context(), userID, clientID, part.FileName(), part)
 			_ = part.Close()
 			if err != nil {
+				if errors.Is(err, errUploadStalled) {
+					writeError(w, http.StatusRequestTimeout, "upload stalled")
+					return
+				}
 				if writeUploadError(w, err) {
 					return
 				}

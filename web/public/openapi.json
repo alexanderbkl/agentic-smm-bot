@@ -2660,7 +2660,7 @@
         ],
         "operationId": "createVideoProject",
         "summary": "Upload a long video and start the caption/shorts pipeline",
-        "description": "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default). The file part is streamed straight to disk, so memory use does not grow with file size. Returns 202 when the upload is stored; processing then runs in a single background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s and read `progress` (0-100) plus `stage` for the current step. At most 2 projects per user may be uploaded/queued/processing at once; further uploads get 429.",
+        "description": "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default) in a single request. The file part is streamed straight to disk, so memory use does not grow with file size. For large files prefer the resumable `POST /api/v1/video-uploads` flow: a single request can be cut short by a proxy, and an upload that stops sending data for 60 s gets 408. Returns 202 when the upload is stored; processing then runs in a single background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s and read `progress` (0-100) plus `stage` for the current step. At most 2 projects per user may be uploaded/queued/processing at once; further uploads get 429.",
         "parameters": [
           {
             "name": "client_id",
@@ -2707,6 +2707,324 @@
           },
           "413": {
             "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/video-uploads": {
+      "post": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "startVideoUpload",
+        "summary": "Start a resumable (chunked) video upload",
+        "description": "Recommended for anything larger than a few MB, and what the web app uses: a single large request can be cut short by proxies (the web app's `/api/v1` proxy forwards at most 10 MB of a body). The size limit, client ownership and the 2-projects-per-user processing limit are all checked here, before any video data is sent. Send the bytes with `PATCH /api/v1/video-uploads/{id}`, then call `/complete`. A user keeps at most 3 unfinished uploads (starting another discards the oldest), and uploads that receive no data for 24 hours are deleted.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoUploadCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Upload started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoUpload"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/video-uploads/{id}": {
+      "get": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "getVideoUpload",
+        "summary": "Get a resumable upload's progress",
+        "description": "Use `received_bytes` to resume after a failed or interrupted chunk.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Upload ID",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoUpload"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "writeVideoUploadChunk",
+        "summary": "Upload one chunk",
+        "description": "The raw request body (`application/octet-stream`, at most `chunk_size_bytes`) is written at `offset`. `offset` must not be past `received_bytes`; it may be earlier to re-send a chunk whose response was lost, which replaces everything from that offset onwards. A chunk that fails or stalls for 60 s is discarded in full, so resume from `received_bytes`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Upload ID",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "description": "Byte offset of this chunk",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Chunk stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoUpload"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "description": "No data arrived for 60 seconds; the partial chunk was discarded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`offset` is past `received_bytes`, or another request is still writing this upload. Re-read the upload and resume from `received_bytes`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The chunk is larger than `chunk_size_bytes` or than the remaining file size.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "cancelVideoUpload",
+        "summary": "Cancel a resumable upload",
+        "description": "Deletes the upload and its partial data.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Upload ID",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "501": {
+            "$ref": "#/components/responses/NotImplemented"
+          }
+        }
+      }
+    },
+    "/api/v1/video-uploads/{id}/complete": {
+      "post": {
+        "tags": [
+          "Video Studio"
+        ],
+        "operationId": "completeVideoUpload",
+        "summary": "Finish a resumable upload and start processing",
+        "description": "Turns a fully received upload into a video project, exactly like `POST /api/v1/video-projects`. On 429 the upload is kept, so it can be completed once a project finishes.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Upload ID",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Upload accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoProjectCreateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Not every byte has been received yet, or a chunk is still being written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -5294,6 +5612,95 @@
         },
         "required": [
           "title"
+        ]
+      },
+      "VideoUploadCreateRequest": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "Original file name; its extension is kept and the base name becomes the project title"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Exact file size in bytes, up to `VIDEO_MAX_UPLOAD_MB` (1 GB by default)"
+          },
+          "client_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Optional client (brand) to attach the video to"
+          }
+        },
+        "required": [
+          "filename",
+          "size_bytes"
+        ]
+      },
+      "VideoUpload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Upload ID (32 hex characters)"
+          },
+          "client_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Declared file size"
+          },
+          "received_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes stored so far; send the next chunk at this offset"
+          },
+          "chunk_size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Largest accepted chunk (8 MiB)"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When data was last written"
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "True when received_bytes equals size_bytes"
+          },
+          "progress": {
+            "type": "number",
+            "description": "received_bytes / size_bytes (0-1)"
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "filename",
+          "size_bytes",
+          "received_bytes",
+          "chunk_size_bytes",
+          "created_at",
+          "updated_at",
+          "complete",
+          "progress"
         ]
       },
       "VideoShortRenderRequest": {

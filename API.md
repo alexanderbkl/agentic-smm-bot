@@ -384,8 +384,37 @@ polls until `status` is `"ready"` or `"failed"`.
 
 - `POST /api/v1/video-projects` — `multipart/form-data` with a `file` (MP4, MOV, M4V, WEBM, MKV,
   AVI or MPEG) and an optional `client_id`. Limited to `VIDEO_MAX_UPLOAD_MB` (1 GB by default);
-  larger uploads return `413`. → `202 Accepted` with `{ "project": VideoProject }` in
-  `status: "queued"`. `501` when the server has no video toolchain configured.
+  larger uploads return `413` (immediately when `Content-Length` is already too big). → `202
+  Accepted` with `{ "project": VideoProject }` in `status: "queued"`. `408` if the body stops
+  arriving for 60 s, `429` when 2 projects are already queued/processing, `501` when the server has
+  no video toolchain configured. One request carries the whole file, so prefer the resumable flow
+  below for anything over a few MB.
+
+### Resumable (chunked) uploads
+
+The web app uploads this way, because a single large request does not survive every proxy (the
+Next.js `/api/v1` rewrite forwards at most 10 MB of a request body). Each chunk is a separate,
+retryable request of at most 8 MiB.
+
+- `POST /api/v1/video-uploads` — `{ "filename", "size_bytes", "client_id"? }` → `201` `VideoUpload`
+  `{ id, client_id, filename, size_bytes, received_bytes, chunk_size_bytes, created_at, updated_at,
+  complete, progress }`. Size (`413`), client ownership (`403`) and the processing limit (`429`) are
+  checked here, before any data is sent.
+- `PATCH /api/v1/video-uploads/{id}?offset=N` — raw `application/octet-stream` body of at most
+  `chunk_size_bytes` → `200` `VideoUpload`. `offset` may rewind (re-sending a chunk whose response
+  was lost replaces everything from there) but not skip past `received_bytes` (`409`). A failed
+  chunk, a chunk too large (`413`) or one that stalls for 60 s (`408`) is discarded entirely; a
+  concurrent write to the same upload gets `409`. Resume from `received_bytes`.
+- `GET /api/v1/video-uploads/{id}` → `VideoUpload` (use `received_bytes` to resume).
+- `POST /api/v1/video-uploads/{id}/complete` → `202` `{ "project": VideoProject }`, like the
+  multipart POST. `409` until every byte has arrived; on `429` the upload is kept for a later retry.
+- `DELETE /api/v1/video-uploads/{id}` → `204`.
+
+Another user's upload returns `404`. A user keeps at most 3 unfinished uploads (starting a fourth
+discards the oldest), and uploads without new data for 24 h are deleted.
+
+### Projects
+
 - `GET /api/v1/video-projects?client_id=&limit=&offset=` → `{ "projects": VideoProject[],
   "total": number }`, newest first. List responses omit `transcript`/`segments`.
 - `GET /api/v1/video-projects/{id}` — poll every ~5 s until `status` is `"ready"`/`"failed"`; the

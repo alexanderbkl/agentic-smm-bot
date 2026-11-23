@@ -116,37 +116,65 @@ export async function apiFetch<T>(path: string, init?: RequestInit) {
 export async function publicApiFetch<T>(path: string, init?: RequestInit) {
   return request<T>(path, init, false);
 }
+
+export type UploadOptions = {
+  method?: string;
+  contentType?: string;
+  onProgress?: (loaded: number, total: number) => void;
+  /**
+   * Abort when the request makes no progress for this long. Without it a
+   * request whose body was cut short by a proxy sat at "uploading" forever.
+   */
+  stallTimeoutMs?: number;
+};
+
+const DEFAULT_UPLOAD_STALL_MS = 60_000;
+
 /**
- * Uploads a file with real progress reporting.
+ * Sends a request body with real progress reporting.
  *
  * fetch() cannot report upload progress, and a 300 MB video on a phone can
- * take many minutes — which is exactly why the upload looked stuck forever.
- * XMLHttpRequest exposes upload.onprogress, so the UI can show real numbers.
+ * take many minutes. XMLHttpRequest exposes upload.onprogress, so the UI can
+ * show real numbers. A stalled request rejects with status 0 and
+ * `data: { stalled: true }`.
  */
-export function apiUpload<T>(
-  path: string,
-  form: FormData,
-  onProgress?: (loaded: number, total: number) => void,
-): Promise<T> {
+export function apiUpload<T>(path: string, body: XMLHttpRequestBodyInit, options: UploadOptions = {}): Promise<T> {
+  const { method = "POST", contentType, onProgress, stallTimeoutMs = DEFAULT_UPLOAD_STALL_MS } = options;
+
   return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${getApiBaseUrl()}${path}`);
+    xhr.open(method, `${getApiBaseUrl()}${path}`);
 
     const token = getStoredAuthToken();
     if (token) {
       xhr.setRequestHeader("Authorization", "Bearer " + token);
     }
-
-    if (onProgress) {
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) {
-          onProgress(event.loaded, event.total);
-        }
-      };
+    if (contentType) {
+      xhr.setRequestHeader("Content-Type", contentType);
     }
 
+    let stalled = false;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const armWatchdog = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => {
+        stalled = true;
+        xhr.abort();
+      }, stallTimeoutMs);
+    };
+
+    xhr.upload.onprogress = (event) => {
+      armWatchdog();
+      if (onProgress && event.lengthComputable) {
+        onProgress(event.loaded, event.total);
+      }
+    };
+    xhr.onprogress = armWatchdog;
+    xhr.onloadend = () => clearTimeout(watchdog);
+
     xhr.onerror = () => reject(new ApiError(0, "Network error during upload."));
-    xhr.onabort = () => reject(new ApiError(0, "Upload cancelled."));
+    xhr.onabort = () =>
+      reject(stalled ? new ApiError(0, "Upload stalled.", { stalled: true }) : new ApiError(0, "Upload cancelled."));
     xhr.onload = () => {
       let payload: unknown;
       try {
@@ -166,7 +194,7 @@ export function apiUpload<T>(
       resolve(payload as T);
     };
 
-    xhr.send(form);
+    armWatchdog();
+    xhr.send(body);
   });
 }
-

@@ -140,6 +140,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /api/v1/video-projects/{id}", s.auth(s.handleUpdateVideoProject))
 	mux.Handle("DELETE /api/v1/video-projects/{id}", s.auth(s.handleDeleteVideoProject))
 	mux.Handle("POST /api/v1/video-projects/{id}/shorts/{index}/renders", s.auth(s.handleRenderVideoShort))
+	// Resumable, chunked source uploads; the web app uses these because a
+	// single large request does not survive the Next.js proxy.
+	mux.Handle("POST /api/v1/video-uploads", s.auth(s.handleCreateVideoUpload))
+	mux.Handle("GET /api/v1/video-uploads/{id}", s.auth(s.handleGetVideoUpload))
+	mux.Handle("PATCH /api/v1/video-uploads/{id}", s.auth(s.handleWriteVideoUploadChunk))
+	mux.Handle("POST /api/v1/video-uploads/{id}/complete", s.auth(s.handleCompleteVideoUpload))
+	mux.Handle("DELETE /api/v1/video-uploads/{id}", s.auth(s.handleDeleteVideoUpload))
 
 	mux.Handle("POST /api/v1/videos", s.auth(s.handleGenerateVideo))
 	mux.Handle("GET /api/v1/videos", s.auth(s.handleListVideos))

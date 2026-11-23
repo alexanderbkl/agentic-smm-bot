@@ -29,6 +29,8 @@ type VideoStudio struct {
 	store     *videostore.Store
 	// MaxUploadBytes caps accepted source videos (default 1 GiB).
 	MaxUploadBytes int64
+
+	uploadLocks uploadLocks
 }
 
 func NewVideoStudio(
@@ -71,29 +73,15 @@ var ErrVideoQueueFull = errors.New("too many videos are already processing")
 
 // CreateProject stores the uploaded source and enqueues processing.
 func (v *VideoStudio) CreateProject(ctx context.Context, userID int64, clientID *int64, filename string, r io.Reader) (*domain.VideoProject, error) {
-	if v.jobs == nil {
-		return nil, fmt.Errorf("video processing is not configured")
-	}
-	if clientID != nil && v.clients != nil {
-		client, err := v.clients.FindByID(ctx, *clientID)
-		if err != nil || client.UserID != userID {
-			return nil, ErrForbidden
-		}
-	}
-	if active, err := v.projects.CountActive(ctx, userID); err != nil {
-		log.Printf("video studio: count active projects for user %d: %v", userID, err)
-	} else if active >= MaxActiveProjectsPerUser {
-		return nil, ErrVideoQueueFull
+	if err := v.checkCanUpload(ctx, userID, clientID); err != nil {
+		return nil, err
 	}
 
 	dir, err := v.store.NewDir()
 	if err != nil {
 		return nil, err
 	}
-	limit := v.MaxUploadBytes
-	if limit <= 0 {
-		limit = 1 << 30
-	}
+	limit := v.maxUploadBytes()
 	sourcePath, size, err := v.store.SaveSource(dir, filename, io.LimitReader(r, limit+1))
 	if err != nil {
 		_ = v.store.Remove(dir)
@@ -103,7 +91,41 @@ func (v *VideoStudio) CreateProject(ctx context.Context, userID int64, clientID 
 		_ = v.store.Remove(dir)
 		return nil, ErrVideoTooLarge
 	}
+	return v.createProjectFromSource(ctx, userID, clientID, filename, dir, sourcePath, size)
+}
 
+func (v *VideoStudio) maxUploadBytes() int64 {
+	if v.MaxUploadBytes <= 0 {
+		return 1 << 30
+	}
+	return v.MaxUploadBytes
+}
+
+// checkCanUpload runs the cheap checks that must pass before a source is
+// accepted: processing is wired up, the client belongs to the user and the
+// user still has a free processing slot.
+func (v *VideoStudio) checkCanUpload(ctx context.Context, userID int64, clientID *int64) error {
+	if v.jobs == nil {
+		return fmt.Errorf("video processing is not configured")
+	}
+	if clientID != nil && v.clients != nil {
+		client, err := v.clients.FindByID(ctx, *clientID)
+		if err != nil || client.UserID != userID {
+			return ErrForbidden
+		}
+	}
+	if active, err := v.projects.CountActive(ctx, userID); err != nil {
+		log.Printf("video studio: count active projects for user %d: %v", userID, err)
+	} else if active >= MaxActiveProjectsPerUser {
+		return ErrVideoQueueFull
+	}
+	return nil
+}
+
+// createProjectFromSource records a stored source (already inside its own
+// project directory) and enqueues processing. dir is removed if the
+// project row cannot be created.
+func (v *VideoStudio) createProjectFromSource(ctx context.Context, userID int64, clientID *int64, filename, dir, sourcePath string, size int64) (*domain.VideoProject, error) {
 	title := strings.TrimSpace(strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)))
 	if title == "" || title == "." {
 		title = "Untitled video"

@@ -476,6 +476,19 @@ export type VideoProjectCreateResponse = {
   project: VideoProject;
 };
 
+export type VideoUpload = {
+  id: string;
+  client_id: number | null;
+  filename: string;
+  size_bytes: number;
+  received_bytes: number;
+  chunk_size_bytes: number;
+  created_at: string;
+  updated_at: string;
+  complete: boolean;
+  progress: number;
+};
+
 export type AIMessage = {
   id: number;
   role: "user" | "assistant";

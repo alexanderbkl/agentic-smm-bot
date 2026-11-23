@@ -273,7 +273,8 @@ func main() {
 	// Video Studio safety net. A worker that is OOM-killed or restarted mid
 	// render never gets to write a terminal status, and River has by then
 	// discarded the job, so the project sits at "processing" forever. Reap
-	// those rows on boot and then every few minutes.
+	// those rows on boot and then every few minutes. Abandoned resumable
+	// uploads are pruned on the same schedule.
 	go func() {
 		reap := func() {
 			reapCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -282,6 +283,11 @@ func main() {
 				log.Printf("video studio: reconcile orphaned projects: %v", err)
 			} else if n > 0 {
 				log.Printf("video studio: marked %d orphaned project(s) as failed", n)
+			}
+			if n, err := videoStudio.PruneStaleUploads(application.VideoUploadTTL); err != nil {
+				log.Printf("video studio: prune stale uploads: %v", err)
+			} else if n > 0 {
+				log.Printf("video studio: removed %d abandoned upload(s)", n)
 			}
 		}
 		reap()

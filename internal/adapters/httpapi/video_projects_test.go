@@ -121,6 +121,17 @@ type noopVideoProcessor struct{ ports.VideoProcessor }
 
 func newVideoStudioHTTPServer(t *testing.T, withStudio bool) (*httptest.Server, *fakeVideoProjectRepo, *fakeVideoJobQueue, string) {
 	t.Helper()
+	if !withStudio {
+		return newVideoStudioHTTPServerWith(t, nil)
+	}
+	return newVideoStudioHTTPServerWith(t, func(*application.VideoStudio) {})
+}
+
+// newVideoStudioHTTPServerWith is newVideoStudioHTTPServer with a hook to
+// adjust the studio; a nil hook leaves Video Studio unconfigured.
+func newVideoStudioHTTPServerWith(t *testing.T, configure func(*application.VideoStudio)) (*httptest.Server, *fakeVideoProjectRepo, *fakeVideoJobQueue, string) {
+	t.Helper()
+	withStudio := configure != nil
 	users := &fakeUsers{byID: map[int64]*domain.User{
 		1: {ID: 1, TelegramID: 555},
 		2: {ID: 2, TelegramID: 777},
@@ -138,7 +149,9 @@ func newVideoStudioHTTPServer(t *testing.T, withStudio bool) (*httptest.Server, 
 		if err != nil {
 			t.Fatal(err)
 		}
-		server.SetVideoStudio(application.NewVideoStudio(repo, nil, noopVideoProcessor{}, nil, jobs, store))
+		studio := application.NewVideoStudio(repo, nil, noopVideoProcessor{}, nil, jobs, store)
+		configure(studio)
+		server.SetVideoStudio(studio)
 	}
 
 	jwt, _, err := tokens.Issue(1, 555)

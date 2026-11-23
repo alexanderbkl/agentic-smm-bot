@@ -78,16 +78,20 @@ type PublishPostWorker struct {
 }
 
 // Work implements river.Worker. Returning an error causes River to retry
-// the job according to its configured backoff policy; final state
-// (published or failed after retries) is always reported back to the
-// user's chat.
+// the job according to its configured backoff policy; failures no retry
+// can fix are cancelled instead (see cancelPermanent). The outcome is
+// always reported back to the user's chat.
 func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPostArgs]) error {
 	lang := i18n.Default
 
 	draft, err := w.PostDrafts.FindByID(ctx, job.Args.PostDraftID)
 	if err != nil {
 		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_failed", ports.PlatformLabel(job.Args.Platform)))
-		return fmt.Errorf("find post draft %d: %w", job.Args.PostDraftID, err)
+		err = fmt.Errorf("find post draft %d: %w", job.Args.PostDraftID, err)
+		if errors.Is(err, domain.ErrPostDraftNotFound) {
+			return river.JobCancel(err)
+		}
+		return err
 	}
 
 	if draft.Status == domain.PostDraftStatusPublished {
@@ -126,25 +130,25 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 	case ports.PublisherTikTok:
 		if !client.HasTikTokCredentials() {
 			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials", ports.PlatformLabel(job.Args.Platform)))
-			return fmt.Errorf("client %d has no tiktok credentials", client.ID)
+			return w.cancelPermanent(ctx, draft.ID, fmt.Errorf("client %d has no tiktok credentials", client.ID))
 		}
 	case ports.PublisherLinkedIn:
 		if !client.HasLinkedInCredentials() {
 			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials", ports.PlatformLabel(job.Args.Platform)))
-			return fmt.Errorf("client %d has no linkedin credentials", client.ID)
+			return w.cancelPermanent(ctx, draft.ID, fmt.Errorf("client %d has no linkedin credentials", client.ID))
 		}
 	default:
 		platform = ports.PublisherInstagram
 		if !client.HasInstagramCredentials() {
 			w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_credentials", ports.PlatformLabel(job.Args.Platform)))
-			return fmt.Errorf("client %d has no instagram credentials", client.ID)
+			return w.cancelPermanent(ctx, draft.ID, fmt.Errorf("client %d has no instagram credentials", client.ID))
 		}
 	}
 
 	publisher := w.Publishers[platform]
 	if publisher == nil {
 		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_not_configured"))
-		return fmt.Errorf("no publisher configured for platform %q", platform)
+		return w.cancelPermanent(ctx, draft.ID, fmt.Errorf("no publisher configured for platform %q", platform))
 	}
 
 	videos, err := w.GeneratedVideos.ListByPostDraftID(ctx, draft.ID)
@@ -162,7 +166,7 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 	// LinkedIn is the only platform that can publish a text-only post.
 	if len(videos) == 0 && len(images) == 0 && platform != ports.PublisherLinkedIn {
 		w.notify(job.Args.ChatID, i18n.T(lang, "post.publish_missing_media"))
-		return fmt.Errorf("post draft %d has no attached images or videos", draft.ID)
+		return w.cancelPermanent(ctx, draft.ID, fmt.Errorf("post draft %d has no attached images or videos", draft.ID))
 	}
 
 	opts := ports.PublishOptions{}
@@ -197,7 +201,11 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 		}
 		log.Printf("publish_post job failed for post draft %d (chat %d) on %s: %v", job.Args.PostDraftID, job.Args.ChatID, platform, err)
 		w.notify(job.Args.ChatID, i18n.T(lang, failKey, ports.PlatformLabel(platform)))
-		return fmt.Errorf("publish post to %s: %w", platform, err)
+		err = fmt.Errorf("publish post to %s: %w", platform, err)
+		if errors.Is(err, ports.ErrPublisherAuthExpired) {
+			return w.cancelPermanent(ctx, draft.ID, err)
+		}
+		return err
 	}
 
 	if err := w.PostDrafts.UpdateStatus(ctx, draft.ID, domain.PostDraftStatusPublished); err != nil {
@@ -206,6 +214,19 @@ func (w *PublishPostWorker) Work(ctx context.Context, job *river.Job[PublishPost
 
 	w.notify(job.Args.ChatID, i18n.T(lang, "post.published", ports.PlatformLabel(platform), mediaID))
 	return nil
+}
+
+// cancelPermanent stops River from retrying a failure that no retry can fix
+// (missing media or credentials, an expired token, no publisher). Returning
+// a plain error made River retry such jobs up to 25 times over several
+// weeks, logging the same error and re-sending the failure message on every
+// attempt. The draft goes back to "draft" so it can be fixed and scheduled
+// again; while it is "scheduled" it cannot be rescheduled.
+func (w *PublishPostWorker) cancelPermanent(ctx context.Context, draftID int64, err error) error {
+	if resetErr := w.PostDrafts.UpdateStatus(ctx, draftID, domain.PostDraftStatusDraft); resetErr != nil {
+		log.Printf("publish_post: reset post draft %d to draft: %v", draftID, resetErr)
+	}
+	return river.JobCancel(err)
 }
 
 func (w *PublishPostWorker) notify(chatID int64, text string) {

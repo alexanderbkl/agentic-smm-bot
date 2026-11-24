@@ -13,11 +13,12 @@ import (
 )
 
 type UserRepository struct {
-	q *query.Query
+	q  *query.Query
+	db *gorm.DB
 }
 
 func NewUserRepository(db *gorm.DB) *UserRepository {
-	return &UserRepository{q: query.Use(db)}
+	return &UserRepository{q: query.Use(db), db: db}
 }
 
 func (r *UserRepository) FindByTelegramID(ctx context.Context, telegramID int64) (*domain.User, error) {
@@ -71,6 +72,20 @@ func (r *UserRepository) UpdateLastSeen(ctx context.Context, id int64) error {
 		return fmt.Errorf("update user last seen: %w", err)
 	}
 
+	return nil
+}
+
+// SetAcquisitionSource persists the sanitized /start payload for a user.
+// Raw SQL because acquisition_source is intentionally not part of the
+// generated gorm model yet: the app never reads it, only analytics SQL does.
+func (r *UserRepository) SetAcquisitionSource(ctx context.Context, id int64, source string) error {
+	if source == "" {
+		return nil
+	}
+	if err := r.db.WithContext(ctx).
+		Exec("UPDATE users SET acquisition_source = ? WHERE id = ?", source, id).Error; err != nil {
+		return fmt.Errorf("set user acquisition source: %w", err)
+	}
 	return nil
 }
 

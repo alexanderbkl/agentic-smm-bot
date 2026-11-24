@@ -111,9 +111,10 @@ func (stubUsers) FindByTelegramID(context.Context, int64) (*domain.User, error) 
 func (stubUsers) FindByID(context.Context, int64) (*domain.User, error) {
 	return &domain.User{ID: 1, TelegramID: 1}, nil
 }
-func (stubUsers) Create(context.Context, *domain.User) error          { return nil }
-func (stubUsers) UpdateLastSeen(context.Context, int64) error         { return nil }
-func (stubUsers) UpdateLanguage(context.Context, int64, string) error { return nil }
+func (stubUsers) Create(context.Context, *domain.User) error                { return nil }
+func (stubUsers) UpdateLastSeen(context.Context, int64) error               { return nil }
+func (stubUsers) SetAcquisitionSource(context.Context, int64, string) error { return nil }
+func (stubUsers) UpdateLanguage(context.Context, int64, string) error       { return nil }
 
 func TestParseScheduleTimeUsesUserTimezone(t *testing.T) {
 	madrid := domain.LoadTimezone("Europe/Madrid")

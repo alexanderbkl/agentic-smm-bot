@@ -39,6 +39,9 @@ func (f *fakeUsers) FindByID(ctx context.Context, id int64) (*domain.User, error
 }
 func (f *fakeUsers) Create(ctx context.Context, user *domain.User) error { return nil }
 func (f *fakeUsers) UpdateLastSeen(ctx context.Context, id int64) error  { return nil }
+func (f *fakeUsers) SetAcquisitionSource(ctx context.Context, id int64, source string) error {
+	return nil
+}
 func (f *fakeUsers) UpdateLanguage(ctx context.Context, id int64, language string) error {
 	return nil
 }

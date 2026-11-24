@@ -167,6 +167,11 @@ const (
 	cbImgKeep           = "img_keep"
 	cbImgDelete         = "img_delete"
 	cbImgDiscard        = "img_discard"
+	// cbDraftImage generates an image for an already-saved draft from its
+	// stored image prompt (payload "draftID"), so the one-tap path from
+	// "Draft saved" to "Publish" does not depend on the in-memory
+	// variation cache that dies with the process.
+	cbDraftImage = "draft_img"
 	// cbVidGenerate triggers image-to-video generation (Wan 2.5 via
 	// fal.ai) from a previously generated image, mirroring cbImgGenerate.
 	cbVidGenerate = "vid_gen"
@@ -306,7 +311,8 @@ func (u *BotUseCase) HandleNewClientButton(ctx context.Context, chatID int64, tg
 		lang:  lang,
 	})
 
-	prompt := i18n.T(lang, "wizard.start_new_client") + "\n\n" + fieldPrompt(lang, fieldName)
+	prompt := i18n.T(lang, "wizard.start_new_client") + "\n\n" + fieldPrompt(lang, fieldName) +
+		"\n\n" + i18n.T(lang, "wizard.skip_hint")
 	return u.tg.SendMessage(chatID, prompt)
 }
 
@@ -338,9 +344,19 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 		}
 
 		field := wizardFieldOrder[state.fieldIndex]
-		if state.mode != wizardModeEdit || trimmed != "-" {
-			applyClientField(&state.draft, field, trimmed)
+		value := trimmed
+		switch {
+		case state.mode == wizardModeCreate && strings.EqualFold(trimmed, "/skip"):
+			// Telegram users reflexively send /skip for optional wizard
+			// steps. Treating it as the literal answer used to create
+			// brands named "/skip" (or with language "/skip"), so apply a
+			// sensible default instead.
+			value = clientFieldDefault(field, state.lang)
+		case state.mode == wizardModeEdit && (trimmed == "-" || strings.EqualFold(trimmed, "/skip")):
+			// Keep the existing value (same as the documented "-").
+			value = currentFieldValue(state.draft, field)
 		}
+		applyClientField(&state.draft, field, value)
 		state.fieldIndex++
 
 		if state.fieldIndex >= len(wizardFieldOrder) {
@@ -726,6 +742,8 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 		err = u.startModifyPostVariationWizard(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgGenerate:
 		err = u.generateImage(ctx, cb.ChatID, cb.TelegramUser, payload)
+	case cbDraftImage:
+		err = u.generateDraftImage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgKeep:
 		err = u.keepImage(ctx, cb.ChatID, cb.TelegramUser, payload)
 	case cbImgDelete, cbImgDiscard:
@@ -941,6 +959,15 @@ func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUse
 		return u.replyClientNotFound(chatID, lang, err)
 	}
 
+	// First post: do not make a brand-new user choose a model and type a
+	// topic before they have seen the product work. One tap produces three
+	// variations with the AI picking the angle; later posts keep the full
+	// provider/topic flow.
+	drafts, err := u.postDrafts.ListByClientID(ctx, client.ID)
+	if err == nil && len(drafts) == 0 {
+		return u.startFirstPostGeneration(ctx, chatID, client, lang)
+	}
+
 	if len(u.llmProviders) > 1 {
 		rows := [][]ports.InlineButton{
 			{{Text: i18n.T(lang, "button.llm_openai") + priceSuffix(estimateTextCostUSD(ports.LLMProviderOpenAI)), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderOpenAI)}},
@@ -950,6 +977,25 @@ func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUse
 	}
 
 	return u.startPostWizard(chatID, client, lang, "")
+}
+
+// startFirstPostGeneration runs one generation immediately with the default
+// model and an AI-chosen topic. It is the shortest honest path from "brand
+// created" to "I can see what this product does".
+func (u *BotUseCase) startFirstPostGeneration(ctx context.Context, chatID int64, client *domain.Client, lang i18n.Language) error {
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "create_post.first_generation")); err != nil {
+		return err
+	}
+	state := &postWizardState{
+		userID:      client.UserID,
+		clientID:    client.ID,
+		clientName:  client.Name,
+		sysprompt:   buildClientSystemPrompt(*client),
+		lang:        lang,
+		contentLang: client.Language,
+	}
+	u.setPostWizard(chatID, state)
+	return u.handlePostWizardText(ctx, chatID, "", state)
 }
 
 func (u *BotUseCase) startPostWizard(chatID int64, client *domain.Client, lang i18n.Language, llmName string) error {
@@ -1398,13 +1444,24 @@ func (u *BotUseCase) savePostDraft(ctx context.Context, chatID int64, tgUser Tel
 		return fmt.Errorf("invalid variation index: %d", variationIndex)
 	}
 
-	if _, err := u.createPostDraftFromCache(ctx, chatID, user.ID, clientID, variationIndex); err != nil {
+	draft, err := u.createPostDraftFromCache(ctx, chatID, user.ID, clientID, variationIndex)
+	if err != nil {
 		if errors.Is(err, errSessionExpired) {
 			return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.session_expired"))
 		}
 		return err
 	}
-	return u.tg.SendMessage(chatID, i18n.T(lang, "create_post.saved"))
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "create_post.saved_next")); err != nil {
+		return err
+	}
+	// Show the saved draft with its next actions immediately. Previously
+	// this replied only "Draft saved!" and left the user with no way
+	// forward, which is where every announcement-cohort user stopped.
+	client, err := u.clients.FindByID(ctx, draft.ClientID)
+	if err != nil {
+		return nil
+	}
+	return u.sendPostDraftWithMedia(ctx, chatID, lang, *draft, client.HasLinkedInCredentials())
 }
 
 func (u *BotUseCase) regeneratePostIdeas(ctx context.Context, chatID int64, payload string) error {
@@ -1493,7 +1550,50 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 	}
 
 	u.runAsync(func() {
-		u.generateImageAsync(ctx, chatID, lang, provider, variationIndex, clientID, user.ID, prompt)
+		u.generateImageAsync(ctx, chatID, lang, provider, variationIndex, clientID, user.ID, prompt, nil)
+	})
+	return nil
+}
+
+// generateDraftImage handles cbDraftImage taps: it generates one image with
+// the default provider from a saved draft's stored image prompt and attaches
+// it to the draft immediately, so Keep/Discard is the only decision left
+// before the draft shows Publish/Schedule actions.
+func (u *BotUseCase) generateDraftImage(ctx context.Context, chatID int64, tgUser TelegramUser, payload string) error {
+	draftID, err := strconv.ParseInt(strings.TrimSpace(payload), 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse draft id from %q: %w", payload, err)
+	}
+	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, draftID)
+	if err != nil {
+		return u.replyPostNotFound(chatID, lang, err)
+	}
+	if draft.Status == domain.PostDraftStatusPublished {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "post.not_found"))
+	}
+
+	provider, ok := u.defaultImageProvider()
+	if !ok {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "image.provider_missing"))
+	}
+	prompt := strings.TrimSpace(draft.ImagePrompt)
+	if prompt == "" {
+		prompt = strings.TrimSpace(draft.Caption)
+	}
+	if prompt == "" {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "image.prompt_missing"))
+	}
+
+	if ok, err := u.ensureCredit(ctx, chatID, lang, draft.UserID, estimateImageCostUSD(provider.Name())); err != nil || !ok {
+		return err
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "image.generating", u.providerDisplayName(provider.Name()))+"\n"+estCostLine(lang, estimateImageCostUSD(provider.Name()))); err != nil {
+		return err
+	}
+
+	postDraftID := draft.ID
+	u.runAsync(func() {
+		u.generateImageAsync(ctx, chatID, lang, provider, draft.Variation, draft.ClientID, draft.UserID, prompt, &postDraftID)
 	})
 	return nil
 }
@@ -1501,8 +1601,10 @@ func (u *BotUseCase) generateImage(ctx context.Context, chatID int64, tgUser Tel
 // generateImageAsync performs the actual ports.ImageProvider.GenerateImage
 // call and persistence/reply, run on a background goroutine by
 // generateImage (see runAsync) so the Telegram handler that triggered it
-// isn't blocked on the provider round-trip.
-func (u *BotUseCase) generateImageAsync(ctx context.Context, chatID int64, lang i18n.Language, provider ports.ImageProvider, variationIndex int, clientID, userID int64, prompt string) {
+// isn't blocked on the provider round-trip. When postDraftID is non-nil the
+// image is generated for an already-saved draft and attached immediately, so
+// "Keep" only has to refresh the draft's publish actions.
+func (u *BotUseCase) generateImageAsync(ctx context.Context, chatID int64, lang i18n.Language, provider ports.ImageProvider, variationIndex int, clientID, userID int64, prompt string, postDraftID *int64) {
 	asset, err := provider.GenerateImage(ctx, ports.ImageGenerationRequest{Prompt: prompt, Lang: string(lang)})
 	if err != nil {
 		if handledErr := u.handleModerationGenerationError(ctx, chatID, lang, prompt, err); handledErr == nil {
@@ -1525,6 +1627,7 @@ func (u *BotUseCase) generateImageAsync(ctx context.Context, chatID int64, lang 
 		Provider:       provider.Name(),
 		Prompt:         prompt,
 		FilePath:       absPath,
+		PostDraftID:    postDraftID,
 		CostUSD:        asset.CostUSD,
 		Status:         domain.ImageStatusCached,
 	}
@@ -1802,7 +1905,18 @@ func (u *BotUseCase) keepImage(ctx context.Context, chatID int64, tgUser Telegra
 		return fmt.Errorf("attach image to post draft: %w", err)
 	}
 
-	return u.tg.SendMessage(chatID, i18n.T(lang, "image.kept"))
+	// "Image kept" used to be a dead end. Refresh the draft instead so the
+	// publish/schedule buttons are attached to the media the user just
+	// approved — this is the last step between output and an actual post.
+	client, err := u.clients.FindByID(ctx, img.ClientID)
+	if err != nil {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "image.kept"))
+	}
+	draft, err := u.postDrafts.FindByID(ctx, postDraftID)
+	if err != nil {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "image.kept"))
+	}
+	return u.sendPostDraftWithMedia(ctx, chatID, lang, *draft, client.HasLinkedInCredentials())
 }
 
 // removeImage handles both cbImgDelete (removing an image already attached
@@ -2322,11 +2436,22 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 	linkedinButton := ports.InlineButton{Text: i18n.T(lang, "button.publish_linkedin"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublishLinkedIn, draft.ID)}
 
 	if len(images) == 0 && len(videos) == 0 {
-		// A text-only draft can still go to LinkedIn.
-		if linkedinConnected && draft.Status != domain.PostDraftStatusPublished {
-			return u.tg.SendMessageWithInlineKeyboard(chatID, text, append([][]ports.InlineButton{{linkedinButton}}, deleteRow...))
+		// Without media only LinkedIn can publish the draft, but the user
+		// still needs an obvious next step: generate the image that turns
+		// this caption into an Instagram/TikTok post. This one button is
+		// the bridge from "Draft saved" to actually publishing.
+		rows := [][]ports.InlineButton{}
+		if provider, ok := u.defaultImageProvider(); ok && draft.Status != domain.PostDraftStatusPublished {
+			rows = append(rows, []ports.InlineButton{{
+				Text:         i18n.T(lang, "button.add_image") + priceSuffix(estimateImageCostUSD(provider.Name())),
+				CallbackData: fmt.Sprintf("%s:%d", cbDraftImage, draft.ID),
+			}})
 		}
-		return u.tg.SendMessageWithInlineKeyboard(chatID, text, deleteRow)
+		if linkedinConnected && draft.Status != domain.PostDraftStatusPublished {
+			rows = append(rows, []ports.InlineButton{linkedinButton})
+		}
+		rows = append(rows, deleteRow...)
+		return u.tg.SendMessageWithInlineKeyboard(chatID, text, rows)
 	}
 
 	if err := u.tg.SendMessage(chatID, text); err != nil {
@@ -2827,6 +2952,27 @@ func fieldPrompt(lang i18n.Language, field clientWizardField) string {
 	}
 }
 
+// clientFieldDefault is the value used when a user sends /skip at a brand
+// wizard step. Defaults are deliberately generic but valid: a brand with
+// "general content" still generates usable posts, whereas a brand named
+// "/skip" or with content language "/skip" does not.
+func clientFieldDefault(field clientWizardField, lang i18n.Language) string {
+	switch field {
+	case fieldName:
+		return i18n.T(lang, "wizard.default.name")
+	case fieldMaterial:
+		return i18n.T(lang, "wizard.default.material")
+	case fieldGoals:
+		return i18n.T(lang, "wizard.default.goals")
+	case fieldPlatform:
+		return "instagram"
+	case fieldLanguage:
+		return string(lang)
+	default:
+		return ""
+	}
+}
+
 func applyClientField(draft *domain.Client, field clientWizardField, value string) {
 	switch field {
 	case fieldName:
@@ -2969,6 +3115,17 @@ func (u *BotUseCase) availableImageProviders() []ports.ImageProvider {
 		providers = append(providers, u.imageProviders[name])
 	}
 	return providers
+}
+
+// defaultImageProvider returns the provider used by one-tap actions (the
+// first by name, i.e. the configured default-billed one) so a button can be
+// offered without forcing a model choice.
+func (u *BotUseCase) defaultImageProvider() (ports.ImageProvider, bool) {
+	providers := u.availableImageProviders()
+	if len(providers) == 0 {
+		return nil, false
+	}
+	return providers[0], true
 }
 
 func isModerationError(err error) bool {

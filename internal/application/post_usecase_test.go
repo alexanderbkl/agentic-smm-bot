@@ -104,6 +104,7 @@ func (fakeHealthRepository) Ping(ctx context.Context) error { return nil }
 type fakeUserRepository struct {
 	usersByTelegramID map[int64]*domain.User
 	nextID            int64
+	acquisitionSource string
 }
 
 func newFakeUserRepository() *fakeUserRepository {
@@ -130,11 +131,19 @@ func (f *fakeUserRepository) FindByID(ctx context.Context, id int64) (*domain.Us
 func (f *fakeUserRepository) Create(ctx context.Context, user *domain.User) error {
 	f.nextID++
 	user.ID = f.nextID
+	if user.LastSeenAt.IsZero() {
+		user.LastSeenAt = time.Now()
+	}
 	f.usersByTelegramID[user.TelegramID] = user
 	return nil
 }
 
 func (f *fakeUserRepository) UpdateLastSeen(ctx context.Context, id int64) error { return nil }
+
+func (f *fakeUserRepository) SetAcquisitionSource(ctx context.Context, id int64, source string) error {
+	f.acquisitionSource = source
+	return nil
+}
 
 func (f *fakeUserRepository) UpdateLanguage(ctx context.Context, id int64, language string) error {
 	for _, u := range f.usersByTelegramID {
@@ -159,7 +168,20 @@ func newFakeClientRepository() *fakeClientRepository {
 	return &fakeClientRepository{clientsByID: make(map[int64]*domain.Client)}
 }
 
-func (f *fakeClientRepository) Create(ctx context.Context, client *domain.Client) error { return nil }
+func (f *fakeClientRepository) Create(ctx context.Context, client *domain.Client) error {
+	if client.ID == 0 {
+		var maxID int64
+		for id := range f.clientsByID {
+			if id > maxID {
+				maxID = id
+			}
+		}
+		client.ID = maxID + 1
+	}
+	stored := *client
+	f.clientsByID[client.ID] = &stored
+	return nil
+}
 
 func (f *fakeClientRepository) FindByID(ctx context.Context, id int64) (*domain.Client, error) {
 	c, ok := f.clientsByID[id]

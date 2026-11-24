@@ -372,6 +372,11 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 
 	if isNew {
 		u.attachReferrer(ctx, user.ID, payload)
+		if source := sanitizeAcquisitionSource(payload); source != "" {
+			if err := u.users.SetAcquisitionSource(ctx, user.ID, source); err != nil {
+				log.Printf("record acquisition source for user %d: %v", user.ID, err)
+			}
+		}
 		logAcquisition(user.ID, payload)
 	}
 
@@ -394,6 +399,13 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 	if strings.TrimSpace(payload) == StartPayloadBuyCredits {
 		return u.sendBuyOptions(chatID, lang)
 	}
+	// A returning user who already created a brand but never generated
+	// anything gets one concrete action instead of a menu: this cohort is
+	// the cheapest conversion available, and 0 of 18 announcement signups
+	// came back on their own.
+	if !isNew {
+		u.sendUnfinishedOnboardingNudge(ctx, chatID, user, lang)
+	}
 	return nil
 }
 
@@ -401,14 +413,28 @@ func (u *BotUseCase) HandleStart(ctx context.Context, chatID int64, tgUser Teleg
 // Telegram Stars top-up menu.
 const StartPayloadBuyCredits = "buy_credits"
 
-// logAcquisition records the /start payload of a brand-new user so marketing// channels can be told apart after the Telegram hop. A landing page forwards
+// logAcquisition records the /start payload of a brand-new user so marketing
+// channels can be told apart after the Telegram hop. A landing page forwards
 // its utm_source as "lp_<source>"; referrals use "ref_<code>" and are handled
 // separately. Everything else is reduced to a safe token and capped, because
 // the payload is attacker-controlled text.
 func logAcquisition(userID int64, payload string) {
+	if source := sanitizeAcquisitionSource(payload); source != "" {
+		log.Printf("acquisition user=%d payload=%q", userID, source)
+	}
+}
+
+// sanitizeAcquisitionSource turns an attacker-controlled /start payload into
+// a short, safe attribution token (letters, digits, underscore, dash), or ""
+// when the payload carries no channel information. Referral and buy-credit
+// payloads are skipped: the first is already recorded on the user row, the
+// second is an action, not a channel, and would otherwise pollute the
+// per-channel funnel with a fake "buy_credits" source.
+func sanitizeAcquisitionSource(payload string) string {
 	payload = strings.TrimSpace(payload)
-	if payload == "" || strings.HasPrefix(payload, domain.ReferralStartPrefix) {
-		return
+	if payload == "" || payload == StartPayloadBuyCredits ||
+		strings.HasPrefix(payload, domain.ReferralStartPrefix) {
+		return ""
 	}
 	const maxLen = 48
 	var b strings.Builder
@@ -421,7 +447,7 @@ func logAcquisition(userID int64, payload string) {
 			}
 		}
 	}
-	log.Printf("acquisition user=%d payload=%q", userID, b.String())
+	return b.String()
 }
 
 // sendFirstRunOnboarding gives a brand-new user a single, explicit next step.
@@ -438,6 +464,42 @@ func (u *BotUseCase) sendFirstRunOnboarding(ctx context.Context, chatID, userID 
 	}}
 	// Best effort: a failed onboarding message must not break /start.
 	_ = u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "onboarding.first_run"), [][]ports.InlineButton{row})
+}
+
+// sendUnfinishedOnboardingNudge is the returning-user half of first-run
+// onboarding: someone who comes back after a break with a brand but no posts
+// gets one tap that resumes the job they left unfinished. Best-effort, since
+// a failed nudge must never break /start.
+func (u *BotUseCase) sendUnfinishedOnboardingNudge(ctx context.Context, chatID int64, user *domain.User, lang i18n.Language) {
+	// LastSeenAt is the value loaded before getOrCreateUser touched the row.
+	if time.Since(user.LastSeenAt) < 6*time.Hour {
+		return
+	}
+
+	clients, err := u.clients.ListByUserID(ctx, user.ID)
+	if err != nil {
+		return
+	}
+	if len(clients) == 0 {
+		row := []ports.InlineButton{{
+			Text:         i18n.T(lang, "onboarding.first_run_button"),
+			CallbackData: cbNewClient,
+		}}
+		_ = u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "onboarding.returning_no_brand"), [][]ports.InlineButton{row})
+		return
+	}
+	if len(clients) != 1 {
+		return
+	}
+	drafts, err := u.postDrafts.ListByClientID(ctx, clients[0].ID)
+	if err != nil || len(drafts) > 0 {
+		return
+	}
+	row := []ports.InlineButton{{
+		Text:         i18n.T(lang, "onboarding.first_posts"),
+		CallbackData: fmt.Sprintf("%s:%d", cbClientGenerate, clients[0].ID),
+	}}
+	_ = u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "onboarding.unfinished_brand", clients[0].Name), [][]ports.InlineButton{row})
 }
 
 // HandleLanguageButton shows the language picker inline keyboard, letting

@@ -256,24 +256,30 @@ func TestCreateVideoProjectUploadsAndEnqueues(t *testing.T) {
 
 func TestVideoProjectLifecycleEndpoints(t *testing.T) {
 	ts, repo, _, token := newVideoStudioHTTPServer(t, true)
+	refundedAt := time.Now()
 	repo.projects[7] = &domain.VideoProject{
-		ID:        7,
-		UserID:    1,
-		Title:     "Episode",
-		Status:    domain.VideoProjectStatusReady,
-		Language:  "en",
-		Captions:  map[string]domain.VideoCaptionFile{},
-		Shorts:    []domain.VideoShort{},
-		Metadata:  map[string]any{"translation_errors": map[string]string{"de": "failed"}},
-		CreatedAt: time.Now(),
+		ID:         7,
+		UserID:     1,
+		Title:      "Episode",
+		Status:     domain.VideoProjectStatusReady,
+		Language:   "en",
+		Captions:   map[string]domain.VideoCaptionFile{},
+		Shorts:     []domain.VideoShort{},
+		Metadata:   map[string]any{"translation_errors": map[string]string{"de": "failed"}},
+		ChargedUSD: 0.05,
+		RefundedAt: &refundedAt,
+		CreatedAt:  time.Now(),
 	}
 
 	resp := doAuthed(t, http.MethodGet, ts.URL+"/api/v1/video-projects", token, nil)
 	var list struct {
 		Projects []struct {
-			ID int64 `json:"id"`
+			ID         int64   `json:"id"`
+			ChargedUSD float64 `json:"charged_usd"`
+			Refunded   bool    `json:"refunded"`
 		} `json:"projects"`
-		Total int64 `json:"total"`
+		Total             int64   `json:"total"`
+		PricePerMinuteUSD float64 `json:"price_per_minute_usd"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
 		t.Fatal(err)
@@ -281,18 +287,32 @@ func TestVideoProjectLifecycleEndpoints(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || list.Total != 1 || list.Projects[0].ID != 7 {
 		t.Fatalf("unexpected list: %+v (status %d)", list, resp.StatusCode)
 	}
+	// The list is where the user checks what a video cost, so the charge and
+	// the refund flag travel with it, alongside the current rate for
+	// estimates.
+	if list.Projects[0].ChargedUSD != 0.05 || !list.Projects[0].Refunded {
+		t.Fatalf("list project missing billing: %+v", list.Projects[0])
+	}
+	if list.PricePerMinuteUSD != 0.01 {
+		t.Fatalf("price_per_minute_usd = %v, want 0.01", list.PricePerMinuteUSD)
+	}
 
 	resp = doAuthed(t, http.MethodGet, ts.URL+"/api/v1/video-projects/7", token, nil)
 	var project struct {
 		ID                int64             `json:"id"`
 		Status            string            `json:"status"`
 		TranslationErrors map[string]string `json:"translation_errors"`
+		ChargedUSD        float64           `json:"charged_usd"`
+		Refunded          bool              `json:"refunded"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&project); err != nil {
 		t.Fatal(err)
 	}
 	if project.Status != "ready" || project.TranslationErrors["de"] != "failed" {
 		t.Fatalf("unexpected project: %+v", project)
+	}
+	if project.ChargedUSD != 0.05 || !project.Refunded {
+		t.Fatalf("detail missing billing: %+v", project)
 	}
 
 	body := bytes.NewBufferString(`{"title":"Renamed"}`)

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/db/model"
@@ -95,7 +97,15 @@ func (r *VideoProjectRepository) FindByID(ctx context.Context, id int64) (*domai
 		}
 		return nil, fmt.Errorf("find video project by id: %w", err)
 	}
-	return toDomainVideoProject(record)
+	project, err := toDomainVideoProject(record)
+	if err != nil {
+		return nil, err
+	}
+	if billing, ok := r.billingByIDs(ctx, []int64{record.ID})[record.ID]; ok {
+		project.ChargedUSD = billing.chargedUSD
+		project.RefundedAt = billing.refundedAt
+	}
+	return project, nil
 }
 
 func (r *VideoProjectRepository) ListByUserID(ctx context.Context, userID int64, clientID *int64, limit, offset int) ([]domain.VideoProject, int64, error) {
@@ -113,14 +123,58 @@ func (r *VideoProjectRepository) ListByUserID(ctx context.Context, userID int64,
 		return nil, 0, fmt.Errorf("list video projects: %w", err)
 	}
 	out := make([]domain.VideoProject, 0, len(records))
+	ids := make([]int64, 0, len(records))
 	for _, record := range records {
 		project, err := toDomainVideoProject(record)
 		if err != nil {
 			return nil, 0, err
 		}
 		out = append(out, *project)
+		ids = append(ids, project.ID)
+	}
+	billing := r.billingByIDs(ctx, ids)
+	for i := range out {
+		if charge, ok := billing[out[i].ID]; ok {
+			out[i].ChargedUSD = charge.chargedUSD
+			out[i].RefundedAt = charge.refundedAt
+		}
 	}
 	return out, total, nil
+}
+
+// videoProjectBilling is the billing part of a project row.
+type videoProjectBilling struct {
+	chargedUSD float64
+	refundedAt *time.Time
+}
+
+// billingByIDs reads the billing columns for the given projects. They were
+// added with raw SQL (migration 000037) and are absent from the generated
+// model, so they are fetched in one extra query per page rather than
+// regenerating every row type.
+func (r *VideoProjectRepository) billingByIDs(ctx context.Context, ids []int64) map[int64]videoProjectBilling {
+	out := make(map[int64]videoProjectBilling, len(ids))
+	if len(ids) == 0 {
+		return out
+	}
+	var rows []struct {
+		ID         int64      `gorm:"column:id"`
+		ChargedUSD float64    `gorm:"column:charged_usd"`
+		RefundedAt *time.Time `gorm:"column:refunded_at"`
+	}
+	err := r.db.WithContext(ctx).
+		Raw("SELECT id, charged_usd, refunded_at FROM video_projects WHERE id IN (?)", ids).
+		Scan(&rows).Error
+	if err != nil {
+		// Billing is display-only on this path: a failed read must not hide
+		// the user's videos.
+		log.Printf("read video project billing: %v", err)
+		return out
+	}
+	for _, row := range rows {
+		out[row.ID] = videoProjectBilling{chargedUSD: row.ChargedUSD, refundedAt: row.RefundedAt}
+	}
+	return out
 }
 
 // CountActive reports how many of the user's projects are still waiting to be

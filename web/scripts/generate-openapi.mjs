@@ -255,6 +255,8 @@ const schemas = {
       height: { type: "integer" },
       language: str("Detected spoken language (ISO 639-1)"),
       error_message: str(),
+      charged_usd: num("What processing this video cost, billed when the upload was accepted"),
+      refunded: bool("True when a permanently failed run credited the charge back"),
       created_at: time(),
       updated_at: time(),
       transcript: str("Full plain-text transcript (detail responses only)"),
@@ -266,9 +268,16 @@ const schemas = {
       assets: ref("VideoProjectAssets"),
       translation_errors: { type: "object", additionalProperties: str(), description: "Caption languages that fell back to the source text" },
     },
-    ["id", "title", "status", "progress", "source_filename", "source_size_bytes", "duration_seconds", "width", "height", "language", "created_at", "updated_at", "captions", "analysis", "shorts_options", "shorts", "assets"],
+    ["id", "title", "status", "progress", "source_filename", "source_size_bytes", "duration_seconds", "width", "height", "language", "charged_usd", "refunded", "created_at", "updated_at", "captions", "analysis", "shorts_options", "shorts", "assets"],
   ),
-  VideoProjectList: obj({ projects: arr(ref("VideoProject")), total: int() }, ["projects", "total"]),
+  VideoProjectList: obj(
+    {
+      projects: arr(ref("VideoProject")),
+      total: int(),
+      price_per_minute_usd: num("Current per-minute rate, for estimates before an upload"),
+    },
+    ["projects", "total", "price_per_minute_usd"],
+  ),
   VideoProjectCreateResponse: obj({ project: ref("VideoProject") }, ["project"]),
   VideoProjectUploadMultipart: obj(
     { file: str("Video file (MP4, MOV, M4V, WEBM, MKV, AVI or MPEG), up to 1 GB", { format: "binary" }), client_id: { type: "integer", format: "int64", description: "Optional client to attach the project to" } },

@@ -335,11 +335,24 @@ func (u *BotUseCase) createVideoStudioProject(ctx context.Context, chatID int64,
 	if link := u.videoStudioWebLink(); link != "" {
 		rows = append(rows, []ports.InlineButton{{Text: i18n.T(lang, "videostudio.open_web"), URL: link}})
 	}
-	if err := u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "videostudio.upload_received", project.Title), rows); err != nil {
+	if err := u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "videostudio.upload_received", project.Title)+u.videoStudioChargeLine(lang, *project), rows); err != nil {
 		return err
 	}
 	go u.watchVideoProject(chatID, user.ID, project.ID, lang)
 	return nil
+}
+
+// videoStudioChargeLine renders the "💳 charged" (or "↩️ refunded") line for
+// a project, prefixed with a paragraph break, or "" when billing is off.
+func (u *BotUseCase) videoStudioChargeLine(lang i18n.Language, project domain.VideoProject) string {
+	if project.ChargedUSD <= 0 {
+		return ""
+	}
+	amount := formatVideoChargeUSD(project.ChargedUSD)
+	if project.RefundedAt != nil {
+		return "\n\n" + i18n.T(lang, "videostudio.project_refunded", amount)
+	}
+	return "\n\n" + i18n.T(lang, "videostudio.project_charge", amount, formatVideoStudioDuration(project.DurationSeconds), formatVideoChargeUSD(videoStudioPricePerMinuteUSD))
 }
 
 func looksLikeVideoDocument(filename, mimeType string) bool {
@@ -378,15 +391,26 @@ func (u *BotUseCase) sendVideoStudioProjects(ctx context.Context, chatID int64, 
 		return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "videostudio.no_projects"), u.videoStudioMenuRows(lang))
 	}
 	rows := make([][]ports.InlineButton, 0, len(projects)+1)
+	var chargedTotal float64
 	for _, project := range projects {
+		chargedTotal += project.ChargedUSD
 		label := fmt.Sprintf("%s · %s", project.Title, videoStudioStatusLabel(lang, project))
+		if project.ChargedUSD > 0 {
+			// Price before status so a long title still truncates the
+			// least useful part (the status is also on the detail screen).
+			label = fmt.Sprintf("%s · %s · %s", project.Title, formatVideoChargeUSD(project.ChargedUSD), videoStudioStatusLabel(lang, project))
+		}
 		rows = append(rows, []ports.InlineButton{{
 			Text:         truncateRunes(label, 64),
 			CallbackData: fmt.Sprintf("%s:view:%d", cbVideoStudio, project.ID),
 		}})
 	}
 	rows = append(rows, []ports.InlineButton{{Text: i18n.T(lang, "videostudio.menu.upload"), CallbackData: cbVideoStudio + ":upload"}})
-	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "videostudio.projects_header"), rows)
+	header := i18n.T(lang, "videostudio.projects_header")
+	if chargedTotal > 0 {
+		header += "\n\n" + i18n.T(lang, "videostudio.projects_total", formatVideoChargeUSD(chargedTotal))
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, header, rows)
 }
 
 func (u *BotUseCase) sendVideoStudioProject(ctx context.Context, chatID int64, tgUser TelegramUser, rawID string) error {
@@ -413,6 +437,9 @@ func (u *BotUseCase) videoStudioProjectText(lang i18n.Language, project domain.V
 	}
 	if project.Status == domain.VideoProjectStatusFailed && project.ErrorMessage != "" {
 		lines = append(lines, "", i18n.T(lang, "videostudio.project_error", truncateRunes(project.ErrorMessage, 300)))
+	}
+	if charge := strings.TrimPrefix(u.videoStudioChargeLine(lang, project), "\n\n"); charge != "" {
+		lines = append(lines, "", charge)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -622,7 +649,7 @@ func (u *BotUseCase) watchVideoProject(chatID, userID, projectID int64, lang i18
 			u.notifyVideoStudioReady(chatID, lang, *project)
 			return
 		case domain.VideoProjectStatusFailed:
-			_ = u.tg.SendMessage(chatID, i18n.T(lang, "videostudio.failed_notice", truncateRunes(project.ErrorMessage, 300)))
+			_ = u.tg.SendMessage(chatID, i18n.T(lang, "videostudio.failed_notice", truncateRunes(project.ErrorMessage, 300))+u.videoStudioChargeLine(lang, *project))
 			return
 		}
 	}

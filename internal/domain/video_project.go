@@ -202,9 +202,18 @@ type VideoProject struct {
 	SourcePath      string
 	SourceSizeBytes int64
 	DurationSeconds float64
-	Width           int
-	Height          int
-	Status          string
+	// ChargedUSD is what the studio billed when the project was created
+	// (duration * videoStudioPricePerMinuteUSD). It is set on the returned
+	// project, so the web app and the bot can show the charge the moment
+	// the upload is accepted; the column of the same name keeps it for
+	// later reads.
+	ChargedUSD float64
+	// RefundedAt is set when a permanently failed project was credited
+	// back. A refunded project still shows its charge, marked as returned.
+	RefundedAt *time.Time
+	Width      int
+	Height     int
+	Status     string
 	// Language is the ASR-detected language of the source audio.
 	Language     string
 	ErrorMessage string

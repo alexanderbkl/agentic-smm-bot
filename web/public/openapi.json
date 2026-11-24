@@ -5554,6 +5554,14 @@
           "error_message": {
             "type": "string"
           },
+          "charged_usd": {
+            "type": "number",
+            "description": "What processing this video cost, billed when the upload was accepted"
+          },
+          "refunded": {
+            "type": "boolean",
+            "description": "True when a permanently failed run credited the charge back"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -5613,6 +5621,8 @@
           "width",
           "height",
           "language",
+          "charged_usd",
+          "refunded",
           "created_at",
           "updated_at",
           "captions",
@@ -5634,11 +5644,16 @@
           "total": {
             "type": "integer",
             "format": "int64"
+          },
+          "price_per_minute_usd": {
+            "type": "number",
+            "description": "Current per-minute rate, for estimates before an upload"
           }
         },
         "required": [
           "projects",
-          "total"
+          "total",
+          "price_per_minute_usd"
         ]
       },
       "VideoProjectCreateResponse": {

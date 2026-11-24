@@ -164,6 +164,11 @@ func TestVideoStudioChargesOnProjectCreation(t *testing.T) {
 	if len(usage.events) != 1 || math.Abs(usage.events[0].CostUSD-0.01) > 1e-9 {
 		t.Fatalf("events = %+v, want one $0.01 charge", usage.events)
 	}
+	// The create response has to carry the amount: the web app shows it the
+	// moment the upload lands, before any page reload.
+	if math.Abs(project.ChargedUSD-0.01) > 1e-9 {
+		t.Fatalf("project.ChargedUSD = %v, want 0.01", project.ChargedUSD)
+	}
 }
 
 // failingTranscribe makes the pipeline fail after the charge, which is the

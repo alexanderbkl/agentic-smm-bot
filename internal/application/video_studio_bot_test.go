@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/videostore"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
@@ -480,5 +481,61 @@ func TestVideoStudioProjectViewShowsStatusAndActions(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("project view missing %q:\n%s", want, msg)
 		}
+	}
+}
+
+// The charge is surfaced everywhere the user looks at a video: the upload
+// confirmation, the project list and the project detail screen.
+func TestVideoStudioShowsChargeAndRefund(t *testing.T) {
+	uc, tg, repo, studio := newVideoStudioTestRig(t)
+	studio.SetBilling(fakeAccounts{balance: 1}, &recordingUsage{})
+	ctx := context.Background()
+
+	// An upload is charged at creation and the confirmation says how much.
+	uc.videoUploadAwaiting.Store(int64(100), domain.VideoShortsOptions{})
+	if _, err := uc.HandleVideoStudioVideo(ctx, 100, TelegramUser{TelegramID: 999, LanguageCode: "en"}, "file-id", "garden.mp4", 1000); err != nil {
+		t.Fatal(err)
+	}
+	received := tg.messages[len(tg.messages)-1]
+	if !strings.Contains(received, "Charged: $0.01 for 1:00 ($0.01 per minute)") {
+		t.Fatalf("upload confirmation missing the charge: %q", received)
+	}
+
+	var project domain.VideoProject
+	for _, stored := range repo.projects {
+		project = *stored
+	}
+	if project.ChargedUSD <= 0 {
+		t.Fatalf("project not billed in memory: %+v", project)
+	}
+	project.Status = domain.VideoProjectStatusReady
+	project.Captions = map[string]domain.VideoCaptionFile{"en": {Language: "en", SRT: "en.srt"}}
+	project.DurationSeconds = 300
+
+	text := uc.videoStudioProjectText(i18n.English, project)
+	if !strings.Contains(text, "Charged: $0.01") || !strings.Contains(text, "5:00") {
+		t.Fatalf("detail text missing the charge: %q", text)
+	}
+
+	refunded := time.Now()
+	refundedProject := project
+	refundedProject.RefundedAt = &refunded
+	text = uc.videoStudioProjectText(i18n.English, refundedProject)
+	if !strings.Contains(text, "Refunded: $0.01") {
+		t.Fatalf("detail text missing the refund: %q", text)
+	}
+
+	// The list carries the price on the button and the total in the header.
+	*repo.projects[project.ID] = project
+	if err := uc.sendVideoStudioProjects(ctx, 100, TelegramUser{TelegramID: 999, LanguageCode: "en"}); err != nil {
+		t.Fatal(err)
+	}
+	header := tg.messages[len(tg.messages)-1]
+	if !strings.Contains(header, "Charged in total: $0.01") {
+		t.Fatalf("list header missing the total: %q", header)
+	}
+	rows := tg.rowsHistory[len(tg.rowsHistory)-1]
+	if want := project.Title + " · $0.01 · ready"; rows[0][0].Text != want {
+		t.Fatalf("list button missing the price: %q, want %q", rows[0][0].Text, want)
 	}
 }

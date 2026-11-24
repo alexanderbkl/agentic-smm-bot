@@ -127,11 +127,20 @@ type videoProjectDTO struct {
 	Shorts            []videoProjectShortDTO   `json:"shorts"`
 	Assets            videoProjectAssetsDTO    `json:"assets"`
 	TranslationErrors map[string]string        `json:"translation_errors,omitempty"`
+
+	// ChargedUSD is what processing this video cost, billed when the upload
+	// was accepted. Refunded is true when a permanently failed run credited
+	// the charge back.
+	ChargedUSD float64 `json:"charged_usd"`
+	Refunded   bool    `json:"refunded"`
 }
 
 type videoProjectListResponse struct {
 	Projects []videoProjectDTO `json:"projects"`
 	Total    int64             `json:"total"`
+	// PricePerMinuteUSD is the studio's current rate, so the client can show
+	// an estimate before an upload instead of hardcoding the price.
+	PricePerMinuteUSD float64 `json:"price_per_minute_usd"`
 }
 
 type videoProjectCreateResponse struct {
@@ -334,7 +343,11 @@ func (s *Server) handleListVideoProjects(w http.ResponseWriter, r *http.Request,
 	for _, project := range projects {
 		out = append(out, s.videoProjectDTO(project, false))
 	}
-	writeJSON(w, http.StatusOK, videoProjectListResponse{Projects: out, Total: total})
+	writeJSON(w, http.StatusOK, videoProjectListResponse{
+		Projects:          out,
+		Total:             total,
+		PricePerMinuteUSD: s.videoStudio.PricePerMinuteUSD(),
+	})
 }
 
 func (s *Server) handleGetVideoProject(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -503,6 +516,8 @@ func (s *Server) videoProjectDTO(project domain.VideoProject, detail bool) video
 		Height:          project.Height,
 		Language:        project.Language,
 		ErrorMessage:    project.ErrorMessage,
+		ChargedUSD:      project.ChargedUSD,
+		Refunded:        project.RefundedAt != nil,
 		CreatedAt:       project.CreatedAt,
 		UpdatedAt:       project.UpdatedAt,
 		Captions:        []videoProjectCaptionDTO{},

@@ -469,6 +469,10 @@ export type VideoProject = {
   height: number;
   language: string;
   error_message?: string;
+  /** What processing this video cost, billed when the upload was accepted. */
+  charged_usd: number;
+  /** True when a failed run refunded the charge. */
+  refunded: boolean;
   created_at: string;
   updated_at: string;
   transcript?: string;
@@ -485,6 +489,8 @@ export type VideoProject = {
 export type VideoProjectListResponse = {
   projects: VideoProject[];
   total: number;
+  /** Current per-minute rate, so the panel can estimate before an upload. */
+  price_per_minute_usd?: number;
 };
 
 export type VideoProjectCreateResponse = {

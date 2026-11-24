@@ -10,6 +10,7 @@ import {
   Film,
   LoaderCircle,
   Play,
+  Receipt,
   Sparkles,
   Trash2,
   Type,
@@ -63,6 +64,32 @@ function formatBytes(bytes: number) {
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
+// formatUSD keeps at least two and at most four decimals: $0.10, $0.05,
+// $0.0333 — the same shape the bot uses for a studio charge.
+function formatUSD(amount: number) {
+  if (!Number.isFinite(amount) || amount <= 0) return "$0.00";
+  const trimmed = amount.toFixed(4).replace(/0+$/, "");
+  const [whole, fraction = ""] = trimmed.split(".");
+  return `$${whole}.${fraction.padEnd(2, "0")}`;
+}
+
+// readVideoDuration pulls the metadata duration of a local file, so the
+// upload panel can show what processing will cost before the bytes are sent.
+function readVideoDuration(file: File) {
+  return new Promise<number>((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    const done = (seconds: number) => {
+      URL.revokeObjectURL(url);
+      resolve(seconds);
+    };
+    video.preload = "metadata";
+    video.onloadedmetadata = () => done(Number.isFinite(video.duration) ? video.duration : 0);
+    video.onerror = () => done(0);
+    video.src = url;
+  });
+}
+
 export function VideoStudio() {
   const t = useT();
   const { notify } = useToast();
@@ -82,11 +109,16 @@ export function VideoStudio() {
   const [tab, setTab] = useState<Tab>("overview");
   const [isDragging, setIsDragging] = useState(false);
   const [shortsOptions, setShortsOptions] = useState<VideoShortsOptions>(DEFAULT_SHORTS_OPTIONS);
+  const [pricePerMinute, setPricePerMinute] = useState(0.01);
+  const [estimateSeconds, setEstimateSeconds] = useState<number | null>(null);
 
   const loadProjects = useCallback(async () => {
     try {
       const response = await apiFetch<VideoProjectListResponse>("/video-projects?limit=60");
       setProjects(response.projects ?? []);
+      if (response.price_per_minute_usd && response.price_per_minute_usd > 0) {
+        setPricePerMinute(response.price_per_minute_usd);
+      }
       setSelectedId((current) => {
         if (current && response.projects.some((project) => project.id === current)) {
           return current;
@@ -129,6 +161,11 @@ export function VideoStudio() {
     [projects],
   );
 
+  const chargedTotal = useMemo(
+    () => projects.reduce((sum, project) => sum + (project.charged_usd || 0), 0),
+    [projects],
+  );
+
   usePolling({
     enabled: active,
     intervalMs: 4000,
@@ -143,6 +180,12 @@ export function VideoStudio() {
   const upload = useCallback(
     async (file: File) => {
       setIsUploading(true);
+      setEstimateSeconds(null);
+      // Metadata only, read locally while the bytes go up: the panel can
+      // then show what the upload will cost before the server answers.
+      void readVideoDuration(file).then((seconds) => {
+        if (seconds > 0) setEstimateSeconds(seconds);
+      });
       try {
         setUploadPercent(0);
         // Chunked so no request exceeds the proxy's body limit; the server
@@ -154,7 +197,12 @@ export function VideoStudio() {
             setUploadPercent(total > 0 ? Math.min(100, Math.floor((sent / total) * 100)) : null);
           },
         });
-        notify(t("videoStudio.uploaded"), "success");
+        notify(
+          project && project.charged_usd > 0
+            ? t("videoStudio.uploadedCharged", { amount: formatUSD(project.charged_usd) })
+            : t("videoStudio.uploaded"),
+          "success",
+        );
         await loadProjects();
         if (project) {
           setSelectedId(project.id);
@@ -171,6 +219,7 @@ export function VideoStudio() {
       } finally {
         setIsUploading(false);
         setUploadPercent(null);
+        setEstimateSeconds(null);
         if (fileInputRef.current) {
           fileInputRef.current.value = "";
         }
@@ -303,6 +352,14 @@ export function VideoStudio() {
               <h2 className="text-base font-semibold text-foreground">{t("videoStudio.uploadTitle")}</h2>
               <p className="mt-1 max-w-xl text-sm text-foreground/70">{t("videoStudio.uploadHint")}</p>
               <p className="mt-1 max-w-xl text-sm text-foreground/70">{t("videoStudio.priceNote")}</p>
+              {estimateSeconds && estimateSeconds > 0 ? (
+                <p className="mt-1 max-w-xl text-sm font-medium text-foreground">
+                  {t("videoStudio.estimate", {
+                    amount: formatUSD((estimateSeconds / 60) * pricePerMinute),
+                    duration: formatDuration(estimateSeconds),
+                  })}
+                </p>
+              ) : null}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -353,9 +410,12 @@ export function VideoStudio() {
 
       <div className="grid gap-6 lg:grid-cols-[minmax(260px,340px)_1fr]">
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-foreground">{t("videoStudio.projects")}</h2>
-            <span className="text-xs text-foreground/60">{projects.length}</span>
+            <span className="text-xs text-foreground/60">
+              {projects.length}
+              {chargedTotal > 0 ? ` · ${t("videoStudio.chargedTotal", { amount: formatUSD(chargedTotal) })}` : ""}
+            </span>
           </div>
           {isLoading ? (
             <div className={cn(cardClass, "flex items-center gap-2 p-4 text-sm text-foreground/70")}>
@@ -402,7 +462,10 @@ export function VideoStudio() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-foreground">{project.title}</p>
                     <p className="mt-1 text-xs text-foreground/60">{formatDateTime(project.created_at)}</p>
-                    <StatusBadge project={project} />
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <StatusBadge project={project} />
+                      <ChargeBadge project={project} />
+                    </div>
                   </div>
                 </div>
                 {project.status === "processing" || project.status === "queued" ? (
@@ -431,6 +494,7 @@ export function VideoStudio() {
               onDelete={() => void removeProject(detail.id)}
               onRenderShort={renderShort}
               onSaveTitle={() => void saveTitle()}
+              pricePerMinute={pricePerMinute}
               renderingKey={renderingKey}
               setTab={setTab}
               setTitleDraft={setTitleDraft}
@@ -531,13 +595,34 @@ function StatusBadge({ project }: { project: VideoProject }) {
         ? "border-[var(--destructive)] text-[var(--destructive)]"
         : "border-border text-foreground/70";
   return (
-    <span className={cn("mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wide", tone)}>
+    <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wide", tone)}>
       {project.status === "ready" ? <CheckCircle2 className="h-3 w-3" /> : null}
       {project.status === "failed" ? <AlertTriangle className="h-3 w-3" /> : null}
       {project.status === "processing" || project.status === "queued" ? <LoaderCircle className="h-3 w-3 animate-spin" /> : null}
       {labels[project.status]}
       {project.status === "processing" ? ` · ${project.progress}%` : null}
       {project.status === "processing" && project.stage ? ` · ${project.stage}` : null}
+    </span>
+  );
+}
+
+// ChargeBadge is the per-video price, visible from the moment the upload is
+// accepted (the charge happens at creation, not when processing ends).
+function ChargeBadge({ project }: { project: VideoProject }) {
+  const t = useT();
+  if (!project.charged_usd || project.charged_usd <= 0) {
+    return null;
+  }
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] tracking-wide",
+        project.refunded ? "border-border text-foreground/50" : "border-border text-foreground/80",
+      )}
+    >
+      <Receipt className="h-3 w-3" aria-hidden="true" />
+      {formatUSD(project.charged_usd)}
+      {project.refunded ? <span>· {t("videoStudio.refunded")}</span> : null}
     </span>
   );
 }
@@ -554,6 +639,7 @@ function ProjectDetail({
   onRenderShort,
   renderingKey,
   onCopyTranscript,
+  pricePerMinute,
 }: {
   detail: VideoProject;
   tab: Tab;
@@ -566,6 +652,7 @@ function ProjectDetail({
   onRenderShort: (short: VideoProjectShort, language: string) => Promise<void>;
   renderingKey: string | null;
   onCopyTranscript: () => Promise<void>;
+  pricePerMinute: number;
 }) {
   const t = useT();
   const tabs: { key: Tab; label: string; icon: typeof Film }[] = [
@@ -592,9 +679,21 @@ function ProjectDetail({
               {detail.language ? ` · ${detail.language.toUpperCase()}` : ""}
               {isSavingTitle ? ` · ${t("videoStudio.saving")}` : ""}
             </p>
-            <div className="mt-2 px-1">
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 px-1">
               <StatusBadge project={detail} />
+              <ChargeBadge project={detail} />
             </div>
+            {detail.charged_usd > 0 ? (
+              <p className="mt-2 px-1 text-xs text-foreground/60">
+                {detail.refunded
+                  ? t("videoStudio.refundedLine", { amount: formatUSD(detail.charged_usd) })
+                  : t("videoStudio.chargeLine", {
+                      amount: formatUSD(detail.charged_usd),
+                      duration: formatDuration(detail.duration_seconds),
+                      rate: formatUSD(pricePerMinute),
+                    })}
+              </p>
+            ) : null}
           </div>
           <div className="flex items-center gap-2">
             {detail.assets.source_url ? (

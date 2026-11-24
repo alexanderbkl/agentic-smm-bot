@@ -224,6 +224,10 @@ func (v *VideoStudio) createProjectFromSource(ctx context.Context, userID int64,
 		if err := v.projects.SetChargedAmount(ctx, project.ID, charged); err != nil {
 			log.Printf("video studio: record charge for project %d: %v", project.ID, err)
 		}
+		// The row was created with charged_usd = 0 and updated afterwards;
+		// keep the in-memory copy in step so the create response already
+		// tells the user what the video cost.
+		project.ChargedUSD = charged
 	}
 	if err := v.jobs.EnqueueProcessVideoProject(ctx, project.ID); err != nil {
 		_ = v.projects.UpdateStatus(ctx, project.ID, domain.VideoProjectStatusFailed, "could not queue processing")
@@ -334,12 +338,15 @@ func (v *VideoStudio) ProcessProject(ctx context.Context, projectID int64, final
 		return err
 	}
 	if err := v.process(ctx, project); err != nil {
-		// Permanent and transient failures both surface to the UI; River
-		// retries a couple of times before discarding the job.
-		_ = v.projects.UpdateStatus(ctx, projectID, domain.VideoProjectStatusFailed, friendlyVideoError(err))
+		// Refund before flipping the status: the bot and the web app poll
+		// the status, and the failure message should be able to say the
+		// charge came back.
 		if finalAttempt {
 			v.refundProject(ctx, project)
 		}
+		// Permanent and transient failures both surface to the UI; River
+		// retries a couple of times before discarding the job.
+		_ = v.projects.UpdateStatus(ctx, projectID, domain.VideoProjectStatusFailed, friendlyVideoError(err))
 		return err
 	}
 	return nil
@@ -535,6 +542,27 @@ func shouldReplaceTitle(title string) bool {
 // The refuseless DeepSeek pipeline costs a fraction of a cent per minute, so
 // this is margin, not pass-through — adjust here to reprice the studio.
 const videoStudioPricePerMinuteUSD = 0.01
+
+// PricePerMinuteUSD reports the per-minute price the studio charges, so the
+// web app can label charges and estimates without duplicating the constant.
+func (v *VideoStudio) PricePerMinuteUSD() float64 {
+	return videoStudioPricePerMinuteUSD
+}
+
+// formatVideoChargeUSD renders a studio charge with at least two and at most
+// four decimals: $0.10, $0.05, $0.0333.
+func formatVideoChargeUSD(amount float64) string {
+	if amount < 0 {
+		amount = 0
+	}
+	text := strings.TrimRight(fmt.Sprintf("%.4f", amount), "0")
+	if strings.HasSuffix(text, ".") {
+		text += "00"
+	} else if len(text)-strings.Index(text, ".") == 2 {
+		text += "0"
+	}
+	return "$" + text
+}
 
 // chargeStudio debits the per-minute price for project and returns the
 // amount charged (0 when billing is not wired). A missing account or ledger

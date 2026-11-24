@@ -404,6 +404,7 @@ export const en = {
   "tiktok.expiringSoon": "The TikTok connection expires soon. Reconnect to avoid interruptions.",
   "tiktok.oauthHint": "While the TikTok app is in sandbox mode, your account must be added as a tester. Contact {email} or {telegram}.",
   "tiktok.unavailable": "TikTok sign-in is not configured on this server. Use the Telegram bot to connect TikTok.",
+  "tiktok.underReview": "TikTok is reviewing this app, so connecting accounts is temporarily paused. Instagram and LinkedIn work now — TikTok unlocks automatically as soon as it is approved.",
   "tiktok.authorizeFailed": "Could not start TikTok sign-in.",
   "tiktok.returnConnected": "TikTok connected for {name}.",
   "tiktok.returnFailed": "TikTok connection failed. Please try again.",

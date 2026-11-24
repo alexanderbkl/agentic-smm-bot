@@ -532,6 +532,13 @@ func (u *BotUseCase) startTikTokWizard(ctx context.Context, chatID int64, tgUser
 		return u.replyClientNotFound(chatID, lang, err)
 	}
 
+	// The app is in review: TikTok rejects authorization for anyone not
+	// added as a sandbox tester, so say so once instead of walking the user
+	// through a flow that ends in an error page.
+	if tiktokConnectPaused {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "client.tiktok_under_review"))
+	}
+
 	if u.tiktokLinker != nil && u.tiktokLinker.Enabled() {
 		rows := [][]ports.InlineButton{{{
 			Text: i18n.T(lang, "button.tiktok_authorize"),

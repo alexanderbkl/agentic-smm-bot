@@ -14,6 +14,10 @@ import (
 // authorization link but TikTok OAuth isn't configured on the server.
 var ErrTikTokOAuthUnavailable = errors.New("tiktok oauth is not configured")
 
+// ErrTikTokConnectPaused is returned when the web UI asks for a TikTok
+// authorization link while the app is under review by TikTok.
+var ErrTikTokConnectPaused = errors.New("tiktok connections are paused while the app is under review")
+
 // TikTokWebAuthLinker builds TikTok OAuth links for authorizations started
 // from the web UI; implemented by tiktokoauth.Service.
 type TikTokWebAuthLinker interface {
@@ -38,6 +42,10 @@ type Integrations struct {
 	ContactEmail       string
 	ContactTelegram    string
 	TikTokOAuthEnabled bool
+	// TikTokConnectPaused is true while TikTok reviews the app: new
+	// authorizations cannot succeed, so the UI shows the review notice
+	// instead of a Connect button.
+	TikTokConnectPaused bool
 	// LinkedInOAuthEnabled is true when the server has LinkedIn OAuth set up.
 	LinkedInOAuthEnabled bool
 	BotUsername          string
@@ -88,6 +96,7 @@ func (w *WebUseCase) GetIntegrations() Integrations {
 		ContactEmail:         w.contactEmail,
 		ContactTelegram:      w.contactTelegram,
 		TikTokOAuthEnabled:   w.tiktokOAuthEnabled(),
+		TikTokConnectPaused:  tiktokConnectPaused,
 		LinkedInOAuthEnabled: w.linkedinOAuthEnabled(),
 		BotUsername:          w.botUsername,
 	}
@@ -126,6 +135,9 @@ func (w *WebUseCase) TikTokAuthorizationURL(ctx context.Context, userID, clientI
 	client, err := w.loadOwnedClient(ctx, userID, clientID)
 	if err != nil {
 		return "", err
+	}
+	if tiktokConnectPaused {
+		return "", ErrTikTokConnectPaused
 	}
 	user, err := w.users.FindByID(ctx, userID)
 	if err != nil {

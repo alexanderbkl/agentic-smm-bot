@@ -406,6 +406,7 @@ export const de: Dict = {
   "tiktok.expiringSoon": "Die TikTok-Verbindung läuft bald ab. Verbinde neu, um Unterbrechungen zu vermeiden.",
   "tiktok.oauthHint": "Solange die TikTok-App im Sandbox-Modus ist, muss dein Konto als Tester hinzugefügt werden. Kontakt: {email} oder {telegram}.",
   "tiktok.unavailable": "Die TikTok-Anmeldung ist auf diesem Server nicht konfiguriert. Verbinde TikTok über den Telegram-Bot.",
+  "tiktok.underReview": "TikTok prüft diese App, daher ist das Verbinden von Konten vorübergehend pausiert. Instagram und LinkedIn funktionieren schon — TikTok wird automatisch freigeschaltet, sobald es genehmigt ist.",
   "tiktok.authorizeFailed": "TikTok-Anmeldung konnte nicht gestartet werden.",
   "tiktok.returnConnected": "TikTok für {name} verbunden.",
   "tiktok.returnFailed": "TikTok-Verbindung fehlgeschlagen. Bitte erneut versuchen.",

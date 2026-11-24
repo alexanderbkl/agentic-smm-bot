@@ -58,6 +58,7 @@ export type IntegrationsResponse = {
   contact_email: string;
   contact_telegram: string;
   tiktok_oauth_enabled: boolean;
+  tiktok_connect_paused?: boolean;
   linkedin_oauth_enabled?: boolean;
   bot_username: string;
 };

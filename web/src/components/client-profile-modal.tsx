@@ -194,6 +194,7 @@ export function ClientProfileModal({
   const tiktokExpired = refreshExpiry !== null && refreshExpiry <= now;
   const tiktokExpiringSoon = refreshExpiry !== null && !tiktokExpired && refreshExpiry - now < TIKTOK_EXPIRY_WARNING_MS;
   const tiktokOAuthDisabled = integrations.tiktokOAuthEnabled === false;
+  const tiktokPaused = integrations.tiktokConnectPaused === true;
   const linkedinConnected = Boolean(client.linkedin_connected);
   const linkedinExpiry = client.linkedin_token_expires_at ? new Date(client.linkedin_token_expires_at).getTime() : null;
   const linkedinExpired = linkedinExpiry !== null && linkedinExpiry <= now;
@@ -347,7 +348,9 @@ export function ClientProfileModal({
                     {tiktokExpired ? t("tiktok.expired") : t("tiktok.expiringSoon")}
                   </p>
                 ) : null}
-                {tiktokOAuthDisabled ? (
+                {tiktokPaused ? (
+                  <p className="mt-3 text-sm text-foreground/70" role="status">{t("tiktok.underReview")}</p>
+                ) : tiktokOAuthDisabled ? (
                   <p className="mt-3 text-sm text-foreground/70">{t("tiktok.unavailable")}</p>
                 ) : (
                   <>

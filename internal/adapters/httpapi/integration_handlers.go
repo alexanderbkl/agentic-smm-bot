@@ -11,6 +11,7 @@ type integrationsResponse struct {
 	ContactEmail         string `json:"contact_email"`
 	ContactTelegram      string `json:"contact_telegram"`
 	TikTokOAuthEnabled   bool   `json:"tiktok_oauth_enabled"`
+	TikTokConnectPaused  bool   `json:"tiktok_connect_paused"`
 	LinkedInOAuthEnabled bool   `json:"linkedin_oauth_enabled"`
 	BotUsername          string `json:"bot_username"`
 }
@@ -30,6 +31,7 @@ func (s *Server) handleGetIntegrations(w http.ResponseWriter, r *http.Request, u
 		ContactEmail:         in.ContactEmail,
 		ContactTelegram:      in.ContactTelegram,
 		TikTokOAuthEnabled:   in.TikTokOAuthEnabled,
+		TikTokConnectPaused:  in.TikTokConnectPaused,
 		LinkedInOAuthEnabled: in.LinkedInOAuthEnabled,
 		BotUsername:          in.BotUsername,
 	})
@@ -65,6 +67,9 @@ func (s *Server) handleTikTokAuthorize(w http.ResponseWriter, r *http.Request, u
 		status := statusForOwnedResourceErr(err)
 		if errors.Is(err, application.ErrTikTokOAuthUnavailable) {
 			status = http.StatusNotImplemented
+		}
+		if errors.Is(err, application.ErrTikTokConnectPaused) {
+			status = http.StatusServiceUnavailable
 		}
 		writeError(w, status, err.Error())
 		return

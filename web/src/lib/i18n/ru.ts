@@ -406,6 +406,7 @@ export const ru: Dict = {
   "tiktok.expiringSoon": "Подключение TikTok скоро истечёт. Переподключитесь, чтобы избежать перебоев.",
   "tiktok.oauthHint": "Пока приложение TikTok в режиме песочницы, ваш аккаунт нужно добавить тестировщиком. Напишите на {email} или {telegram}.",
   "tiktok.unavailable": "Вход через TikTok не настроен на этом сервере. Подключите TikTok через Telegram-бота.",
+  "tiktok.underReview": "TikTok рассматривает это приложение, поэтому подключение аккаунтов временно на паузе. Instagram и LinkedIn работают уже сейчас — TikTok включится сам, как только его одобрят.",
   "tiktok.authorizeFailed": "Не удалось начать вход через TikTok.",
   "tiktok.returnConnected": "TikTok подключён для {name}.",
   "tiktok.returnFailed": "Не удалось подключить TikTok. Попробуйте ещё раз.",

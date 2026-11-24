@@ -31,9 +31,9 @@ func openAIContent(text string, images [][]byte) any {
 
 func (p *OpenAIProvider) RunVideoTask(ctx context.Context, req ports.VideoTaskRequest) (*ports.VideoTaskResponse, error) {
 	if p.apiKey == "" {
-		return nil, fmt.Errorf("OPENAI_API_KEY is required")
+		return nil, p.missingKeyError()
 	}
-	text, cost, err := chatCompletion(ctx, p.httpClient, openAIURL, p.apiKey, p.model, "openai", []map[string]any{
+	text, cost, err := chatCompletion(ctx, p.httpClient, p.url(), p.apiKey, p.model, p.label(), []map[string]any{
 		{"role": "system", "content": req.SystemPrompt},
 		{"role": "user", "content": openAIContent(req.UserPrompt, req.Images)},
 	}, req.JSONMode)

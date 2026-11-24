@@ -21,6 +21,9 @@ const (
 	gpt4oOutputPerTokenUSD    = 0.000010
 	gemini31InputPerTokenUSD  = 0.000002
 	gemini31OutputPerTokenUSD = 0.000012
+	// refuseless DeepSeek V4.1 Flash Fast: $0.01 / $0.08 per 1M tokens.
+	deepseekInputPerTokenUSD  = 0.00000001
+	deepseekOutputPerTokenUSD = 0.00000008
 )
 
 func formatCostUSD(cost float64) string {
@@ -30,8 +33,11 @@ func formatCostUSD(cost float64) string {
 // estimateTextCostUSD returns the expected cost of one post generation for
 // the given ports.LLMProvider* name.
 func estimateTextCostUSD(llmName string) float64 {
-	if llmName == ports.LLMProviderGemini {
+	switch llmName {
+	case ports.LLMProviderGemini:
 		return estimatedTextPromptTokens*gemini31InputPerTokenUSD + estimatedTextOutputTokens*gemini31OutputPerTokenUSD
+	case ports.LLMProviderDeepSeek:
+		return estimatedTextPromptTokens*deepseekInputPerTokenUSD + estimatedTextOutputTokens*deepseekOutputPerTokenUSD
 	}
 	return estimatedTextPromptTokens*gpt4oInputPerTokenUSD + estimatedTextOutputTokens*gpt4oOutputPerTokenUSD
 }
@@ -81,6 +87,9 @@ func withActualCost(lang i18n.Language, text string, cost *float64) string {
 // priceSuffix renders a compact " · $0.04" for appending to button labels
 // (Telegram truncates long labels on narrow screens).
 func priceSuffix(cost float64) string {
+	if cost < 0.001 {
+		return fmt.Sprintf(" · $%.4f", cost)
+	}
 	if cost < 0.01 {
 		return fmt.Sprintf(" · $%.3f", cost)
 	}

@@ -111,7 +111,7 @@ func (v *VideoStudio) translateSegments(ctx context.Context, sourceLang string, 
 		if err != nil {
 			continue
 		}
-		result, err := v.runLLM(ctx, ports.VideoTaskRequest{
+		result, err := v.runTranslation(ctx, ports.VideoTaskRequest{
 			SystemPrompt: translationSystemPrompt(sourceLang, targetLangs),
 			UserPrompt:   string(payload),
 			JSONMode:     true,
@@ -182,7 +182,7 @@ func (v *VideoStudio) analyzeVideo(ctx context.Context, project *domain.VideoPro
 		Topics:   []string{},
 		Language: project.Language,
 	}
-	if v.llm == nil {
+	if v.analysis == nil && v.llm == nil {
 		return fallback
 	}
 
@@ -211,7 +211,7 @@ Analyze the video (use the contact-sheet frames when provided) and return ONLY v
 Write the title, summary and hook in the video's spoken language (%s) unless it is unclear, in which case use English. Do not invent facts that are not visible or spoken.`,
 		project.Title, project.Language, project.DurationSeconds, excerpt, displayLanguage(project.Language))
 
-	result, err := v.runLLM(ctx, ports.VideoTaskRequest{
+	result, err := v.runAnalysis(ctx, ports.VideoTaskRequest{
 		SystemPrompt: "You are a senior short-form video editor and social media strategist. You analyze videos from a contact sheet and transcript and return concise, factual metadata as JSON.",
 		UserPrompt:   userPrompt,
 		Images:       images,
@@ -333,10 +333,32 @@ func (v *VideoStudio) buildShorts(ctx context.Context, project *domain.VideoProj
 }
 
 func (v *VideoStudio) runLLM(ctx context.Context, req ports.VideoTaskRequest) (string, error) {
-	if v.llm == nil {
+	return v.runTask(ctx, v.llm, req)
+}
+
+// runTranslation uses the dedicated translation model when configured,
+// falling back to the main LLM.
+func (v *VideoStudio) runTranslation(ctx context.Context, req ports.VideoTaskRequest) (string, error) {
+	if v.translation != nil {
+		return v.runTask(ctx, v.translation, req)
+	}
+	return v.runLLM(ctx, req)
+}
+
+// runAnalysis uses the dedicated analysis model when configured, falling
+// back to the main LLM.
+func (v *VideoStudio) runAnalysis(ctx context.Context, req ports.VideoTaskRequest) (string, error) {
+	if v.analysis != nil {
+		return v.runTask(ctx, v.analysis, req)
+	}
+	return v.runLLM(ctx, req)
+}
+
+func (v *VideoStudio) runTask(ctx context.Context, runner ports.VideoTaskRunner, req ports.VideoTaskRequest) (string, error) {
+	if runner == nil {
 		return "", fmt.Errorf("no LLM configured")
 	}
-	resp, err := v.llm.RunVideoTask(ctx, req)
+	resp, err := runner.RunVideoTask(ctx, req)
 	if err != nil {
 		return "", err
 	}

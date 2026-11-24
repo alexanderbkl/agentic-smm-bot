@@ -976,14 +976,40 @@ func (u *BotUseCase) sendClientGenerate(ctx context.Context, chatID int64, tgUse
 	}
 
 	if len(u.llmProviders) > 1 {
-		rows := [][]ports.InlineButton{
-			{{Text: i18n.T(lang, "button.llm_openai") + priceSuffix(estimateTextCostUSD(ports.LLMProviderOpenAI)), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderOpenAI)}},
-			{{Text: i18n.T(lang, "button.llm_gemini") + priceSuffix(estimateTextCostUSD(ports.LLMProviderGemini)), CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, client.ID, ports.LLMProviderGemini)}},
-		}
-		return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "create_post.choose_llm"), rows)
+		return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "create_post.choose_llm"), u.llmChoiceRows(lang, client.ID))
 	}
 
 	return u.startPostWizard(chatID, client, lang, "")
+}
+
+// llmChoiceRows builds one button per registered text model, sorted by name,
+// each with its pre-run estimate. New providers appear here automatically
+// once they are registered (see SetLLMProviders).
+func (u *BotUseCase) llmChoiceRows(lang i18n.Language, clientID int64) [][]ports.InlineButton {
+	names := make([]string, 0, len(u.llmProviders))
+	for name := range u.llmProviders {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	rows := make([][]ports.InlineButton, 0, len(names))
+	for _, name := range names {
+		rows = append(rows, []ports.InlineButton{{
+			Text:         llmButtonLabel(lang, name) + priceSuffix(estimateTextCostUSD(name)),
+			CallbackData: fmt.Sprintf("%s:%d:%s", cbPostLLM, clientID, name),
+		}})
+	}
+	return rows
+}
+
+// llmButtonLabel prefers the localized label and falls back to the provider
+// name so an unlabeled provider never renders as a raw translation key.
+func llmButtonLabel(lang i18n.Language, name string) string {
+	key := "button.llm_" + name
+	label := i18n.T(lang, key)
+	if label == key {
+		return strings.ToUpper(name)
+	}
+	return label
 }
 
 // startFirstPostGeneration runs one generation immediately with the default

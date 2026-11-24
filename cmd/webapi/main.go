@@ -154,6 +154,12 @@ func main() {
 		videoProjectStore,
 	)
 	videoStudio.MaxUploadBytes = cfg.VideoMaxUploadMB * 1024 * 1024
+	videoStudio.SetBilling(postgres.NewAccountRepository(db), postgres.NewUsageRepository(db))
+	if runner := llm.NewRefuselessRunner(); runner != nil {
+		videoStudio.SetTranslationLLM(runner)
+		videoStudio.SetAnalysisLLM(runner)
+		log.Printf("video studio: translation and analysis with %s", llm.RefuselessModelLabel())
+	}
 	if vision, label := llm.NewVideoVisionRunner(cfg.VideoVisionProvider, cfg.VideoVisionModel); vision != nil {
 		videoStudio.SetVisionLLM(vision)
 		log.Printf("video studio: ranking shorts with vision model %s", label)

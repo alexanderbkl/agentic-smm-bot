@@ -28,8 +28,16 @@ type VideoStudio struct {
 	// vision is an optional cheap multimodal model used to rank short
 	// candidates from frame grids; nil falls back to llm.
 	vision ports.VideoTaskRunner
-	jobs   ports.VideoJobEnqueuer
-	store  *videostore.Store
+	// translation and analysis are optional dedicated video-task models
+	// (refuseless DeepSeek); nil falls back to llm.
+	translation ports.VideoTaskRunner
+	analysis    ports.VideoTaskRunner
+	// accounts and usage charge the per-minute processing price; nil keeps
+	// the studio unbilled (tests, dev).
+	accounts ports.AccountRepository
+	usage    ports.UsageRepository
+	jobs     ports.VideoJobEnqueuer
+	store    *videostore.Store
 	// MaxUploadBytes caps accepted source videos (default 1 GiB).
 	MaxUploadBytes int64
 
@@ -59,6 +67,25 @@ func NewVideoStudio(
 // frame grids. A nil runner keeps using the main LLM.
 func (v *VideoStudio) SetVisionLLM(runner ports.VideoTaskRunner) {
 	v.vision = runner
+}
+
+// SetTranslationLLM routes transcript translation to runner (the cheap
+// refuseless DeepSeek model); nil keeps the main LLM.
+func (v *VideoStudio) SetTranslationLLM(runner ports.VideoTaskRunner) {
+	v.translation = runner
+}
+
+// SetAnalysisLLM routes video title/summary/hook analysis to runner; nil
+// keeps the main LLM.
+func (v *VideoStudio) SetAnalysisLLM(runner ports.VideoTaskRunner) {
+	v.analysis = runner
+}
+
+// SetBilling enables the per-minute Video Studio charge. Without it the
+// studio runs unbilled (tests, local dev).
+func (v *VideoStudio) SetBilling(accounts ports.AccountRepository, usage ports.UsageRepository) {
+	v.accounts = accounts
+	v.usage = usage
 }
 
 // SetJobEnqueuer wires the background queue after the River client has been
@@ -310,6 +337,13 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 	project.Width = info.Width
 	project.Height = info.Height
 
+	// Bill the per-minute price now that the duration is known: doing it
+	// before transcription means an unfunded project fails fast instead of
+	// finishing for free.
+	if err := v.chargeStudio(ctx, project); err != nil {
+		return err
+	}
+
 	v.reportProgress(ctx, project.ID, 25, "Transcribing the audio")
 	// 1. Detect language from a short sample, then transcribe everything.
 	// "auto" is a valid answer: whisper then detects per window during
@@ -472,7 +506,42 @@ func shouldReplaceTitle(title string) bool {
 	return title == "" || title == "Untitled video"
 }
 
+// videoStudioPricePerMinuteUSD is the user-facing price for processing one
+// minute of source video (transcription, translation, analysis, rendering).
+// The refuseless DeepSeek pipeline costs a fraction of a cent per minute, so
+// this is margin, not pass-through — adjust here to reprice the studio.
+const videoStudioPricePerMinuteUSD = 0.01
+
+// chargeStudio deducts the per-minute price for project. A missing account
+// or ledger repository (tests, local dev) leaves the studio unbilled.
+func (v *VideoStudio) chargeStudio(ctx context.Context, project *domain.VideoProject) error {
+	if v.accounts == nil || v.usage == nil || project.DurationSeconds <= 0 {
+		return nil
+	}
+	price := project.DurationSeconds / 60.0 * videoStudioPricePerMinuteUSD
+	if price <= 0 {
+		return nil
+	}
+	if err := requireCredit(ctx, v.accounts, project.UserID, price); err != nil {
+		return err
+	}
+	if err := v.usage.Record(ctx, domain.UsageEvent{
+		UserID:   project.UserID,
+		Kind:     domain.UsageKindVideo,
+		Provider: "videostudio",
+		CostUSD:  price,
+	}); err != nil {
+		return fmt.Errorf("charge video studio: %w", err)
+	}
+	return nil
+}
+
 func friendlyVideoError(err error) string {
+	// The balance check runs before transcription, so this is the common
+	// failure for a user who has spent their credit.
+	if errors.Is(err, domain.ErrInsufficientCredit) {
+		return "Not enough credit for this video. Top up and upload it again."
+	}
 	message := err.Error()
 	if len(message) > 500 {
 		message = message[:500]

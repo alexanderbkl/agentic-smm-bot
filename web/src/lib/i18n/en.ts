@@ -740,6 +740,7 @@ export const en = {
   "videoStudio.subtitle": "Upload a long video and get English, Spanish, Russian and German captions plus ready-to-post vertical shorts, powered by on-device transcription and AI.",
   "videoStudio.uploadTitle": "Upload a video",
   "videoStudio.uploadHint": "MP4, MOV, WEBM or MKV up to 1 GB. Long videos are processed in the background, so you can leave this page.",
+  "videoStudio.priceNote": "$0.01 per minute of source video, charged from your credit when processing starts — a 10-minute video costs about $0.10.",
   "videoStudio.chooseFile": "Choose video",
   "videoStudio.uploading": "Uploading…",
   "videoStudio.dragHint": "Or drag and drop a video file anywhere in this box.",

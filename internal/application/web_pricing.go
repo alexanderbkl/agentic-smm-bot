@@ -50,7 +50,7 @@ type PricingMatrix struct {
 }
 
 var (
-	textModelLabels  = map[string]string{ports.LLMProviderOpenAI: "ChatGPT (GPT-4o)", ports.LLMProviderGemini: "Gemini"}
+	textModelLabels  = map[string]string{ports.LLMProviderOpenAI: "ChatGPT (GPT-4o)", ports.LLMProviderGemini: "Gemini", ports.LLMProviderDeepSeek: "DeepSeek V4.1 Flash (refuseless)"}
 	imageModelLabels = map[string]string{ports.ImageProviderDALLE: "GPT Image (OpenAI)", ports.ImageProviderGemini: "Nano Banana 2 (Gemini)"}
 	videoModelLabels = map[string]string{ports.VideoProviderWan25: "Wan 2.5 (fal.ai)", ports.VideoProviderXAI: "xAI Imagine Video"}
 )

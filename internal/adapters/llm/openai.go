@@ -19,6 +19,12 @@ type OpenAIProvider struct {
 	httpClient *http.Client
 	apiKey     string
 	model      string
+	// baseURL and provider let the same implementation serve any
+	// OpenAI-compatible endpoint (refuseless.com resells DeepSeek behind
+	// one). Empty values mean OpenAI.
+	baseURL  string
+	provider string
+	keyEnv   string
 }
 
 func NewOpenAIProvider() *OpenAIProvider {
@@ -30,12 +36,42 @@ func NewOpenAIProvider() *OpenAIProvider {
 		httpClient: &http.Client{},
 		apiKey:     os.Getenv("OPENAI_API_KEY"),
 		model:      model,
+		baseURL:    openAIURL,
+		provider:   "openai",
+		keyEnv:     "OPENAI_API_KEY",
 	}
+}
+
+// url returns the chat-completions endpoint, defaulting to OpenAI when the
+// field is unset (zero-value providers in tests).
+func (p *OpenAIProvider) url() string {
+	if p.baseURL == "" {
+		return openAIURL
+	}
+	return p.baseURL
+}
+
+// label names the provider in usage events and log lines.
+func (p *OpenAIProvider) label() string {
+	if p.provider == "" {
+		return "openai"
+	}
+	return p.provider
+}
+
+// missingKeyError names the env var this provider needs, so a misconfigured
+// refuseless key is not reported as an OpenAI problem.
+func (p *OpenAIProvider) missingKeyError() error {
+	name := p.keyEnv
+	if name == "" {
+		name = "OPENAI_API_KEY"
+	}
+	return fmt.Errorf("%s is required", name)
 }
 
 func (p *OpenAIProvider) GeneratePostIdeas(ctx context.Context, req ports.PostIdeasRequest) (*ports.PostIdeasResponse, error) {
 	if p.apiKey == "" {
-		return nil, fmt.Errorf("OPENAI_API_KEY is required")
+		return nil, p.missingKeyError()
 	}
 
 	body := map[string]any{
@@ -52,7 +88,7 @@ func (p *OpenAIProvider) GeneratePostIdeas(ctx context.Context, req ports.PostId
 		return nil, fmt.Errorf("marshal openai request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIURL, bytes.NewReader(payload))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url(), bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("build openai request: %w", err)
 	}
@@ -101,7 +137,7 @@ func (p *OpenAIProvider) GeneratePostIdeas(ctx context.Context, req ports.PostId
 
 func (p *OpenAIProvider) ModifyPostIdea(ctx context.Context, systemPrompt, originalText, userInstructions string) (*ports.PostVariation, error) {
 	if p.apiKey == "" {
-		return nil, fmt.Errorf("OPENAI_API_KEY is required")
+		return nil, p.missingKeyError()
 	}
 
 	body := map[string]any{
@@ -118,7 +154,7 @@ func (p *OpenAIProvider) ModifyPostIdea(ctx context.Context, systemPrompt, origi
 		return nil, fmt.Errorf("marshal openai request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIURL, bytes.NewReader(payload))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url(), bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("build openai request: %w", err)
 	}
@@ -171,7 +207,7 @@ const motionPromptModel = "gpt-4o"
 
 func (p *OpenAIProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt string, postContext string, imageURL string) (string, string, error) {
 	if p.apiKey == "" {
-		return "", "", fmt.Errorf("OPENAI_API_KEY is required")
+		return "", "", p.missingKeyError()
 	}
 
 	userContent := []map[string]any{
@@ -198,7 +234,7 @@ func (p *OpenAIProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt s
 		return "", "", fmt.Errorf("marshal openai request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIURL, bytes.NewReader(payload))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url(), bytes.NewReader(payload))
 	if err != nil {
 		return "", "", fmt.Errorf("build openai request: %w", err)
 	}
@@ -238,7 +274,7 @@ func (p *OpenAIProvider) GenerateMotionPrompt(ctx context.Context, imagePrompt s
 
 func (p *OpenAIProvider) ExplainModeration(ctx context.Context, req ports.ModerationExplanationRequest) (string, error) {
 	if p.apiKey == "" {
-		return "", fmt.Errorf("OPENAI_API_KEY is required")
+		return "", p.missingKeyError()
 	}
 
 	body := map[string]any{
@@ -254,7 +290,7 @@ func (p *OpenAIProvider) ExplainModeration(ctx context.Context, req ports.Modera
 		return "", fmt.Errorf("marshal openai moderation explanation request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIURL, bytes.NewReader(payload))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url(), bytes.NewReader(payload))
 	if err != nil {
 		return "", fmt.Errorf("build openai moderation explanation request: %w", err)
 	}

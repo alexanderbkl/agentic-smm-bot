@@ -138,16 +138,16 @@ func newCritique(text string, cost *float64, provider string) (*ports.DraftCriti
 
 func (p *OpenAIProvider) GenerateNewsjackIdeas(ctx context.Context, systemPrompt, trendInput, language string) (*ports.PostIdeasResponse, error) {
 	if p.apiKey == "" {
-		return nil, fmt.Errorf("OPENAI_API_KEY is required")
+		return nil, p.missingKeyError()
 	}
-	return chatNewsjack(ctx, p.httpClient, openAIURL, p.apiKey, p.model, "openai", systemPrompt, trendInput, language)
+	return chatNewsjack(ctx, p.httpClient, p.url(), p.apiKey, p.model, p.label(), systemPrompt, trendInput, language)
 }
 
 func (p *OpenAIProvider) CritiqueDraft(ctx context.Context, clientProfile, draftText string, draftImage []byte, language string) (*ports.DraftCritique, error) {
 	if p.apiKey == "" {
-		return nil, fmt.Errorf("OPENAI_API_KEY is required")
+		return nil, p.missingKeyError()
 	}
-	return chatCritique(ctx, p.httpClient, openAIURL, p.apiKey, p.model, "openai", clientProfile, draftText, draftImage, language)
+	return chatCritique(ctx, p.httpClient, p.url(), p.apiKey, p.model, p.label(), clientProfile, draftText, draftImage, language)
 }
 
 func (p *XAIProvider) GenerateNewsjackIdeas(ctx context.Context, systemPrompt, trendInput, language string) (*ports.PostIdeasResponse, error) {

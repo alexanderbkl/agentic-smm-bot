@@ -67,6 +67,10 @@ const (
 	LLMProviderGemini    = "gemini"
 	LLMProviderAnthropic = "anthropic"
 	LLMProviderXAI       = "xai"
+	// LLMProviderDeepSeek is the refuseless.com-hosted DeepSeek V4.1 Flash
+	// Fast: OpenAI-compatible, roughly 100x cheaper per token than GPT-4o,
+	// and vision-capable.
+	LLMProviderDeepSeek = "deepseek"
 )
 
 type ModerationExplanationRequest struct {

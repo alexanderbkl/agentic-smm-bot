@@ -14,6 +14,7 @@ type textModelRate struct {
 var textModelRates = []textModelRate{
 	{"gpt-4o-mini", 0.15, 0.60},
 	{"gpt-4o", 2.50, 10.00},
+	{"deepseek-v4.1-flash-fast", 0.01, 0.08},
 	{"gemini-3.1-pro", 2.00, 12.00},
 	{"gemini-2.5-flash-lite", 0.10, 0.40},
 	{"gemini-2.5-flash", 0.30, 2.50},

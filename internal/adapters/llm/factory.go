@@ -15,6 +15,8 @@ func NewLLMProvider(provider string) ports.LLMProvider {
 		return NewGeminiProvider()
 	case "xai":
 		return NewXAIProvider()
+	case ports.LLMProviderDeepSeek, "refuseless":
+		return NewRefuselessProvider()
 	default:
 		return NewOpenAIProvider()
 	}
@@ -22,11 +24,26 @@ func NewLLMProvider(provider string) ports.LLMProvider {
 
 // NewLLMProviders instantiates every user-selectable LLM provider, keyed by
 // provider name, so the create-post wizard can route per user choice.
+// refuseless/DeepSeek only appears once a key is configured.
 func NewLLMProviders() map[string]ports.LLMProvider {
-	return map[string]ports.LLMProvider{
+	providers := map[string]ports.LLMProvider{
 		ports.LLMProviderOpenAI: NewLLMProvider(ports.LLMProviderOpenAI),
 		ports.LLMProviderGemini: NewLLMProvider(ports.LLMProviderGemini),
 	}
+	if RefuselessConfigured() {
+		providers[ports.LLMProviderDeepSeek] = NewLLMProvider(ports.LLMProviderDeepSeek)
+	}
+	return providers
+}
+
+// NewRefuselessRunner returns the refuseless DeepSeek provider for the Video
+// Studio (translation and video analysis), or nil when no key is configured
+// so callers keep the main LLM.
+func NewRefuselessRunner() ports.VideoTaskRunner {
+	if !RefuselessConfigured() {
+		return nil
+	}
+	return NewRefuselessProvider()
 }
 
 // Default cheap multimodal models for Video Studio shorts ranking.

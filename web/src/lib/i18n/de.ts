@@ -742,6 +742,7 @@ export const de: Dict = {
   "videoStudio.subtitle": "Lade ein langes Video hoch und erhalte Untertitel auf Englisch, Spanisch, Russisch und Deutsch sowie fertige vertikale Shorts – mit lokaler Transkription und KI.",
   "videoStudio.uploadTitle": "Video hochladen",
   "videoStudio.uploadHint": "MP4, MOV, WEBM oder MKV bis 1 GB. Lange Videos werden im Hintergrund verarbeitet, du kannst diese Seite also verlassen.",
+  "videoStudio.priceNote": "0,01 $ pro Minute Quellvideo, beim Start der Verarbeitung vom Guthaben abgebucht – ein 10-Minuten-Video kostet etwa 0,10 $.",
   "videoStudio.chooseFile": "Video auswählen",
   "videoStudio.uploading": "Wird hochgeladen…",
   "videoStudio.dragHint": "Oder ziehe eine Videodatei irgendwo in dieses Feld.",

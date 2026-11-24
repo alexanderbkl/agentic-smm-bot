@@ -119,6 +119,12 @@ func (f *fakeVideoJobQueue) EnqueueProcessVideoProject(_ context.Context, projec
 
 type noopVideoProcessor struct{ ports.VideoProcessor }
 
+// Probe is called when a project is created (to price it), so the noop must
+// answer instead of panicking on the embedded nil interface.
+func (noopVideoProcessor) Probe(context.Context, string) (*ports.VideoInfo, error) {
+	return &ports.VideoInfo{Duration: 60}, nil
+}
+
 func newVideoStudioHTTPServer(t *testing.T, withStudio bool) (*httptest.Server, *fakeVideoProjectRepo, *fakeVideoJobQueue, string) {
 	t.Helper()
 	if !withStudio {

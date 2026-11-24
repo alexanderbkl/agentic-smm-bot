@@ -151,65 +151,6 @@ func TestBuildCaptionTracksMismatchedLineCountFallsBack(t *testing.T) {
 	}
 }
 
-func TestRankShortsFallbackOrdersByScoreAndCapsFive(t *testing.T) {
-	candidates := []ports.ShortCandidate{
-		{Start: 0, End: 10, Score: 0.2},
-		{Start: 10, End: 20, Score: 0.9},
-		{Start: 20, End: 30, Score: 0.5},
-		{Start: 30, End: 40, Score: 0.8},
-		{Start: 40, End: 50, Score: 0.1},
-		{Start: 50, End: 60, Score: 0.7},
-	}
-	studio := &VideoStudio{llm: &videoStudioLLM{err: errors.New("no llm")}}
-
-	plans := studio.rankShorts(context.Background(), &domain.VideoProject{Title: "Talk"}, candidates)
-	if len(plans) != 5 {
-		t.Fatalf("got %d plans, want 5", len(plans))
-	}
-	wantScores := []float64{0.9, 0.8, 0.7, 0.5, 0.2}
-	for i, want := range wantScores {
-		if plans[i].candidate.Score != want {
-			t.Fatalf("plan %d score = %v, want %v", i, plans[i].candidate.Score, want)
-		}
-	}
-}
-
-func TestRankShortsUsesLLMPicksAndIgnoresInvalidIndices(t *testing.T) {
-	candidates := []ports.ShortCandidate{
-		{Start: 0, End: 10, Score: 0.2, Text: "first"},
-		{Start: 10, End: 20, Score: 0.9, Text: "second"},
-	}
-	llm := &videoStudioLLM{reply: `{"shorts":[{"index":2,"title":"Great clip","hook":"You need to hear this","reason":"Clear payoff"},{"index":1,"title":"Duplicate","hook":"","reason":""},{"index":99,"title":"Nope","hook":"","reason":""}]}`}
-	studio := &VideoStudio{llm: llm}
-
-	plans := studio.rankShorts(context.Background(), &domain.VideoProject{Title: "Talk", Language: "en"}, candidates)
-	if len(plans) != 2 {
-		t.Fatalf("got %d plans, want 2 (out-of-range pick ignored)", len(plans))
-	}
-	if plans[0].candidate.Start != 10 || plans[0].title != "Great clip" || plans[0].hook != "You need to hear this" {
-		t.Fatalf("unexpected first plan: %+v", plans[0])
-	}
-	if plans[1].candidate.Start != 0 {
-		t.Fatalf("second pick should be candidate index 1: %+v", plans[1])
-	}
-}
-
-func TestEvenlySpacedCandidates(t *testing.T) {
-	if got := evenlySpacedCandidates(4, 5); got != nil {
-		t.Fatalf("short videos should produce no candidates, got %+v", got)
-	}
-
-	got := evenlySpacedCandidates(120, 5)
-	if len(got) != 5 {
-		t.Fatalf("got %d candidates, want 5", len(got))
-	}
-	for _, c := range got {
-		if c.Start < 0 || c.End > 120 || c.End <= c.Start {
-			t.Fatalf("candidate out of bounds: %+v", c)
-		}
-	}
-}
-
 func TestClipTextTruncatesRunes(t *testing.T) {
 	if got := clipText("héllo", 10); got != "héllo" {
 		t.Fatalf("clipText changed short input: %q", got)

@@ -154,6 +154,10 @@ func main() {
 		videoProjectStore,
 	)
 	videoStudio.MaxUploadBytes = cfg.VideoMaxUploadMB * 1024 * 1024
+	if vision, label := llm.NewVideoVisionRunner(cfg.VideoVisionProvider, cfg.VideoVisionModel); vision != nil {
+		videoStudio.SetVisionLLM(vision)
+		log.Printf("video studio: ranking shorts with vision model %s", label)
+	}
 
 	videoWorker := &jobs.ProcessVideoWorker{Process: videoStudio.ProcessProject}
 	riverClient, err := jobs.NewClient(sqlDB, publishPostWorker, videoWorker)

@@ -1,16 +1,16 @@
 ---
 title: Video Studio
-description: Upload a long video, get captions in English, Spanish, Russian and German, and cut up to five vertical shorts.
+description: Upload a long video, get captions in English, Spanish, Russian and German, and cut one to five vertical shorts of the length you choose.
 ---
 
-Video Studio turns a long video into publishable assets. Upload an MP4, MOV, WEBM or MKV and the API transcribes it, detects the spoken language, translates the transcript into English, Spanish, Russian and German, and extracts up to five vertical shorts with burned-in captions.
+Video Studio turns a long video into publishable assets. Upload an MP4, MOV, WEBM or MKV and the API transcribes it, detects the spoken language, translates the transcript into English, Spanish, Russian and German, and extracts one to five vertical shorts with burned-in captions and an opening title.
 
 Processing is **asynchronous** and can take a while for long videos, so the upload returns immediately with `status: "queued"`. Poll the project every ~5 s until `status` is `ready` or `failed`.
 
 | Method | Path | Body | Response |
 | --- | --- | --- | --- |
-| POST | `/api/v1/video-projects` | `multipart/form-data` with `file` and optional `client_id` | `202 { project }` |
-| POST | `/api/v1/video-uploads` | `{ "filename", "size_bytes", "client_id"? }` | `201 VideoUpload` |
+| POST | `/api/v1/video-projects?client_id=&shorts_length=&shorts_count=` | `multipart/form-data` with `file` | `202 { project }` |
+| POST | `/api/v1/video-uploads` | `{ "filename", "size_bytes", "client_id"?, "shorts_length"?, "shorts_count"? }` | `201 VideoUpload` |
 | PATCH | `/api/v1/video-uploads/{id}?offset=N` | Raw chunk bytes (≤ `chunk_size_bytes`) | `VideoUpload` |
 | GET | `/api/v1/video-uploads/{id}` | — | `VideoUpload` |
 | POST | `/api/v1/video-uploads/{id}/complete` | — | `202 { project }` |
@@ -24,15 +24,25 @@ Processing is **asynchronous** and can take a while for long videos, so the uplo
 
 Uploads are limited to `VIDEO_MAX_UPLOAD_MB` (1 GB by default). Larger files return `413`. An upload whose body stops arriving for 60 s returns `408`, and a user can have at most two projects queued or processing at once (`429`).
 
+## Shorts options
+
+Choose the length and number of shorts when the upload starts. Both default to automatic, and the project returns them as `shorts_options: { "length", "count" }`.
+
+| Field | Values |
+| --- | --- |
+| `shorts_length` | `auto` (18–60 s per moment), `under_30s` (12–30 s), `30s_1m` (30–60 s), `1m_2m` (62–120 s), `2m_3m` (122–180 s) |
+| `shorts_count` | `0` for automatic (about one per 90 s of source, max 5) or `1`–`5` |
+
+Pick `1m_2m` for TikTok Creator Rewards, which only pays for videos longer than one minute. If the source is too short to fit the requested number of non-overlapping clips, you get fewer. Unknown values return `400`.
+
 ## Upload and poll
 
 For small files, a single multipart request is enough:
 
 ```bash
-PROJECT=$(curl -s -X POST "$BASE/api/v1/video-projects" \
+PROJECT=$(curl -s -X POST "$BASE/api/v1/video-projects?client_id=7&shorts_length=1m_2m&shorts_count=3" \
   -H "Authorization: Bearer $SMM_TOKEN" \
-  -F "file=@episode.mp4" \
-  -F "client_id=7")
+  -F "file=@episode.mp4")
 ID=$(echo "$PROJECT" | jq -r .project.id)
 
 while :; do
@@ -59,7 +69,7 @@ FILE=episode.mp4
 SIZE=$(stat -c %s "$FILE")
 UPLOAD=$(curl -s -X POST "$BASE/api/v1/video-uploads" \
   -H "Authorization: Bearer $SMM_TOKEN" -H "Content-Type: application/json" \
-  -d "{\"filename\":\"$FILE\",\"size_bytes\":$SIZE,\"client_id\":7}")
+  -d "{\"filename\":\"$FILE\",\"size_bytes\":$SIZE,\"client_id\":7,\"shorts_length\":\"30s_1m\"}")
 UPLOAD_ID=$(echo "$UPLOAD" | jq -r .id)
 CHUNK=$(echo "$UPLOAD" | jq -r .chunk_size_bytes)
 
@@ -94,7 +104,7 @@ The full-length video at `assets.subtitled_url` carries all four subtitle tracks
 
 ## Shorts
 
-`shorts` holds up to five vertical clips, ranked from the transcript and refined by the LLM:
+`shorts` holds up to five vertical clips. Candidates come from the transcript and from an audio, motion and scene-cut activity curve, so fights, sports or music videos with little narration still get their most intense moments. A low-cost vision model then looks at a frame grid of each candidate and picks, orders and titles the final shorts.
 
 ```json
 {
@@ -106,13 +116,15 @@ The full-length video at `assets.subtitled_url` carries all four subtitle tracks
   "hook": "Most founders get this wrong on day one.",
   "reason": "Self-contained story with a clear payoff.",
   "score": 0.87,
+  "overlay_title": "The pricing mistake nobody warns you about",
+  "overlay_titles": { "en": "The pricing mistake nobody warns you about", "es": "El error de precios que nadie te cuenta" },
   "video_url": "/api/v1/media/video-projects/12/short?index=0",
   "poster_url": "/api/v1/media/video-projects/12/short-poster?index=0",
   "renders": []
 }
 ```
 
-Shorts are cropped to 9:16 with the source-language captions burned in. To burn another language, request a render:
+Shorts are cropped to 9:16 with the source-language captions burned in. Each one opens with `overlay_title` shown at the top for about 3.5 seconds, in the same style as the captions. Language renders use the matching `overlay_titles` entry. To burn another language, request a render:
 
 ```bash
 curl -s -X POST "$BASE/api/v1/video-projects/$ID/shorts/0/renders" \

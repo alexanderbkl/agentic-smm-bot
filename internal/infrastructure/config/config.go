@@ -57,6 +57,13 @@ type Config struct {
 	AIConsoleTelegramIDs []int64
 	VideoForgeFontsDir   string
 	VideoMaxUploadMB     int64
+	// VideoVisionProvider picks the cheap multimodal model that ranks
+	// shorts from frame grids: "gemini", "openai", "none", or empty for
+	// auto (Gemini when GEMINI_API_KEY is set, else OpenAI, else the main
+	// LLM). VideoVisionModel overrides the provider's default
+	// (gemini-2.5-flash-lite / gpt-4o-mini).
+	VideoVisionProvider string
+	VideoVisionModel    string
 
 	InstagramAPIVersion string
 	LinkedInAPIVersion  string
@@ -177,6 +184,8 @@ func Load() Config {
 		AIConsoleTelegramIDs:    parseInt64List(getenv("AI_CONSOLE_TELEGRAM_IDS", "")),
 		VideoForgeFontsDir:      getenv("VIDEOFORGE_FONTS_DIR", "/usr/share/fonts/truetype/dejavu"),
 		VideoMaxUploadMB:        parseInt64Default(getenv("VIDEO_MAX_UPLOAD_MB", "1024"), 1024),
+		VideoVisionProvider:     getenv("VIDEO_VISION_PROVIDER", ""),
+		VideoVisionModel:        getenv("VIDEO_VISION_MODEL", ""),
 
 		InstagramAPIVersion: getenv("INSTAGRAM_API_VERSION", "v19.0"),
 		LinkedInAPIVersion:  getenv("LINKEDIN_API_VERSION", ""),

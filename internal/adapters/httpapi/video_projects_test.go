@@ -531,3 +531,52 @@ func TestVideoProjectProgressReadsStringMetadata(t *testing.T) {
 		t.Fatalf("progress = %d, want 92", payload.Progress)
 	}
 }
+
+func TestCreateVideoProjectReadsShortsOptionsFromQuery(t *testing.T) {
+	ts, repo, _, token := newVideoStudioHTTPServer(t, true)
+	post := func(query string) *http.Response {
+		t.Helper()
+		body, contentType := multipartVideo(t, "clip.mp4", []byte("bytes"))
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/video-projects?"+query, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", contentType)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		return resp
+	}
+
+	for _, query := range []string{"shorts_count=6", "shorts_count=many", "shorts_length=forever"} {
+		if resp := post(query); resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400", query, resp.StatusCode)
+		}
+	}
+	if len(repo.projects) != 0 {
+		t.Fatalf("invalid options must not create a project: %+v", repo.projects)
+	}
+
+	resp := post("shorts_length=under_30s&shorts_count=4")
+	if resp.StatusCode != http.StatusAccepted {
+		data, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d, want 202: %s", resp.StatusCode, data)
+	}
+	var payload struct {
+		Project struct {
+			ShortsOptions struct {
+				Length string `json:"length"`
+				Count  int    `json:"count"`
+			} `json:"shorts_options"`
+		} `json:"project"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := payload.Project.ShortsOptions; got.Length != "under_30s" || got.Count != 4 {
+		t.Fatalf("shorts_options = %+v", got)
+	}
+}

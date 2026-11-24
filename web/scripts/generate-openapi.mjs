@@ -213,7 +213,9 @@ const schemas = {
       title: str(),
       hook: str("Scroll-stopping opening line"),
       reason: str("Why the model picked this window"),
-      score: num("Local transcript-based score"),
+      score: num("Local score blending speech and audio/motion activity"),
+      overlay_title: str("Title burned into the first ~3.5 s of the short, in the caption style"),
+      overlay_titles: { type: "object", additionalProperties: str(), description: "Overlay title per caption language, used by language renders" },
       video_url: str(),
       poster_url: str(),
       renders: arr(ref("VideoProjectShortRender")),
@@ -223,6 +225,13 @@ const schemas = {
   VideoProjectAnalysis: obj(
     { title: str(), summary: str(), hook: str(), tags: arr(str()), topics: arr(str()), language: str() },
     ["title", "summary", "hook", "tags", "topics", "language"],
+  ),
+  VideoShortsOptions: obj(
+    {
+      length: str("Target length range of every short", { enum: ["auto", "under_30s", "30s_1m", "1m_2m", "2m_3m"] }),
+      count: { type: "integer", minimum: 0, maximum: 5, description: "Number of shorts; 0 means automatic" },
+    },
+    ["length", "count"],
   ),
   VideoProjectAssets: obj({
     poster_url: str(),
@@ -252,11 +261,12 @@ const schemas = {
       segments: arr(ref("VideoProjectSegment"), "Timed segments (detail responses only)"),
       captions: arr(ref("VideoProjectCaption")),
       analysis: ref("VideoProjectAnalysis"),
+      shorts_options: ref("VideoShortsOptions"),
       shorts: arr(ref("VideoProjectShort")),
       assets: ref("VideoProjectAssets"),
       translation_errors: { type: "object", additionalProperties: str(), description: "Caption languages that fell back to the source text" },
     },
-    ["id", "title", "status", "progress", "source_filename", "source_size_bytes", "duration_seconds", "width", "height", "language", "created_at", "updated_at", "captions", "analysis", "shorts", "assets"],
+    ["id", "title", "status", "progress", "source_filename", "source_size_bytes", "duration_seconds", "width", "height", "language", "created_at", "updated_at", "captions", "analysis", "shorts_options", "shorts", "assets"],
   ),
   VideoProjectList: obj({ projects: arr(ref("VideoProject")), total: int() }, ["projects", "total"]),
   VideoProjectCreateResponse: obj({ project: ref("VideoProject") }, ["project"]),
@@ -270,6 +280,8 @@ const schemas = {
       filename: str("Original file name; its extension is kept and the base name becomes the project title"),
       size_bytes: int("Exact file size in bytes, up to `VIDEO_MAX_UPLOAD_MB` (1 GB by default)"),
       client_id: { type: ["integer", "null"], format: "int64", description: "Optional client (brand) to attach the video to" },
+      shorts_length: str("Shorts length range: auto (default, 18-60 s), under_30s (12-30 s), 30s_1m (30-60 s), 1m_2m (62-120 s, TikTok monetization) or 2m_3m (122-180 s)", { enum: ["auto", "under_30s", "30s_1m", "1m_2m", "2m_3m"] }),
+      shorts_count: { type: "integer", minimum: 0, maximum: 5, description: "Number of shorts, 1-5; 0 or omitted means automatic (about one per 90 s, max 5)" },
     },
     ["filename", "size_bytes"],
   ),
@@ -285,8 +297,9 @@ const schemas = {
       updated_at: time("When data was last written"),
       complete: bool("True when received_bytes equals size_bytes"),
       progress: num("received_bytes / size_bytes (0-1)"),
+      shorts_options: ref("VideoShortsOptions"),
     },
-    ["id", "client_id", "filename", "size_bytes", "received_bytes", "chunk_size_bytes", "created_at", "updated_at", "complete", "progress"],
+    ["id", "client_id", "filename", "size_bytes", "received_bytes", "chunk_size_bytes", "created_at", "updated_at", "complete", "progress", "shorts_options"],
   ),
   VideoShortRenderRequest: obj({ language: str(undefined, { enum: ["en", "es", "ru", "de"] }) }, ["language"]),
   GenerateVideoRequest: obj(
@@ -729,7 +742,7 @@ const paths = {
         { name: "offset", in: "query", schema: { type: "integer", minimum: 0 } },
       ],
     }),
-    post: op(T.videoStudio, "createVideoProject", "Upload a long video and start the caption/shorts pipeline", "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default) in a single request. The file part is streamed straight to disk, so memory use does not grow with file size. For large files prefer the resumable `POST /api/v1/video-uploads` flow: a single request can be cut short by a proxy, and an upload that stops sending data for 60 s gets 408. Returns 202 when the upload is stored; processing then runs in a single background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s and read `progress` (0-100) plus `stage` for the current step. At most 2 projects per user may be uploaded/queued/processing at once; further uploads get 429.", {
+    post: op(T.videoStudio, "createVideoProject", "Upload a long video and start the caption/shorts pipeline", "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default) in a single request. The file part is streamed straight to disk, so memory use does not grow with file size. For large files prefer the resumable `POST /api/v1/video-uploads` flow: a single request can be cut short by a proxy, and an upload that stops sending data for 60 s gets 408. Returns 202 when the upload is stored; processing then runs in a single background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and one to five vertical shorts (length and count set by `shorts_length`/`shorts_count`, automatic by default; each opens with a title overlay). Poll `GET /api/v1/video-projects/{id}` every ~5 s and read `progress` (0-100) plus `stage` for the current step. At most 2 projects per user may be uploaded/queued/processing at once; further uploads get 429.", {
       202: ok("Upload accepted", ref("VideoProjectCreateResponse")),
       413: res("PayloadTooLarge"),
       429: res("TooManyRequests"),
@@ -738,12 +751,14 @@ const paths = {
     }, {
       parameters: [
         { name: "client_id", in: "query", schema: { type: "integer", format: "int64" }, description: "Optional client (brand) to attach the video to" },
+        { name: "shorts_length", in: "query", schema: { type: "string", enum: ["auto", "under_30s", "30s_1m", "1m_2m", "2m_3m"], default: "auto" }, description: "Shorts length range; 1m_2m clears TikTok's > 1 min monetization rule" },
+        { name: "shorts_count", in: "query", schema: { type: "integer", minimum: 0, maximum: 5, default: 0 }, description: "Number of shorts; 0 means automatic" },
       ],
       requestBody: { required: true, content: { "multipart/form-data": { schema: ref("VideoProjectUploadMultipart") } } },
     }),
   },
   "/api/v1/video-uploads": {
-    post: op(T.videoStudio, "startVideoUpload", "Start a resumable (chunked) video upload", "Recommended for anything larger than a few MB, and what the web app uses: a single large request can be cut short by proxies (the web app's `/api/v1` proxy forwards at most 10 MB of a body). The size limit, client ownership and the 2-projects-per-user processing limit are all checked here, before any video data is sent. Send the bytes with `PATCH /api/v1/video-uploads/{id}`, then call `/complete`. A user keeps at most 3 unfinished uploads (starting another discards the oldest), and uploads that receive no data for 24 hours are deleted.", {
+    post: op(T.videoStudio, "startVideoUpload", "Start a resumable (chunked) video upload", "Recommended for anything larger than a few MB, and what the web app uses: a single large request can be cut short by proxies (the web app's `/api/v1` proxy forwards at most 10 MB of a body). The size limit, client ownership, shorts options and the 2-projects-per-user processing limit are all checked here, before any video data is sent. Send the bytes with `PATCH /api/v1/video-uploads/{id}`, then call `/complete`. A user keeps at most 3 unfinished uploads (starting another discards the oldest), and uploads that receive no data for 24 hours are deleted.", {
       201: ok("Upload started", ref("VideoUpload")),
       413: res("PayloadTooLarge"),
       429: res("TooManyRequests"),

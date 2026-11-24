@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
@@ -110,6 +111,21 @@ func (c *Client) AnswerCallbackQuery(callbackID string, text string) error {
 	callback := tgbotapi.NewCallback(callbackID, text)
 	if _, err := c.bot.Request(callback); err != nil {
 		return fmt.Errorf("answer telegram callback query: %w", err)
+	}
+	return nil
+}
+
+// EditMessageWithInlineKeyboard replaces the text and inline keyboard of a
+// message. Telegram's "message is not modified" (same text and keyboard) is
+// not an error for callers.
+func (c *Client) EditMessageWithInlineKeyboard(chatID int64, messageID int, text string, rows [][]ports.InlineButton) error {
+	edit := tgbotapi.NewEditMessageTextAndMarkup(chatID, messageID,
+		textlimit.TruncateUTF16(text, textlimit.TelegramMessage), inlineKeyboard(rows))
+	if _, err := c.bot.Request(edit); err != nil {
+		if strings.Contains(err.Error(), "message is not modified") {
+			return nil
+		}
+		return fmt.Errorf("edit telegram message: %w", err)
 	}
 	return nil
 }

@@ -143,7 +143,8 @@ type BotUseCase struct {
 	// routed to the agent instead of the normal handlers.
 	aiActive sync.Map
 	// videoUploadAwaiting marks chats where the next video/document upload
-	// belongs to the Video Studio.
+	// belongs to the Video Studio; the value is the chosen
+	// domain.VideoShortsOptions.
 	videoUploadAwaiting sync.Map
 	// videoWatchers deduplicates the background status polls started for an
 	// uploaded project (keyed by project ID).

@@ -314,3 +314,46 @@ func TestCreateVideoProjectRejectsOversizedContentLength(t *testing.T) {
 		t.Fatal("an oversized upload must not create a project")
 	}
 }
+
+func TestVideoUploadCarriesShortsOptions(t *testing.T) {
+	ts, repo, _, token := newVideoStudioHTTPServer(t, true)
+
+	resp := doAuthed(t, http.MethodPost, ts.URL+"/api/v1/video-uploads", token,
+		strings.NewReader(`{"filename":"fight.mp4","size_bytes":5,"shorts_length":"10m"}`))
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown shorts_length status = %d, want 400", resp.StatusCode)
+	}
+
+	resp = doAuthed(t, http.MethodPost, ts.URL+"/api/v1/video-uploads", token,
+		strings.NewReader(`{"filename":"fight.mp4","size_bytes":5,"shorts_length":"1m_2m","shorts_count":2}`))
+	if resp.StatusCode != http.StatusCreated {
+		data, _ := io.ReadAll(resp.Body)
+		t.Fatalf("start status = %d, want 201: %s", resp.StatusCode, data)
+	}
+	var upload struct {
+		ID            string `json:"id"`
+		ShortsOptions struct {
+			Length string `json:"length"`
+			Count  int    `json:"count"`
+		} `json:"shorts_options"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&upload); err != nil {
+		t.Fatal(err)
+	}
+	if upload.ShortsOptions.Length != "1m_2m" || upload.ShortsOptions.Count != 2 {
+		t.Fatalf("upload shorts_options = %+v", upload.ShortsOptions)
+	}
+	if resp := sendVideoChunk(t, ts, token, upload.ID, 0, []byte("12345")); resp.StatusCode != http.StatusOK {
+		t.Fatalf("chunk status = %d", resp.StatusCode)
+	}
+	resp = doAuthed(t, http.MethodPost, ts.URL+"/api/v1/video-uploads/"+upload.ID+"/complete", token, nil)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("complete status = %d, want 202", resp.StatusCode)
+	}
+	want := domain.VideoShortsOptions{Length: domain.ShortsLength1mTo2m, Count: 2}
+	for _, project := range repo.projects {
+		if project.ShortsOptions != want {
+			t.Fatalf("project shorts options = %+v, want %+v", project.ShortsOptions, want)
+		}
+	}
+}

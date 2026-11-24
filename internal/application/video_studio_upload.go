@@ -53,6 +53,7 @@ type VideoUpload struct {
 	SizeBytes     int64
 	ReceivedBytes int64
 	ChunkBytes    int64
+	ShortsOptions domain.VideoShortsOptions
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -65,6 +66,7 @@ func toVideoUpload(u *videostore.Upload) *VideoUpload {
 		SizeBytes:     u.SizeBytes,
 		ReceivedBytes: u.ReceivedBytes,
 		ChunkBytes:    VideoUploadChunkBytes,
+		ShortsOptions: domain.VideoShortsOptions{Length: u.ShortsLength, Count: u.ShortsCount}.Normalized(),
 		CreatedAt:     u.CreatedAt,
 		UpdatedAt:     u.UpdatedAt,
 	}
@@ -99,9 +101,13 @@ func (l *uploadLocks) release(id string) {
 
 // StartUpload validates an upload up front (size, client, processing slot)
 // so a doomed 1 GB transfer fails before the first byte is sent.
-func (v *VideoStudio) StartUpload(ctx context.Context, userID int64, clientID *int64, filename string, size int64) (*VideoUpload, error) {
+func (v *VideoStudio) StartUpload(ctx context.Context, userID int64, clientID *int64, filename string, size int64, opts domain.VideoShortsOptions) (*VideoUpload, error) {
 	if size <= 0 {
 		return nil, fmt.Errorf("%w: size_bytes must be positive", ErrInvalidInput)
+	}
+	opts, err := validShortsOptions(opts)
+	if err != nil {
+		return nil, err
 	}
 	if size > v.maxUploadBytes() {
 		return nil, ErrVideoTooLarge
@@ -119,7 +125,10 @@ func (v *VideoStudio) StartUpload(ctx context.Context, userID int64, clientID *i
 
 	v.evictPendingUploads(userID, MaxPendingVideoUploadsPerUser-1)
 
-	upload := &videostore.Upload{UserID: userID, ClientID: clientID, Filename: filename, SizeBytes: size}
+	upload := &videostore.Upload{
+		UserID: userID, ClientID: clientID, Filename: filename, SizeBytes: size,
+		ShortsLength: opts.Length, ShortsCount: opts.Count,
+	}
 	if err := v.store.CreateUpload(upload); err != nil {
 		return nil, err
 	}
@@ -229,7 +238,8 @@ func (v *VideoStudio) CompleteUpload(ctx context.Context, userID int64, uploadID
 	if err != nil {
 		return nil, err
 	}
-	return v.createProjectFromSource(ctx, userID, u.ClientID, u.Filename, dir, sourcePath, u.SizeBytes)
+	opts := domain.VideoShortsOptions{Length: u.ShortsLength, Count: u.ShortsCount}.Normalized()
+	return v.createProjectFromSource(ctx, userID, u.ClientID, u.Filename, opts, dir, sourcePath, u.SizeBytes)
 }
 
 // CancelUpload discards an upload and its partial data.

@@ -27,6 +27,13 @@ Routing source of truth: [`cmd/bot/main.go`](./cmd/bot/main.go) (command/message
 
 ## Latest flow updates
 
+- **🎬 Video Studio shorts settings:** the upload prompt (`vs:upload`) now carries an inline
+  keyboard to pick the shorts **length** (`vs:len:<preset>` — Auto, < 30 s, 30 s–1 min, 1–2 min,
+  2–3 min; 1–2 min is the TikTok Creator Rewards range) and **number** (`vs:cnt:<n>` — Auto or 1–5).
+  Taps redraw the message in place and are stored with the project. Shorts are now chosen from
+  audio/motion/scene-cut activity as well as speech, so fights or music videos without narration get
+  their most intense moments; a cheap vision model ranks frame grids of the candidates. Every short
+  opens with a ~3.5 s title overlay in the caption style.
 - Added **🎬 Video Studio** (`/video`, `menu.video_studio`, `vs:*`): upload a video and the bot
   transcribes it, generates English/Spanish/Russian/German captions and delivers up to five vertical
   shorts. Telegram caps bot downloads at ~20 MB, so larger uploads are redirected to the web studio.
@@ -359,9 +366,12 @@ delivers the results. The actual pipeline (ffmpeg + whisper.cpp + LLM) runs in `
 
 1. **🎬 Video Studio** (`/video` or `menu.video_studio`) opens an inline menu with **📤 Upload a video**,
    **📂 My videos** and a **🌐 Open web studio** URL (when `WEB_UI_BASE_URL` is set).
-2. **Upload** (`vs:upload`) marks the chat as awaiting a video. The next video message or video
-   document creates a `video_projects` row; files over 20 MB (Telegram's bot download cap) are refused
-   with a web-studio link. Accepted uploads reply "🎬 Got …" and start a background watcher.
+2. **Upload** (`vs:upload`) marks the chat as awaiting a video and shows the shorts settings keyboard:
+   length (`vs:len:auto|under_30s|30s_1m|1m_2m|2m_3m`) and number of shorts (`vs:cnt:0..5`, 0 = Auto).
+   Both default to Auto; each tap edits the settings message in place and re-arms the upload. The
+   next video message or video document creates a `video_projects` row with those options; files over
+   20 MB (Telegram's bot download cap) are refused with a web-studio link. Accepted uploads reply
+   "🎬 Got …" and start a background watcher.
 3. The watcher polls `GET /api/v1/video-projects/{id}` every 20 s for up to 90 min. On `ready` it sends
    the vertical shorts as videos (falling back to a web-studio link above 48 MB) and one SRT document
    per language; on `failed` it forwards the error.
@@ -422,9 +432,11 @@ Routed through `BotUseCase.HandleCallbackQuery`, using the callback data format 
 | `bulk_skip` | client ID | `bulkSkip` → `startBulkMonth` | Starts the One-Click Month job without a theme. Sending a text theme instead starts it with that theme. Replies immediately with "⏳ Planning your month in the background…"; when done, sends a summary of created/scheduled posts with **📄 View Posts** / **⬅️ Back** buttons. |
 | `client_img_gen_standalone` | client ID | `startStandaloneImageWizard` | Starts the "Generate Image" (detached, from-scratch) wizard: prompts for a text prompt, calls the default `ImageProvider.GenerateImage` in the background (see "Non-blocking media generation" above), and saves the result to `generated_images` with `post_draft_id = NULL` and status `saved`; replies with **📎 Attach to New Draft** (reusing `img_keep`), **🚫 Discard**, and **🎬 Generate Video** buttons. |
 | `vs:menu` | — | `HandleVideoStudioButton` | Re-opens the Video Studio menu. |
-| `vs:upload` | — | `beginVideoStudioUpload` | Asks for a video upload (video message or file attachment, ≤ 20 MB) and marks the chat as pending. |
+| `vs:upload` | — | `beginVideoStudioUpload` | Asks for a video upload (video message or file attachment, ≤ 20 MB), marks the chat as pending and shows the shorts length/count keyboard (Auto by default). |
+| `vs:len` | `auto`, `under_30s`, `30s_1m`, `1m_2m`, `2m_3m` | `updateVideoStudioUploadOptions` | Picks the shorts length range and redraws the settings message in place (unknown presets are ignored). |
+| `vs:cnt` | `0`–`5` (`0` = Auto) | `updateVideoStudioUploadOptions` | Picks how many shorts to cut and redraws the settings message in place. |
 | `vs:list` | — | `sendVideoStudioProjects` | Lists the user's 10 newest video projects with status and a **📤 Upload** button. |
-| `vs:view` | project ID | `sendVideoStudioProject` | Shows one project (status, duration, detected language, caption/short counts, AI summary) with Captions, Shorts, Refresh, Delete and web-studio buttons. |
+| `vs:view` | project ID | `sendVideoStudioProject` | Shows one project (status, duration, detected language, caption/short counts, shorts settings, AI summary) with Captions, Shorts, Refresh, Delete and web-studio buttons. |
 | `vs:captions` | project ID | `sendVideoStudioCaptions` | Sends one SRT file per language plus a link to VTT/full-video downloads. |
 | `vs:shorts` | project ID | `sendVideoStudioShorts` | Sends each vertical short as a video message; clips over 48 MB fall back to a web-studio link. |
 | `vs:delete` | project ID | `confirmVideoStudioDelete` | Shows a delete confirmation. |

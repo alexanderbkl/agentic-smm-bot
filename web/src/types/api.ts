@@ -418,9 +418,21 @@ export type VideoProjectShort = {
   hook: string;
   reason: string;
   score: number;
+  /** Title burned into the first seconds of the short. */
+  overlay_title?: string;
+  /** Overlay title per caption language, used by language renders. */
+  overlay_titles?: Record<string, string>;
   video_url?: string;
   poster_url?: string;
   renders: VideoProjectShortRender[];
+};
+
+export type VideoShortsLength = "auto" | "under_30s" | "30s_1m" | "1m_2m" | "2m_3m";
+
+/** Shorts length range and count; count 0 means automatic. */
+export type VideoShortsOptions = {
+  length: VideoShortsLength;
+  count: number;
 };
 
 export type VideoProjectAnalysis = {
@@ -462,6 +474,8 @@ export type VideoProject = {
   segments?: VideoProjectSegment[];
   captions: VideoProjectCaption[];
   analysis: VideoProjectAnalysis;
+  /** Missing on responses from an older backend. */
+  shorts_options?: VideoShortsOptions;
   shorts: VideoProjectShort[];
   assets: VideoProjectAssets;
   translation_errors?: Record<string, string>;
@@ -487,6 +501,7 @@ export type VideoUpload = {
   updated_at: string;
   complete: boolean;
   progress: number;
+  shorts_options?: VideoShortsOptions;
 };
 
 export type AIMessage = {

@@ -1,5 +1,5 @@
 import { apiFetch, apiUpload, ApiError } from "@/lib/api";
-import type { VideoProject, VideoProjectCreateResponse, VideoUpload } from "@/types/api";
+import type { VideoProject, VideoProjectCreateResponse, VideoShortsOptions, VideoUpload } from "@/types/api";
 
 // The server reports chunk_size_bytes; this only covers an older backend.
 const FALLBACK_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -21,6 +21,8 @@ const backoffMs = (attempt: number) => Math.min(15_000, 1000 * 2 ** (attempt - 1
 
 export type ChunkedUploadOptions = {
   clientId?: number | null;
+  /** Shorts length range and count; omitted means automatic. */
+  shorts?: VideoShortsOptions;
   onProgress?: (sent: number, total: number) => void;
 };
 
@@ -35,10 +37,16 @@ export type ChunkedUploadOptions = {
  * Returns the new project, or null when the upload completed but the
  * response to /complete was lost (the caller should reload the list).
  */
-export async function uploadVideoInChunks(file: File, { clientId, onProgress }: ChunkedUploadOptions = {}): Promise<VideoProject | null> {
+export async function uploadVideoInChunks(file: File, { clientId, shorts, onProgress }: ChunkedUploadOptions = {}): Promise<VideoProject | null> {
   const upload = await apiFetch<VideoUpload>("/video-uploads", {
     method: "POST",
-    body: JSON.stringify({ filename: file.name, size_bytes: file.size, client_id: clientId ?? null }),
+    body: JSON.stringify({
+      filename: file.name,
+      size_bytes: file.size,
+      client_id: clientId ?? null,
+      shorts_length: shorts?.length ?? "auto",
+      shorts_count: shorts?.count ?? 0,
+    }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const chunkSize = upload.chunk_size_bytes > 0 ? upload.chunk_size_bytes : FALLBACK_CHUNK_BYTES;

@@ -19,6 +19,7 @@ import (
 
 type fakeTelegramSender struct {
 	messages  []string
+	edits     []string
 	deleted   []int
 	photos    int
 	videos    int
@@ -64,6 +65,12 @@ func (f *fakeTelegramSender) SendDocumentWithInlineKeyboard(chatID int64, docume
 func (f *fakeTelegramSender) SendVideoWithInlineKeyboard(chatID int64, video []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	f.videos++
 	f.messages = append(f.messages, caption)
+	f.rowsHistory = append(f.rowsHistory, rows)
+	return nil
+}
+
+func (f *fakeTelegramSender) EditMessageWithInlineKeyboard(chatID int64, messageID int, text string, rows [][]ports.InlineButton) error {
+	f.edits = append(f.edits, text)
 	f.rowsHistory = append(f.rowsHistory, rows)
 	return nil
 }

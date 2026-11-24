@@ -14,6 +14,7 @@ no credits, no cloud. It covers the *editing* half of what Higgsfield does:
   fx           look presets (cinematic, punch, warm, vhs, grain, zoom)
   assemble     join clips with transitions + music bed
   shorts       end-to-end: long video -> N captioned vertical shorts
+  activity     per-second motion / loudness / shot cuts (finds moments without speech)
 
 Examples
   vf probe talk.mp4
@@ -496,6 +497,118 @@ def ts_ass(sec: float) -> str:
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
+# ---------------------------------------------------------------- title overlay
+TITLE_SECONDS = 3.5
+
+
+def wrap_title(text: str, max_line: int) -> list[str]:
+    """Greedy word wrap; long words stay on their own line."""
+    lines, cur = [], ""
+    for w in text.split():
+        cand = (cur + " " + w).strip()
+        if cur and len(cand) > max_line:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = cand
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def ass_header(width: int, height: int, style_lines: list[str]) -> str:
+    return (
+        "[Script Info]\n"
+        "ScriptType: v4.00+\n"
+        f"PlayResX: {width}\nPlayResY: {height}\n"
+        "WrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,"
+        " BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle,"
+        " BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        + "\n".join(style_lines) + "\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+
+
+def build_title(title: str, width: int, height: int, style: str = "karaoke",
+                upper: bool = False, seconds: float = TITLE_SECONDS,
+                clip_dur: float | None = None, font: str | None = None) -> tuple[str, str] | None:
+    """Return the (style line, dialogue line) of a summary title.
+
+    The title uses the caption look (same font, outline or box) but sits at
+    the top of the frame - in the blurred band of a reframed 16:9 source -
+    so it never collides with the spoken captions at the bottom. It is shown
+    for the first seconds only, capped to 45% of short clips.
+    """
+    text = " ".join((title or "").split())
+    if not text:
+        return None
+    if upper:
+        text = text.upper()
+    if font is None:
+        font = FONT_CYR if CYR.search(text) else FONT
+    cyr = font == FONT_CYR
+    vertical = height > width
+    if vertical:
+        fs = int(height * (0.044 if cyr else 0.052))
+        margin_v = int(height * 0.13)
+        max_line = 18 if cyr else 20
+    else:
+        fs = int(height * (0.052 if cyr else 0.058))
+        margin_v = int(height * 0.07)
+        max_line = 36 if cyr else 32
+    margin_h = int(width * 0.08)
+    lines = wrap_title(text, max_line)
+    if len(lines) > 3:
+        # Too long for three lines at this size: widen the lines and shrink
+        # the font so the whole title still fits in three.
+        wider = math.ceil(len(text) / 3) + 4
+        fs = int(fs * max_line / wider)
+        max_line = wider
+        lines = wrap_title(text, max_line)
+    longest = max(lines, key=len)
+    est = sum(0.60 if c.islower() else 0.70 for c in longest if c != " ") * fs \
+        + longest.count(" ") * fs * 0.28
+    usable = width - 2 * margin_h
+    if est > usable:
+        fs = max(12, int(fs * usable / est))
+    outline = max(4, int(fs * 0.065))
+    if style == "boxed":
+        style_line = (f"Style: Title,{font},{fs},{WHITE},{WHITE},&H00000000,&H99000000,"
+                      f"-1,0,0,0,100,100,0,0,3,{outline + 6},0,8,{margin_h},{margin_h},{margin_v},1")
+    elif style == "minimal":
+        style_line = (f"Style: Title,{font},{int(fs*0.85)},{WHITE},{WHITE},&H00000000,&H80000000,"
+                      f"0,0,0,0,100,100,0,0,1,3,1,8,{margin_h},{margin_h},{margin_v},1")
+    else:  # karaoke
+        style_line = (f"Style: Title,{font},{fs},{WHITE},{WHITE},&H00000000,&HA0000000,"
+                      f"-1,0,0,0,100,100,0,0,1,{outline},2,8,{margin_h},{margin_h},{margin_v},1")
+    end = max(0.5, seconds)
+    if clip_dur:
+        end = max(min(1.2, clip_dur), min(end, clip_dur * 0.45))
+    body = "\\N".join(ass_escape(line) for line in lines)
+    anim = "{\\fad(220,320)\\fscx92\\fscy92\\t(0,220,\\fscx100\\fscy100)}"
+    dialogue = f"Dialogue: 1,{ts_ass(0)},{ts_ass(end)},Title,,0,0,0,,{anim}{body}"
+    return style_line, dialogue
+
+
+def add_title(ass: str | None, title: str, width: int, height: int, **kw) -> str | None:
+    """Add a title overlay to an ASS script (or start one when ass is None)."""
+    built = build_title(title, width, height, **kw)
+    if built is None:
+        return ass
+    style_line, dialogue = built
+    if ass is None:
+        return ass_header(width, height, [style_line]) + dialogue + "\n"
+    marker = "\n\n[Events]"
+    idx = ass.find(marker)
+    if idx < 0:
+        return ass
+    ass = ass[:idx] + "\n" + style_line + ass[idx:]
+    return ass.rstrip("\n") + "\n" + dialogue + "\n"
+
+
 # ---------------------------------------------------------------- video ops
 def vf_chain(info: dict, vertical: bool, fx: str | None, with_captions: Path | None,
              zoom: bool) -> str:
@@ -677,6 +790,10 @@ def sentences_from_words(words: list[dict], max_len: float = 18.0) -> list[dict]
 
 def score_window(segs: list[dict], a: float, b: float) -> float:
     inside = [s for s in segs if s["start"] >= a and s["end"] <= b]
+    return score_inside(segs, inside, a, b)
+
+
+def score_inside(segs: list[dict], inside: list[dict], a: float, b: float) -> float:
     if not inside:
         return 0.0
     speech = sum(s["end"] - s["start"] for s in inside)
@@ -764,26 +881,32 @@ def cmd_scenes(a):
 
 def cmd_clip(a):
     captions_path = None
+    ass = None
+    if a.captions or a.title:
+        info = media_info(a.input)
+        t0 = parse_time(a.start)
+        t1 = parse_time(a.end) if a.end else info["duration"]
+        W, H = (1080, 1920) if a.vertical else (info["width"], info["height"])
     if a.captions:
-        work = Path(tempfile.mkdtemp(prefix="vf-cap-"))
         if a.asr:
             tr = json.loads(Path(a.asr).read_text())
             words = tr["words"]
         else:
             words = transcribe(a.input, model=resolve_model(a.model or model_for(a.lang)), lang=a.lang)["words"]
-        t0 = parse_time(a.start)
-        t1 = parse_time(a.end) if a.end else media_info(a.input)["duration"]
-        info = media_info(a.input)
-        W, H = (1080, 1920) if a.vertical else (info["width"], info["height"])
         ass = build_ass(local_words(words, t0, t1), W, H, style=a.style,
                         upper=a.upper, max_words=a.words_per_cap, font=a.font)
-        captions_path = work / "caps.ass"
+    if a.title:
+        ass = add_title(ass, a.title, W, H, style=a.style, upper=a.upper,
+                        seconds=a.title_seconds, clip_dur=t1 - t0)
+    if ass:
+        captions_path = Path(tempfile.mkdtemp(prefix="vf-cap-")) / "caps.ass"
         captions_path.write_text(ass, encoding="utf-8")
     end = parse_time(a.end) if a.end else None
     res = do_clip(a.input, parse_time(a.start), end, a.output,
                   vertical=a.vertical, fx=a.fx, captions=captions_path,
                   zoom=a.zoom, crf=a.crf)
-    res["captions"] = bool(captions_path)
+    res["captions"] = bool(a.captions)
+    res["title"] = bool(a.title)
     print(json.dumps(res, indent=2))
 
 
@@ -906,7 +1029,6 @@ def plan_candidates(segs: list[dict], n: int, lo: float, hi: float) -> list[dict
     """Return up to n non-overlapping scored windows, best first."""
     if not segs:
         return []
-    total = max(s["end"] for s in segs)
     cands = []
     for i in range(len(segs)):
         for j in range(i, len(segs)):
@@ -916,14 +1038,14 @@ def plan_candidates(segs: list[dict], n: int, lo: float, hi: float) -> list[dict
                 continue
             if d > hi:
                 break
-            text = " ".join(s["text"] for s in segs[i:j + 1])
-            cands.append((score_window(segs, a, b), a, b, text))
+            cands.append((score_inside(segs, segs[i:j + 1], a, b), a, b, i, j))
     cands.sort(key=lambda x: -x[0])
     chosen: list[dict] = []
-    for score, a, b, text in cands:
+    for score, a, b, i, j in cands:
         if len(chosen) >= n:
             break
         if all(b < c["start"] - 0.4 or a > c["end"] + 0.4 for c in chosen):
+            text = " ".join(s["text"] for s in segs[i:j + 1])
             chosen.append({"start": round(a, 2), "end": round(b, 2),
                            "score": round(score, 3), "text": text})
     return chosen
@@ -944,6 +1066,93 @@ def cmd_plan_shorts(a):
     print(json.dumps({"candidates": picks}, indent=2))
 
 
+ACTIVITY_FPS = 4.0
+CUT_SCORE = 0.30
+SILENCE_DB = -90.0
+
+
+def parse_metadata_print(path: Path, key: str) -> list[tuple[float, float]]:
+    """Parse the (pts_time, value) pairs written by metadata=print:file=."""
+    out: list[tuple[float, float]] = []
+    if not path.exists():
+        return out
+    t = None
+    for line in path.read_text(errors="replace").splitlines():
+        m = re.search(r"pts_time:([-0-9.eE+]+)", line)
+        if m:
+            t = float(m.group(1))
+            continue
+        if t is not None and line.startswith(key + "="):
+            raw = line.split("=", 1)[1].strip()
+            try:
+                v = float(raw)
+            except ValueError:
+                v = float("-inf") if "inf" in raw else 0.0
+            out.append((t, v))
+    return out
+
+
+def bin_series(samples: list[tuple[float, float]], n: int, step: float,
+               fill: float, reduce=max) -> list[float]:
+    buckets: list[list[float]] = [[] for _ in range(n)]
+    for t, v in samples:
+        i = int(t / step)
+        if 0 <= i < n:
+            buckets[i].append(v)
+    return [reduce(b) if b else fill for b in buckets]
+
+
+def activity_profile(src: str, step: float = 1.0) -> dict:
+    """Per-step motion (mean abs frame difference), loudness and shot cuts.
+
+    One decode pass at a few frames per second on a tiny grayscale copy
+    keeps this cheap next to the whisper transcription.
+    """
+    info = media_info(src)
+    dur = max(step, info["duration"])
+    n = max(1, int(math.ceil(dur / step)))
+    tmp = Path(tempfile.mkdtemp(prefix="vf-act-"))
+    motion_file, scene_file, audio_file = tmp / "motion.txt", tmp / "scene.txt", tmp / "audio.txt"
+    args = ["-nostdin", "-i", src, "-sn", "-dn"]
+    if info["width"] > 0:
+        args += ["-vf",
+                 f"fps={ACTIVITY_FPS},scale=160:-2,format=gray,"
+                 f"select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file={scene_file},"
+                 f"tblend=all_mode=difference,signalstats,"
+                 f"metadata=print:key=lavfi.signalstats.YAVG:file={motion_file}"]
+    else:
+        args += ["-vn"]
+    if info["has_audio"]:
+        samples = max(1, int(16000 * step))
+        args += ["-af",
+                 f"aresample=16000,aformat=channel_layouts=mono,"
+                 f"asetnsamples=n={samples}:p=0,astats=metadata=1:reset=1,"
+                 f"ametadata=print:key=lavfi.astats.Overall.RMS_level:file={audio_file}"]
+    else:
+        args += ["-an"]
+    try:
+        ff(*args, "-f", "null", "-")
+        motion = bin_series(parse_metadata_print(motion_file, "lavfi.signalstats.YAVG"),
+                            n, step, 0.0, reduce=lambda b: sum(b) / len(b))
+        audio = bin_series(parse_metadata_print(audio_file, "lavfi.astats.Overall.RMS_level"),
+                           n, step, SILENCE_DB)
+        audio = [max(SILENCE_DB, v) if v == v else SILENCE_DB for v in audio]
+        cuts = []
+        for t, score in parse_metadata_print(scene_file, "lavfi.scene_score"):
+            if score >= CUT_SCORE and t > 0.3 and (not cuts or t - cuts[-1] > 0.5):
+                cuts.append(round(t, 2))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return {"step": step, "duration": round(dur, 3),
+            "motion": [round(v, 3) for v in motion],
+            "audio": [round(v, 2) for v in audio],
+            "cuts": cuts}
+
+
+def cmd_activity(a):
+    print(json.dumps(activity_profile(a.input, a.step)))
+
+
 def cmd_poster(a):
     info = media_info(a.input)
     at = min(max(0.0, info["duration"] * a.at), max(0.0, info["duration"] - 0.1))
@@ -956,12 +1165,16 @@ def cmd_poster(a):
 def cmd_contact_sheet(a):
     info = media_info(a.input)
     dur = max(1.0, info["duration"])
-    cols = 3
+    t0, t1 = 0.0, dur
+    if a.end is not None and a.end > a.start:
+        t0 = min(max(0.0, a.start), dur)
+        t1 = min(max(t0 + 0.1, a.end), dur)
+    cols = max(1, min(a.cols, a.frames))
     rows = max(1, math.ceil(a.frames / cols))
     cell_h = int(a.cell * 9 / 16)
     tmp = Path(tempfile.mkdtemp(prefix="vf-sheet-"))
     for i in range(a.frames):
-        at = dur * (i + 0.5) / a.frames
+        at = t0 + (t1 - t0) * (i + 0.5) / a.frames
         ff("-ss", f"{at:.3f}", "-i", a.input, "-frames:v", "1",
            "-vf", f"scale={a.cell}:{cell_h}:force_original_aspect_ratio=decrease,"
                   f"pad={a.cell}:{cell_h}:(ow-iw)/2:(oh-ih)/2:color=black",
@@ -1110,6 +1323,9 @@ def cmd_burn_srt(a):
         segs.append({"start": max(0.0, start - t0), "end": min(t1 - t0, end - t0),
                      "text": " ".join(line.strip() for line in m.group(4).splitlines())})
     ass = build_ass_segments(segs, W, H, style=a.style, font=a.font)
+    if a.title:
+        ass = add_title(ass, a.title, W, H, style=a.style,
+                        seconds=a.title_seconds, clip_dur=t1 - t0)
     tmp = Path(tempfile.mkdtemp(prefix="vf-srt-")) / "caps.ass"
     tmp.write_text(ass, encoding="utf-8")
     chain = vf_chain(info, a.vertical, None, tmp, False)
@@ -1162,6 +1378,8 @@ def main():
     p.add_argument("--upper", action="store_true"); p.add_argument("--words-per-cap", type=int, default=3)
     p.add_argument("--font", help="caption font (default: auto - Anton, or DejaVu Sans for Cyrillic)")
     p.add_argument("--asr"); p.add_argument("--model", default=None); p.add_argument("--lang", default="en")
+    p.add_argument("--title", help="summary title shown in the caption style at the start")
+    p.add_argument("--title-seconds", type=float, default=TITLE_SECONDS)
     p.add_argument("--crf", type=int, default=18); p.set_defaults(fn=cmd_clip)
 
     p = sub.add_parser("captions")
@@ -1224,7 +1442,13 @@ def main():
     p = sub.add_parser("contact-sheet")
     p.add_argument("input"); p.add_argument("-o", "--output", required=True)
     p.add_argument("--frames", type=int, default=9); p.add_argument("--cell", type=int, default=480)
+    p.add_argument("--cols", type=int, default=3)
+    p.add_argument("--start", type=float, default=0.0); p.add_argument("--end", type=float)
     p.set_defaults(fn=cmd_contact_sheet)
+
+    p = sub.add_parser("activity")
+    p.add_argument("input"); p.add_argument("--step", type=float, default=1.0)
+    p.set_defaults(fn=cmd_activity)
 
     p = sub.add_parser("mux-subs")
     p.add_argument("input"); p.add_argument("-o", "--output", required=True)
@@ -1238,6 +1462,8 @@ def main():
     p.add_argument("--vertical", action="store_true")
     p.add_argument("--style", default="boxed", choices=["boxed", "minimal"])
     p.add_argument("--font", help="caption font (default: auto)")
+    p.add_argument("--title", help="summary title shown in the caption style at the start")
+    p.add_argument("--title-seconds", type=float, default=TITLE_SECONDS)
     p.set_defaults(fn=cmd_burn_srt)
 
     p = sub.add_parser("doctor"); p.set_defaults(fn=cmd_doctor)

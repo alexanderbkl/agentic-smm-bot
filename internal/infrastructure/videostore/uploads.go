@@ -42,6 +42,10 @@ type Upload struct {
 	Filename  string    `json:"filename"`
 	SizeBytes int64     `json:"size_bytes"`
 	CreatedAt time.Time `json:"created_at"`
+	// ShortsLength/ShortsCount carry the user's shorts options until the
+	// upload becomes a project.
+	ShortsLength string `json:"shorts_length,omitempty"`
+	ShortsCount  int    `json:"shorts_count,omitempty"`
 
 	// Derived from the data file every time the upload is loaded.
 	ReceivedBytes int64     `json:"-"`

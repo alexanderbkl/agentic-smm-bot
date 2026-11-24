@@ -147,7 +147,12 @@ func (f *fakeVideoProjectRepository) UpdateAssets(_ context.Context, id int64, a
 
 func (f *fakeVideoProjectRepository) UpdateMetadata(_ context.Context, id int64, metadata map[string]any) error {
 	if project, ok := f.projects[id]; ok {
-		project.Metadata = metadata
+		if project.Metadata == nil {
+			project.Metadata = map[string]any{}
+		}
+		for key, value := range metadata {
+			project.Metadata[key] = value
+		}
 	}
 	return nil
 }
@@ -192,8 +197,13 @@ func (fakeVideoProcessor) Transcribe(context.Context, string, string, string, fu
 }
 func (fakeVideoProcessor) WriteWordJSON([]domain.VideoTranscriptWord, string) error { return nil }
 func (fakeVideoProcessor) Poster(context.Context, string, string) error             { return nil }
-func (fakeVideoProcessor) ContactSheet(context.Context, string, string, int) error  { return nil }
-func (fakeVideoProcessor) PlanShorts(context.Context, string, int, string) ([]ports.ShortCandidate, error) {
+func (fakeVideoProcessor) ContactSheet(context.Context, ports.ContactSheetRequest) error {
+	return nil
+}
+func (fakeVideoProcessor) Activity(context.Context, string) (*ports.VideoActivity, error) {
+	return nil, nil
+}
+func (fakeVideoProcessor) PlanShorts(context.Context, ports.ShortPlanRequest) ([]ports.ShortCandidate, error) {
 	return nil, nil
 }
 func (fakeVideoProcessor) RenderClip(context.Context, ports.VideoClipRequest) error { return nil }
@@ -276,9 +286,51 @@ func TestVideoStudioUploadStateCancelAndPrompt(t *testing.T) {
 	}
 }
 
+func TestVideoStudioUploadSettingsReachProject(t *testing.T) {
+	uc, tg, repo, _ := newVideoStudioTestRig(t)
+	ctx := context.Background()
+	cb := CallbackQuery{ChatID: 100, MessageID: 55, TelegramUser: TelegramUser{TelegramID: 999, LanguageCode: "en"}}
+
+	if err := uc.handleVideoStudioCallback(ctx, cb, "upload"); err != nil {
+		t.Fatal(err)
+	}
+	if rows := tg.rowsHistory[len(tg.rowsHistory)-1]; len(rows) != 3 || rows[0][0].Text != "✅ ⏱ Auto" || rows[2][0].Text != "✅ ✂️ Auto" {
+		t.Fatalf("expected auto defaults on the settings keyboard, got %+v", rows)
+	}
+	for _, payload := range []string{"len:1m_2m", "cnt:2", "len:bogus", "cnt:9"} {
+		if err := uc.handleVideoStudioCallback(ctx, cb, payload); err != nil {
+			t.Fatalf("%s: %v", payload, err)
+		}
+	}
+	if len(tg.edits) != 2 {
+		t.Fatalf("expected the settings message to be edited twice (invalid taps ignored), got %d: %v", len(tg.edits), tg.edits)
+	}
+	if last := tg.edits[len(tg.edits)-1]; !strings.Contains(last, "1–2 min") || !strings.Contains(last, "number: 2") {
+		t.Fatalf("settings summary not updated: %q", last)
+	}
+	rows := tg.rowsHistory[len(tg.rowsHistory)-1]
+	if rows[1][0].Text != "✅ 1–2 min" || rows[2][2].Text != "✅ 2" {
+		t.Fatalf("selected options not marked: %+v", rows)
+	}
+
+	handled, err := uc.HandleVideoStudioVideo(ctx, 100, TelegramUser{TelegramID: 999}, "file-id", "fight.mp4", 1000)
+	if !handled || err != nil {
+		t.Fatalf("expected upload to be handled, got handled=%v err=%v", handled, err)
+	}
+	if len(repo.projects) != 1 {
+		t.Fatalf("expected one project, got %d", len(repo.projects))
+	}
+	for _, project := range repo.projects {
+		want := domain.VideoShortsOptions{Length: domain.ShortsLength1mTo2m, Count: 2}
+		if project.ShortsOptions != want {
+			t.Fatalf("project shorts options = %+v, want %+v", project.ShortsOptions, want)
+		}
+	}
+}
+
 func TestVideoStudioRefusesOversizedTelegramUpload(t *testing.T) {
 	uc, tg, repo, _ := newVideoStudioTestRig(t)
-	uc.videoUploadAwaiting.Store(int64(100), time.Now())
+	uc.videoUploadAwaiting.Store(int64(100), domain.VideoShortsOptions{})
 
 	handled, err := uc.HandleVideoStudioVideo(context.Background(), 100, TelegramUser{TelegramID: 999}, "file-id", "big.mp4", 21<<20)
 	if !handled || err != nil {
@@ -294,7 +346,7 @@ func TestVideoStudioRefusesOversizedTelegramUpload(t *testing.T) {
 
 func TestVideoStudioRejectsNonVideoDocument(t *testing.T) {
 	uc, tg, repo, _ := newVideoStudioTestRig(t)
-	uc.videoUploadAwaiting.Store(int64(100), time.Now())
+	uc.videoUploadAwaiting.Store(int64(100), domain.VideoShortsOptions{})
 
 	handled, err := uc.HandleVideoStudioDocument(context.Background(), 100, TelegramUser{TelegramID: 999}, "file-id", "notes.txt", "text/plain", 100)
 	if !handled || err != nil {

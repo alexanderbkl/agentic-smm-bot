@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/application"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 )
 
 // uploadIdleTimeout aborts an upload request whose body stops arriving. The
@@ -87,22 +88,27 @@ func (t *idleTimeoutReader) restore() {
 }
 
 type videoUploadDTO struct {
-	ID             string  `json:"id"`
-	ClientID       *int64  `json:"client_id"`
-	Filename       string  `json:"filename"`
-	SizeBytes      int64   `json:"size_bytes"`
-	ReceivedBytes  int64   `json:"received_bytes"`
-	ChunkSizeBytes int64   `json:"chunk_size_bytes"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
-	Complete       bool    `json:"complete"`
-	Progress       float64 `json:"progress"`
+	ID             string                `json:"id"`
+	ClientID       *int64                `json:"client_id"`
+	Filename       string                `json:"filename"`
+	SizeBytes      int64                 `json:"size_bytes"`
+	ReceivedBytes  int64                 `json:"received_bytes"`
+	ChunkSizeBytes int64                 `json:"chunk_size_bytes"`
+	CreatedAt      string                `json:"created_at"`
+	UpdatedAt      string                `json:"updated_at"`
+	Complete       bool                  `json:"complete"`
+	Progress       float64               `json:"progress"`
+	ShortsOptions  videoShortsOptionsDTO `json:"shorts_options"`
 }
 
 type videoUploadCreateRequest struct {
 	Filename  string `json:"filename"`
 	SizeBytes int64  `json:"size_bytes"`
 	ClientID  *int64 `json:"client_id"`
+	// ShortsLength is a length preset (auto, under_30s, 30s_1m, 1m_2m,
+	// 2m_3m) and ShortsCount 0 (auto) to 5; both are optional.
+	ShortsLength string `json:"shorts_length"`
+	ShortsCount  int    `json:"shorts_count"`
 }
 
 func toVideoUploadDTO(u *application.VideoUpload) videoUploadDTO {
@@ -121,6 +127,7 @@ func toVideoUploadDTO(u *application.VideoUpload) videoUploadDTO {
 		UpdatedAt:      u.UpdatedAt.UTC().Format(time.RFC3339),
 		Complete:       u.ReceivedBytes == u.SizeBytes,
 		Progress:       progress,
+		ShortsOptions:  toVideoShortsOptionsDTO(u.ShortsOptions),
 	}
 }
 
@@ -172,7 +179,12 @@ func (s *Server) handleCreateVideoUpload(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusBadRequest, "filename is required")
 		return
 	}
-	upload, err := s.videoStudio.StartUpload(r.Context(), userID, req.ClientID, req.Filename, req.SizeBytes)
+	opts, err := domain.NewVideoShortsOptions(req.ShortsLength, req.ShortsCount)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	upload, err := s.videoStudio.StartUpload(r.Context(), userID, req.ClientID, req.Filename, req.SizeBytes, opts)
 	if err != nil {
 		writeVideoUploadError(w, err)
 		return

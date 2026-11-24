@@ -32,6 +32,8 @@ type VideoProjectRepository interface {
 	// UpdateProgress records coarse pipeline progress (0-100) plus a
 	// human-readable stage, merged into metadata so other keys survive.
 	UpdateProgress(ctx context.Context, id int64, progress int, stage string) error
+	// UpdateMetadata merges keys into metadata; existing keys not present
+	// in metadata are kept.
 	UpdateMetadata(ctx context.Context, id int64, metadata map[string]any) error
 	UpdateTitle(ctx context.Context, id int64, title string) error
 	Delete(ctx context.Context, id int64) error

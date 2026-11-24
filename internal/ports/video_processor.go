@@ -54,13 +54,18 @@ type VideoProcessor interface {
 	WriteWordJSON(words []domain.VideoTranscriptWord, path string) error
 	// Poster extracts one representative frame as a JPEG.
 	Poster(ctx context.Context, path, output string) error
-	// ContactSheet tiles frames spread across the video into one image,
-	// used for LLM vision analysis.
-	ContactSheet(ctx context.Context, path, output string, frames int) error
+	// ContactSheet tiles frames spread across the video (or across
+	// [Start, End] when End > Start) into one image, used for LLM vision
+	// analysis of the whole video and of each short candidate.
+	ContactSheet(ctx context.Context, req ContactSheetRequest) error
 	// PlanShorts scores locally coherent speech windows and returns up to
 	// limit non-overlapping candidates (start/end/text/score), which the
 	// LLM then ranks and narrates.
-	PlanShorts(ctx context.Context, wordsPath string, limit int, workdir string) ([]ShortCandidate, error)
+	PlanShorts(ctx context.Context, req ShortPlanRequest) ([]ShortCandidate, error)
+	// Activity measures per-second visual motion, loudness and shot cuts,
+	// so moments can be found in videos with little or no speech (sports,
+	// fights, music, gameplay).
+	Activity(ctx context.Context, path string) (*VideoActivity, error)
 	// RenderClip renders a (optionally vertical, captioned) excerpt. When
 	// captions is true the source-language ASS track is burned in using
 	// the words file at wordsPath.
@@ -74,6 +79,39 @@ type VideoProcessor interface {
 	BurnSRT(ctx context.Context, req VideoSRTRequest) error
 }
 
+// ContactSheetRequest describes one tiled frame grid.
+type ContactSheetRequest struct {
+	SourcePath string
+	OutputPath string
+	// Frames defaults to 9.
+	Frames int
+	// Start/End limit the sampled range; End <= Start samples the whole
+	// video.
+	Start float64
+	End   float64
+	// Columns defaults to 3; CellWidth (pixels per frame) to 480.
+	Columns   int
+	CellWidth int
+}
+
+// ShortPlanRequest asks for speech-based short candidates.
+type ShortPlanRequest struct {
+	WordsPath   string
+	Limit       int
+	MinDuration float64
+	MaxDuration float64
+}
+
+// VideoActivity is a per-Step-seconds activity profile of a video. Motion
+// is the mean absolute frame difference (0-255 luma), Audio the RMS
+// loudness in dBFS (-90 for silence) and Cuts the shot-change timestamps.
+type VideoActivity struct {
+	Step   float64   `json:"step"`
+	Motion []float64 `json:"motion"`
+	Audio  []float64 `json:"audio"`
+	Cuts   []float64 `json:"cuts"`
+}
+
 // VideoSRTRequest describes one translated-caption excerpt render.
 type VideoSRTRequest struct {
 	SourcePath string
@@ -83,6 +121,10 @@ type VideoSRTRequest struct {
 	End        float64
 	Vertical   bool
 	Style      string
+	// Title, when set, is shown in the caption style for TitleSeconds at
+	// the start of the clip.
+	Title        string
+	TitleSeconds float64
 }
 
 // VideoClipRequest describes one excerpt render.
@@ -98,4 +140,8 @@ type VideoClipRequest struct {
 	Upper bool
 	// Style is karaoke (default), boxed or minimal.
 	Style string
+	// Title, when set, is shown in the caption style for TitleSeconds at
+	// the start of the clip, even when Captions is false.
+	Title        string
+	TitleSeconds float64
 }

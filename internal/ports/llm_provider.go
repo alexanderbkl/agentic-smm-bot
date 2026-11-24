@@ -151,6 +151,12 @@ type VideoTaskRequest struct {
 	JSONMode bool
 }
 
+// VideoTaskRunner is the subset of LLMProvider the Video Studio needs for
+// multimodal tasks, so a cheaper vision-only model can be plugged in.
+type VideoTaskRunner interface {
+	RunVideoTask(ctx context.Context, req VideoTaskRequest) (*VideoTaskResponse, error)
+}
+
 // VideoTaskResponse is the raw completion plus its estimated cost.
 type VideoTaskResponse struct {
 	Text    string

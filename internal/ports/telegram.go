@@ -29,6 +29,9 @@ type TelegramSender interface {
 	// AnswerCallbackQuery acknowledges a callback query, optionally showing a
 	// short toast to the user, and stops the client-side loading spinner.
 	AnswerCallbackQuery(callbackID string, text string) error
+	// EditMessageWithInlineKeyboard replaces the text and inline keyboard
+	// of a message the bot sent, used for in-place settings toggles.
+	EditMessageWithInlineKeyboard(chatID int64, messageID int, text string, rows [][]InlineButton) error
 	// DeleteMessage removes a message from the chat.
 	DeleteMessage(chatID int64, messageID int) error
 	// DownloadFile fetches the raw bytes of a file the user uploaded

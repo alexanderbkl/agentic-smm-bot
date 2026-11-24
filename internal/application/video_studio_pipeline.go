@@ -12,7 +12,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
@@ -251,47 +250,60 @@ Write the title, summary and hook in the video's spoken language (%s) unless it 
 	return analysis
 }
 
-// buildShorts plans, ranks and renders up to five vertical clips.
+// buildShorts plans, ranks and renders the vertical clips: as many as the
+// user asked for (or an automatic count from the video length), within the
+// chosen length range, each opening with an on-screen summary title.
 func (v *VideoStudio) buildShorts(ctx context.Context, project *domain.VideoProject, wordsPath, dir string, duration float64) []domain.VideoShort {
-	candidates, err := v.processor.PlanShorts(ctx, wordsPath, 12, filepath.Join(dir, "work"))
-	if err != nil {
-		log.Printf("video studio: plan shorts project %d: %v", project.ID, err)
-	}
-	if len(candidates) == 0 {
-		candidates = evenlySpacedCandidates(duration, 5)
-	}
-	if len(candidates) == 0 {
+	spec := resolveShortsSpec(project.ShortsOptions, duration)
+	moments := v.shortMoments(ctx, project, wordsPath, duration, spec)
+	if len(moments) == 0 {
 		return []domain.VideoShort{}
 	}
+	sheets := v.candidateSheets(ctx, project, moments, filepath.Join(dir, "work"))
+	planned := v.rankShorts(ctx, project, moments, sheets, spec)
+	overlayLang := shortOverlayLanguage(project)
 
-	planned := v.rankShorts(ctx, project, candidates)
 	shorts := make([]domain.VideoShort, 0, len(planned))
 	for i, plan := range planned {
-		if i >= 5 {
+		if i >= domain.MaxVideoShorts {
 			break
 		}
 		start := plan.candidate.Start
 		end := plan.candidate.End
-		if start > 0.25 {
-			start -= 0.25
-		}
-		if end < duration-0.55 {
-			end += 0.55
+		if !spec.Whole {
+			if start > shortPadBefore {
+				start -= shortPadBefore
+			}
+			if end < duration-shortPadAfter {
+				end += shortPadAfter
+			}
 		}
 		if end-start < 3 {
 			continue
 		}
+		overlay := plan.overlay[overlayLang]
+		if overlay == "" {
+			overlay = plan.title
+		}
+		overlays := map[string]string{}
+		for _, lang := range domain.CaptionLanguages {
+			if text := plan.overlay[lang]; text != "" {
+				overlays[lang] = text
+			}
+		}
 		output := filepath.Join(dir, "shorts", fmt.Sprintf("short_%02d.mp4", i+1))
 		req := ports.VideoClipRequest{
-			SourcePath: project.SourcePath,
-			OutputPath: output,
-			Start:      start,
-			End:        end,
-			Vertical:   true,
-			Captions:   len(project.Transcript.Words) > 0,
-			WordsPath:  wordsPath,
-			Upper:      true,
-			Style:      "karaoke",
+			SourcePath:   project.SourcePath,
+			OutputPath:   output,
+			Start:        start,
+			End:          end,
+			Vertical:     true,
+			Captions:     len(project.Transcript.Words) > 0,
+			WordsPath:    wordsPath,
+			Upper:        true,
+			Style:        "karaoke",
+			Title:        overlay,
+			TitleSeconds: shortTitleSeconds,
 		}
 		if err := v.processor.RenderClip(ctx, req); err != nil {
 			log.Printf("video studio: render short %d project %d: %v", i+1, project.ID, err)
@@ -309,6 +321,8 @@ func (v *VideoStudio) buildShorts(ctx context.Context, project *domain.VideoProj
 			Title:         plan.title,
 			Hook:          plan.hook,
 			Reason:        plan.reason,
+			OverlayTitle:  overlay,
+			OverlayTitles: overlays,
 			Score:         plan.candidate.Score,
 			FilePath:      output,
 			ThumbnailPath: thumb,
@@ -316,107 +330,6 @@ func (v *VideoStudio) buildShorts(ctx context.Context, project *domain.VideoProj
 		})
 	}
 	return shorts
-}
-
-type shortPlan struct {
-	candidate ports.ShortCandidate
-	title     string
-	hook      string
-	reason    string
-}
-
-// rankShorts asks the LLM to pick and narrate the best candidates, falling
-// back to the locally highest-scored windows if the LLM is unavailable or
-// returns HTML/invalid JSON.
-func (v *VideoStudio) rankShorts(ctx context.Context, project *domain.VideoProject, candidates []ports.ShortCandidate) []shortPlan {
-	fallback := make([]shortPlan, 0, len(candidates))
-	for _, c := range candidates {
-		fallback = append(fallback, shortPlan{candidate: c})
-	}
-	sort.SliceStable(fallback, func(i, j int) bool { return fallback[i].candidate.Score > fallback[j].candidate.Score })
-	if len(fallback) > 5 {
-		fallback = fallback[:5]
-	}
-	if v.llm == nil || len(candidates) == 0 {
-		return fallback
-	}
-
-	type candidatePayload struct {
-		Index int     `json:"index"`
-		Start float64 `json:"start"`
-		End   float64 `json:"end"`
-		Score float64 `json:"score"`
-		Text  string  `json:"text"`
-	}
-	payload := make([]candidatePayload, 0, len(candidates))
-	for i, c := range candidates {
-		payload = append(payload, candidatePayload{
-			Index: i + 1, Start: c.Start, End: c.End, Score: c.Score,
-			Text: clipText(c.Text, 700),
-		})
-	}
-	encoded, _ := json.Marshal(map[string]any{
-		"video_title": project.Title,
-		"language":    displayLanguage(project.Language),
-		"candidates":  payload,
-	})
-	userPrompt := fmt.Sprintf(`Choose the best standalone short-form clips from these candidate windows of a longer video.
-
-%s
-
-Rules:
-- Pick at most 5 candidates. Prefer complete, self-contained ideas with a strong hook; avoid overlapping windows.
-- Only use candidate "index" values from the list.
-- Write "title" (max 60 chars), "hook" (one spoken-style opening line, max 100 chars) and "reason" (why it works, max 140 chars) in %s.
-- Return ONLY valid JSON: {"shorts":[{"index":1,"title":"...","hook":"...","reason":"..."}]}`,
-		string(encoded), displayLanguage(project.Language))
-
-	result, err := v.runLLM(ctx, ports.VideoTaskRequest{
-		SystemPrompt: "You are an expert short-form video editor who turns long videos into viral vertical clips. You are decisive, factual and return only JSON.",
-		UserPrompt:   userPrompt,
-		JSONMode:     true,
-	})
-	if err != nil {
-		log.Printf("video studio: rank shorts project %d: %v", project.ID, err)
-		return fallback
-	}
-	var decoded struct {
-		Shorts []struct {
-			Index  int    `json:"index"`
-			Title  string `json:"title"`
-			Hook   string `json:"hook"`
-			Reason string `json:"reason"`
-		} `json:"shorts"`
-	}
-	if err := decodeLLMJSON(result, &decoded); err != nil || len(decoded.Shorts) == 0 {
-		if err != nil {
-			log.Printf("video studio: decode shorts project %d: %v", project.ID, err)
-		}
-		return fallback
-	}
-
-	out := make([]shortPlan, 0, len(decoded.Shorts))
-	used := map[int]bool{}
-	for _, pick := range decoded.Shorts {
-		idx := pick.Index - 1
-		if idx < 0 || idx >= len(candidates) || used[idx] {
-			continue
-		}
-		used[idx] = true
-		out = append(out, shortPlan{
-			candidate: candidates[idx],
-			title:     clipText(strings.TrimSpace(pick.Title), 80),
-			hook:      clipText(strings.TrimSpace(pick.Hook), 140),
-			reason:    clipText(strings.TrimSpace(pick.Reason), 200),
-		})
-		if len(out) >= 5 {
-			break
-		}
-	}
-	if len(out) == 0 {
-		return fallback
-	}
-	return out
 }
 
 func (v *VideoStudio) runLLM(ctx context.Context, req ports.VideoTaskRequest) (string, error) {
@@ -454,32 +367,6 @@ func decodeLLMJSON(raw string, dst any) error {
 		return json.Unmarshal([]byte(text[start:end+1]), dst)
 	}
 	return fmt.Errorf("no JSON object found in response")
-}
-
-func evenlySpacedCandidates(duration float64, n int) []ports.ShortCandidate {
-	if duration < 5 || n <= 0 {
-		return nil
-	}
-	length := 24.0
-	if duration < length {
-		length = duration
-	}
-	step := (duration - length) / float64(n)
-	if step < 0.5 {
-		n = 1
-		step = 0
-	}
-	out := make([]ports.ShortCandidate, 0, n)
-	for i := 0; i < n; i++ {
-		start := float64(i) * step
-		end := start + length
-		if end > duration {
-			end = duration
-			start = end - length
-		}
-		out = append(out, ports.ShortCandidate{Start: start, End: end, Score: 0})
-	}
-	return out
 }
 
 func excerptFromSegments(segments []domain.VideoTranscriptSegment, max int) string {

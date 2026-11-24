@@ -105,5 +105,70 @@ class WordsFromWhisperTest(unittest.TestCase):
             previous = word["start"]
 
 
+
+class TitleOverlayTest(unittest.TestCase):
+    def test_title_only_script_is_valid_and_timed(self):
+        ass = vf.add_title(None, "Knockout in the final round", 1080, 1920,
+                           style="karaoke", upper=True, seconds=3.5, clip_dur=30)
+        self.assertIn("[Events]", ass)
+        self.assertIn("Style: Title,", ass)
+        dialogue = [l for l in ass.splitlines() if l.startswith("Dialogue:")]
+        self.assertEqual(len(dialogue), 1)
+        self.assertIn("0:00:00.00,0:00:03.50,Title", dialogue[0])
+        self.assertIn("KNOCKOUT", dialogue[0])
+
+    def test_title_is_added_to_caption_script(self):
+        caps = vf.build_ass([{"start": 0.5, "end": 1.0, "text": "hello"}], 1080, 1920)
+        ass = vf.add_title(caps, "Summary", 1080, 1920)
+        styles = ass.split("[Events]")[0]
+        self.assertIn("Style: Title,", styles)
+        self.assertTrue(ass.rstrip().splitlines()[-1].endswith("Summary"))
+
+    def test_short_clip_caps_title_duration(self):
+        _, dialogue = vf.build_title("Hi", 1080, 1920, seconds=4, clip_dur=4)
+        self.assertIn("0:00:00.00,0:00:01.80,Title", dialogue)
+
+    def test_long_title_wraps_to_three_lines(self):
+        _, dialogue = vf.build_title(" ".join(["word"] * 30), 1080, 1920)
+        self.assertEqual(dialogue.count("\\N"), 2)
+
+    def test_empty_title_is_ignored(self):
+        self.assertIsNone(vf.add_title(None, "  ", 1080, 1920))
+
+
+class ActivityParsingTest(unittest.TestCase):
+    def test_metadata_print_and_binning(self):
+        import tempfile
+        text = (
+            "frame:0    pts:0       pts_time:0.25\n"
+            "lavfi.astats.Overall.RMS_level=-20.5\n"
+            "frame:1    pts:1       pts_time:0.75\n"
+            "lavfi.astats.Overall.RMS_level=-inf\n"
+            "frame:2    pts:2       pts_time:2.5\n"
+            "lavfi.astats.Overall.RMS_level=-10\n"
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write(text)
+        samples = vf.parse_metadata_print(pathlib.Path(f.name), "lavfi.astats.Overall.RMS_level")
+        pathlib.Path(f.name).unlink()
+        self.assertEqual(samples[0], (0.25, -20.5))
+        self.assertEqual(samples[1][1], float("-inf"))
+        binned = vf.bin_series(samples, 3, 1.0, vf.SILENCE_DB)
+        self.assertEqual(binned, [-20.5, vf.SILENCE_DB, -10.0])
+
+
+class PlanCandidatesTest(unittest.TestCase):
+    def test_respects_bounds_and_does_not_overlap(self):
+        segs = [{"start": i * 6.0, "end": i * 6.0 + 5.0, "text": f"Sentence {i}."} for i in range(60)]
+        picks = vf.plan_candidates(segs, 4, 30, 60)
+        self.assertEqual(len(picks), 4)
+        for p in picks:
+            self.assertGreaterEqual(p["end"] - p["start"], 30)
+            self.assertLessEqual(p["end"] - p["start"], 60)
+        ordered = sorted(picks, key=lambda p: p["start"])
+        for a, b in zip(ordered, ordered[1:]):
+            self.assertLess(a["end"], b["start"])
+
+
 if __name__ == "__main__":
     unittest.main()

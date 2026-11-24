@@ -15,6 +15,7 @@ var textModelRates = []textModelRate{
 	{"gpt-4o-mini", 0.15, 0.60},
 	{"gpt-4o", 2.50, 10.00},
 	{"gemini-3.1-pro", 2.00, 12.00},
+	{"gemini-2.5-flash-lite", 0.10, 0.40},
 	{"gemini-2.5-flash", 0.30, 2.50},
 	{"gemini-2.5-pro", 1.25, 10.00},
 	{"gemini-1.5-flash", 0.075, 0.30},

@@ -25,8 +25,11 @@ type VideoStudio struct {
 	clients   ports.ClientRepository
 	processor ports.VideoProcessor
 	llm       ports.LLMProvider
-	jobs      ports.VideoJobEnqueuer
-	store     *videostore.Store
+	// vision is an optional cheap multimodal model used to rank short
+	// candidates from frame grids; nil falls back to llm.
+	vision ports.VideoTaskRunner
+	jobs   ports.VideoJobEnqueuer
+	store  *videostore.Store
 	// MaxUploadBytes caps accepted source videos (default 1 GiB).
 	MaxUploadBytes int64
 
@@ -52,6 +55,12 @@ func NewVideoStudio(
 	}
 }
 
+// SetVisionLLM plugs in a cheap multimodal model for ranking shorts from
+// frame grids. A nil runner keeps using the main LLM.
+func (v *VideoStudio) SetVisionLLM(runner ports.VideoTaskRunner) {
+	v.vision = runner
+}
+
 // SetJobEnqueuer wires the background queue after the River client has been
 // built with this studio's worker (avoiding a construction cycle).
 func (v *VideoStudio) SetJobEnqueuer(jobs ports.VideoJobEnqueuer) {
@@ -71,8 +80,13 @@ const MaxActiveProjectsPerUser = 2
 // videos waiting or processing.
 var ErrVideoQueueFull = errors.New("too many videos are already processing")
 
-// CreateProject stores the uploaded source and enqueues processing.
-func (v *VideoStudio) CreateProject(ctx context.Context, userID int64, clientID *int64, filename string, r io.Reader) (*domain.VideoProject, error) {
+// CreateProject stores the uploaded source and enqueues processing with the
+// given shorts options (zero value = automatic length and count).
+func (v *VideoStudio) CreateProject(ctx context.Context, userID int64, clientID *int64, filename string, opts domain.VideoShortsOptions, r io.Reader) (*domain.VideoProject, error) {
+	opts, err := validShortsOptions(opts)
+	if err != nil {
+		return nil, err
+	}
 	if err := v.checkCanUpload(ctx, userID, clientID); err != nil {
 		return nil, err
 	}
@@ -91,7 +105,17 @@ func (v *VideoStudio) CreateProject(ctx context.Context, userID int64, clientID 
 		_ = v.store.Remove(dir)
 		return nil, ErrVideoTooLarge
 	}
-	return v.createProjectFromSource(ctx, userID, clientID, filename, dir, sourcePath, size)
+	return v.createProjectFromSource(ctx, userID, clientID, filename, opts, dir, sourcePath, size)
+}
+
+// validShortsOptions validates user-supplied shorts options, mapping
+// failures to ErrInvalidInput (HTTP 400).
+func validShortsOptions(opts domain.VideoShortsOptions) (domain.VideoShortsOptions, error) {
+	valid, err := domain.NewVideoShortsOptions(opts.Length, opts.Count)
+	if err != nil {
+		return domain.VideoShortsOptions{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	return valid, nil
 }
 
 func (v *VideoStudio) maxUploadBytes() int64 {
@@ -125,7 +149,7 @@ func (v *VideoStudio) checkCanUpload(ctx context.Context, userID int64, clientID
 // createProjectFromSource records a stored source (already inside its own
 // project directory) and enqueues processing. dir is removed if the
 // project row cannot be created.
-func (v *VideoStudio) createProjectFromSource(ctx context.Context, userID int64, clientID *int64, filename, dir, sourcePath string, size int64) (*domain.VideoProject, error) {
+func (v *VideoStudio) createProjectFromSource(ctx context.Context, userID int64, clientID *int64, filename string, opts domain.VideoShortsOptions, dir, sourcePath string, size int64) (*domain.VideoProject, error) {
 	title := strings.TrimSpace(strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)))
 	if title == "" || title == "." {
 		title = "Untitled video"
@@ -142,6 +166,7 @@ func (v *VideoStudio) createProjectFromSource(ctx context.Context, userID int64,
 		Translations:    map[string][]domain.VideoTranscriptSegment{},
 		Captions:        map[string]domain.VideoCaptionFile{},
 		Shorts:          []domain.VideoShort{},
+		ShortsOptions:   opts.Normalized(),
 		Metadata:        map[string]any{},
 	}
 	if err := v.projects.Create(ctx, project); err != nil {
@@ -360,7 +385,9 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 		posterPath = ""
 	}
 	contactSheetPath := filepath.Join(dir, "contact-sheet.jpg")
-	if err := v.processor.ContactSheet(ctx, project.SourcePath, contactSheetPath, 9); err != nil {
+	if err := v.processor.ContactSheet(ctx, ports.ContactSheetRequest{
+		SourcePath: project.SourcePath, OutputPath: contactSheetPath, Frames: 9,
+	}); err != nil {
 		log.Printf("video studio: contact sheet project %d: %v", project.ID, err)
 		contactSheetPath = ""
 	}
@@ -551,22 +578,18 @@ func (v *VideoStudio) RenderShortLanguage(ctx context.Context, userID, projectID
 	}
 	dir := filepath.Dir(project.SourcePath)
 	output := filepath.Join(dir, "shorts", fmt.Sprintf("short_%02d_%s.mp4", index+1, lang))
-	start := short.Start
-	if start > 0.25 {
-		start -= 0.25
-	}
-	end := short.End
-	if end < project.DurationSeconds-0.55 {
-		end += 0.55
-	}
+	// short.Start/End already include the render padding, so the language
+	// version spans exactly the same frames as the original short.
 	if err := v.processor.BurnSRT(ctx, ports.VideoSRTRequest{
-		SourcePath: project.SourcePath,
-		SRTPath:    caption.SRT,
-		OutputPath: output,
-		Start:      start,
-		End:        end,
-		Vertical:   true,
-		Style:      "boxed",
+		SourcePath:   project.SourcePath,
+		SRTPath:      caption.SRT,
+		OutputPath:   output,
+		Start:        short.Start,
+		End:          short.End,
+		Vertical:     true,
+		Style:        "boxed",
+		Title:        short.OverlayTitleFor(lang),
+		TitleSeconds: shortTitleSeconds,
 	}); err != nil {
 		return nil, err
 	}

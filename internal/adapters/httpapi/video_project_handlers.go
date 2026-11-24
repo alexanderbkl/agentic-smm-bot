@@ -41,17 +41,48 @@ type videoProjectShortRenderDTO struct {
 }
 
 type videoProjectShortDTO struct {
-	Index     int                          `json:"index"`
-	Start     float64                      `json:"start"`
-	End       float64                      `json:"end"`
-	Duration  float64                      `json:"duration"`
-	Title     string                       `json:"title"`
-	Hook      string                       `json:"hook"`
-	Reason    string                       `json:"reason"`
-	Score     float64                      `json:"score"`
-	VideoURL  string                       `json:"video_url,omitempty"`
-	PosterURL string                       `json:"poster_url,omitempty"`
-	Renders   []videoProjectShortRenderDTO `json:"renders"`
+	Index        int     `json:"index"`
+	Start        float64 `json:"start"`
+	End          float64 `json:"end"`
+	Duration     float64 `json:"duration"`
+	Title        string  `json:"title"`
+	Hook         string  `json:"hook"`
+	Reason       string  `json:"reason"`
+	Score        float64 `json:"score"`
+	OverlayTitle string  `json:"overlay_title,omitempty"`
+	// OverlayTitles holds the per-language title burned into each
+	// caption-language render.
+	OverlayTitles map[string]string            `json:"overlay_titles,omitempty"`
+	VideoURL      string                       `json:"video_url,omitempty"`
+	PosterURL     string                       `json:"poster_url,omitempty"`
+	Renders       []videoProjectShortRenderDTO `json:"renders"`
+}
+
+// videoShortsOptionsDTO is the shorts length preset and count picked at
+// upload time; count 0 means automatic.
+type videoShortsOptionsDTO struct {
+	Length string `json:"length"`
+	Count  int    `json:"count"`
+}
+
+func toVideoShortsOptionsDTO(opts domain.VideoShortsOptions) videoShortsOptionsDTO {
+	opts = opts.Normalized()
+	return videoShortsOptionsDTO{Length: opts.Length, Count: opts.Count}
+}
+
+// parseShortsOptionsQuery reads ?shorts_length= and ?shorts_count= (both
+// optional; empty means automatic).
+func parseShortsOptionsQuery(r *http.Request) (domain.VideoShortsOptions, error) {
+	query := r.URL.Query()
+	count := 0
+	if raw := strings.TrimSpace(query.Get("shorts_count")); raw != "" && raw != "auto" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil {
+			return domain.VideoShortsOptions{}, fmt.Errorf("%w: shorts_count must be a number", domain.ErrInvalidShortsOptions)
+		}
+		count = parsed
+	}
+	return domain.NewVideoShortsOptions(query.Get("shorts_length"), count)
 }
 
 type videoProjectAssetsDTO struct {
@@ -92,6 +123,7 @@ type videoProjectDTO struct {
 	Segments          []videoProjectSegmentDTO `json:"segments,omitempty"`
 	Captions          []videoProjectCaptionDTO `json:"captions"`
 	Analysis          videoProjectAnalysisDTO  `json:"analysis"`
+	ShortsOptions     videoShortsOptionsDTO    `json:"shorts_options"`
 	Shorts            []videoProjectShortDTO   `json:"shorts"`
 	Assets            videoProjectAssetsDTO    `json:"assets"`
 	TranslationErrors map[string]string        `json:"translation_errors,omitempty"`
@@ -154,6 +186,11 @@ func (s *Server) handleCreateVideoProject(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid client_id")
 		return
 	}
+	shortsOptions, err := parseShortsOptionsQuery(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// Multipart boundaries and headers are small; the slack only has to cover
 	// them, not the file.
@@ -195,7 +232,7 @@ func (s *Server) handleCreateVideoProject(w http.ResponseWriter, r *http.Request
 				writeError(w, http.StatusBadRequest, "only one file may be uploaded")
 				return
 			}
-			project, err = s.videoStudio.CreateProject(r.Context(), userID, clientID, part.FileName(), part)
+			project, err = s.videoStudio.CreateProject(r.Context(), userID, clientID, part.FileName(), shortsOptions, part)
 			_ = part.Close()
 			if err != nil {
 				if errors.Is(err, errUploadStalled) {
@@ -469,6 +506,7 @@ func (s *Server) videoProjectDTO(project domain.VideoProject, detail bool) video
 		CreatedAt:       project.CreatedAt,
 		UpdatedAt:       project.UpdatedAt,
 		Captions:        []videoProjectCaptionDTO{},
+		ShortsOptions:   toVideoShortsOptionsDTO(project.ShortsOptions),
 		Shorts:          []videoProjectShortDTO{},
 		Analysis: videoProjectAnalysisDTO{
 			Title:    project.Analysis.Title,
@@ -522,6 +560,10 @@ func (s *Server) videoProjectDTO(project domain.VideoProject, detail bool) video
 			Reason:   short.Reason,
 			Score:    short.Score,
 			Renders:  []videoProjectShortRenderDTO{},
+		}
+		item.OverlayTitle = short.OverlayTitle
+		if len(short.OverlayTitles) > 0 {
+			item.OverlayTitles = short.OverlayTitles
 		}
 		if short.FilePath != "" {
 			item.VideoURL = mediaURL(project.ID, "short", "", short.Index)

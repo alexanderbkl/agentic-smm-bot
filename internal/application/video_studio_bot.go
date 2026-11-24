@@ -46,6 +46,17 @@ const (
 
 var errVideoStudioNotConfigured = fmt.Errorf("video studio is not configured")
 
+// videoUploadOptions reports whether the chat is expected to send a video
+// and the shorts options picked on its settings keyboard.
+func (u *BotUseCase) videoUploadOptions(chatID int64) (domain.VideoShortsOptions, bool) {
+	value, ok := u.videoUploadAwaiting.Load(chatID)
+	if !ok {
+		return domain.VideoShortsOptions{}, false
+	}
+	opts, _ := value.(domain.VideoShortsOptions)
+	return opts.Normalized(), true
+}
+
 // HandleVideoStudioButton opens the Video Studio menu. It is triggered by
 // the "🎬 Video Studio" reply-keyboard button and the /video command.
 func (u *BotUseCase) HandleVideoStudioButton(ctx context.Context, chatID int64, tgUser TelegramUser) error {
@@ -90,6 +101,8 @@ func (u *BotUseCase) handleVideoStudioCallback(ctx context.Context, cb CallbackQ
 		return u.HandleVideoStudioButton(ctx, cb.ChatID, cb.TelegramUser)
 	case "upload":
 		return u.beginVideoStudioUpload(ctx, cb.ChatID, cb.TelegramUser)
+	case "len", "cnt":
+		return u.updateVideoStudioUploadOptions(ctx, cb, action, arg)
 	case "list":
 		return u.sendVideoStudioProjects(ctx, cb.ChatID, cb.TelegramUser)
 	case "view":
@@ -123,24 +136,118 @@ func (u *BotUseCase) HandleVideoStudioText(ctx context.Context, chatID int64, tg
 		u.videoUploadAwaiting.Delete(chatID)
 		return true, u.tg.SendMessage(chatID, i18n.T(lang, "videostudio.cancel"))
 	}
-	return true, u.tg.SendMessage(chatID, i18n.T(lang, "videostudio.upload_prompt"))
+	opts, _ := u.videoUploadOptions(chatID)
+	return true, u.tg.SendMessageWithInlineKeyboard(chatID, videoStudioUploadText(lang, opts), videoStudioOptionRows(lang, opts))
 }
 
+// beginVideoStudioUpload waits for a video and shows the shorts settings
+// keyboard (length range and number of shorts, both automatic by default).
 func (u *BotUseCase) beginVideoStudioUpload(ctx context.Context, chatID int64, tgUser TelegramUser) error {
 	user, _, err := u.getOrCreateUser(ctx, tgUser)
 	if err != nil {
 		return fmt.Errorf("get or create user: %w", err)
 	}
 	lang := i18n.Normalize(user.PreferredLanguage)
-	u.videoUploadAwaiting.Store(chatID, time.Now())
-	return u.tg.SendMessage(chatID, i18n.T(lang, "videostudio.upload_prompt"))
+	opts := domain.VideoShortsOptions{Length: domain.ShortsLengthAuto}
+	u.videoUploadAwaiting.Store(chatID, opts)
+	return u.tg.SendMessageWithInlineKeyboard(chatID, videoStudioUploadText(lang, opts), videoStudioOptionRows(lang, opts))
+}
+
+// updateVideoStudioUploadOptions handles "vs:len:<preset>" and
+// "vs:cnt:<n>" taps on the settings keyboard and redraws it in place.
+func (u *BotUseCase) updateVideoStudioUploadOptions(ctx context.Context, cb CallbackQuery, action, arg string) error {
+	user, _, err := u.getOrCreateUser(ctx, cb.TelegramUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	lang := i18n.Normalize(user.PreferredLanguage)
+	opts, _ := u.videoUploadOptions(cb.ChatID)
+	switch action {
+	case "len":
+		opts.Length = arg
+	case "cnt":
+		count, err := strconv.Atoi(arg)
+		if err != nil {
+			return nil
+		}
+		opts.Count = count
+	}
+	opts, err = domain.NewVideoShortsOptions(opts.Length, opts.Count)
+	if err != nil {
+		return nil
+	}
+	// Tapping a setting (re)arms the upload, so an old settings message
+	// still works after /cancel or a finished upload.
+	u.videoUploadAwaiting.Store(cb.ChatID, opts)
+	text, rows := videoStudioUploadText(lang, opts), videoStudioOptionRows(lang, opts)
+	if cb.MessageID != 0 {
+		err := u.tg.EditMessageWithInlineKeyboard(cb.ChatID, cb.MessageID, text, rows)
+		if err == nil {
+			return nil
+		}
+		log.Printf("video studio: edit settings message in chat %d: %v", cb.ChatID, err)
+	}
+	return u.tg.SendMessageWithInlineKeyboard(cb.ChatID, text, rows)
+}
+
+func videoStudioUploadText(lang i18n.Language, opts domain.VideoShortsOptions) string {
+	return i18n.T(lang, "videostudio.upload_prompt") + "\n\n" +
+		i18n.T(lang, "videostudio.settings", videoStudioLengthLabel(lang, opts.Length), videoStudioCountLabel(lang, opts.Count)) +
+		"\n\n" + i18n.T(lang, "videostudio.settings_tip")
+}
+
+// videoStudioOptionRows builds the length and count keyboard; the current
+// choice is marked with a check.
+func videoStudioOptionRows(lang i18n.Language, opts domain.VideoShortsOptions) [][]ports.InlineButton {
+	opts = opts.Normalized()
+	mark := func(selected bool, label string) string {
+		if selected {
+			return "✅ " + label
+		}
+		return label
+	}
+	lengthButtons := make([]ports.InlineButton, 0, len(domain.ShortsLengths))
+	for _, length := range domain.ShortsLengths {
+		label := videoStudioLengthLabel(lang, length)
+		if length == domain.ShortsLengthAuto {
+			label = "⏱ " + label
+		}
+		lengthButtons = append(lengthButtons, ports.InlineButton{
+			Text:         mark(opts.Length == length, label),
+			CallbackData: cbVideoStudio + ":len:" + length,
+		})
+	}
+	countButtons := make([]ports.InlineButton, 0, domain.MaxVideoShorts+1)
+	for count := 0; count <= domain.MaxVideoShorts; count++ {
+		label := videoStudioCountLabel(lang, count)
+		if count == 0 {
+			label = "✂️ " + label
+		}
+		countButtons = append(countButtons, ports.InlineButton{
+			Text:         mark(opts.Count == count, label),
+			CallbackData: fmt.Sprintf("%s:cnt:%d", cbVideoStudio, count),
+		})
+	}
+	return [][]ports.InlineButton{lengthButtons[:3], lengthButtons[3:], countButtons}
+}
+
+func videoStudioLengthLabel(lang i18n.Language, length string) string {
+	return i18n.T(lang, "videostudio.length."+domain.VideoShortsOptions{Length: length}.Normalized().Length)
+}
+
+func videoStudioCountLabel(lang i18n.Language, count int) string {
+	if count <= 0 {
+		return i18n.T(lang, "videostudio.count.auto")
+	}
+	return strconv.Itoa(count)
 }
 
 // HandleVideoStudioVideo handles an incoming Telegram video while an upload
 // is pending. It returns handled=false when no upload is in progress so the
 // normal wizard routing can take over.
 func (u *BotUseCase) HandleVideoStudioVideo(ctx context.Context, chatID int64, tgUser TelegramUser, fileID, filename string, fileSize int64) (bool, error) {
-	if _, ok := u.videoUploadAwaiting.Load(chatID); !ok {
+	opts, ok := u.videoUploadOptions(chatID)
+	if !ok {
 		return false, nil
 	}
 	u.videoUploadAwaiting.Delete(chatID)
@@ -162,13 +269,14 @@ func (u *BotUseCase) HandleVideoStudioVideo(ctx context.Context, chatID int64, t
 		log.Printf("video studio: download upload failed for chat %d: %v", chatID, err)
 		return true, u.tg.SendMessage(chatID, i18n.T(lang, "videostudio.upload_failed"))
 	}
-	return true, u.createVideoStudioProject(ctx, chatID, user, lang, filename, data)
+	return true, u.createVideoStudioProject(ctx, chatID, user, lang, filename, opts, data)
 }
 
 // HandleVideoStudioDocument handles a video sent as a file attachment
 // (Telegram does this for larger clips and when "send as file" is chosen).
 func (u *BotUseCase) HandleVideoStudioDocument(ctx context.Context, chatID int64, tgUser TelegramUser, fileID, filename, mimeType string, fileSize int64) (bool, error) {
-	if _, ok := u.videoUploadAwaiting.Load(chatID); !ok {
+	opts, ok := u.videoUploadOptions(chatID)
+	if !ok {
 		return false, nil
 	}
 	if !looksLikeVideoDocument(filename, mimeType) {
@@ -197,7 +305,7 @@ func (u *BotUseCase) HandleVideoStudioDocument(ctx context.Context, chatID int64
 		log.Printf("video studio: download document failed for chat %d: %v", chatID, err)
 		return true, u.tg.SendMessage(chatID, i18n.T(lang, "videostudio.upload_failed"))
 	}
-	return true, u.createVideoStudioProject(ctx, chatID, user, lang, filename, data)
+	return true, u.createVideoStudioProject(ctx, chatID, user, lang, filename, opts, data)
 }
 
 func (u *BotUseCase) refuseLargeVideoStudioUpload(chatID int64, lang i18n.Language, size string) error {
@@ -212,11 +320,11 @@ func (u *BotUseCase) refuseLargeVideoStudioUpload(chatID int64, lang i18n.Langua
 	)
 }
 
-func (u *BotUseCase) createVideoStudioProject(ctx context.Context, chatID int64, user *domain.User, lang i18n.Language, filename string, data []byte) error {
+func (u *BotUseCase) createVideoStudioProject(ctx context.Context, chatID int64, user *domain.User, lang i18n.Language, filename string, opts domain.VideoShortsOptions, data []byte) error {
 	if strings.TrimSpace(filename) == "" {
 		filename = fmt.Sprintf("video-%d.mp4", time.Now().Unix())
 	}
-	project, err := u.video.CreateProject(ctx, user.ID, nil, filename, bytes.NewReader(data))
+	project, err := u.video.CreateProject(ctx, user.ID, nil, filename, opts, bytes.NewReader(data))
 	if err != nil {
 		log.Printf("video studio: create project failed for user %d: %v", user.ID, err)
 		return u.tg.SendMessage(chatID, i18n.T(lang, "videostudio.upload_failed"))
@@ -297,6 +405,8 @@ func (u *BotUseCase) videoStudioProjectText(lang i18n.Language, project domain.V
 		i18n.T(lang, "videostudio.project_duration", formatVideoStudioDuration(project.DurationSeconds), strings.ToUpper(project.Language)),
 		"",
 		i18n.T(lang, "videostudio.project_counts", len(project.Captions), len(project.Shorts)),
+		i18n.T(lang, "videostudio.project_shorts_options",
+			videoStudioLengthLabel(lang, project.ShortsOptions.Length), videoStudioCountLabel(lang, project.ShortsOptions.Count)),
 	}
 	if project.Analysis.Summary != "" {
 		lines = append(lines, "", project.Analysis.Summary)

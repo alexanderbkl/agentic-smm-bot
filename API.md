@@ -378,12 +378,24 @@ queue API has no webhook), so poll less aggressively (every ~5s).
 ## Video Studio (🎬 Captions & Shorts)
 
 Long-form uploads that are transcribed on-device (whisper.cpp), translated with the configured LLM
-into English, Spanish, Russian and German, and cut into up to five vertical shorts. Processing runs
+into English, Spanish, Russian and German, and cut into vertical shorts. Processing runs
 in a background River `video` queue (one worker), so the upload returns immediately and the client
 polls until `status` is `"ready"` or `"failed"`.
 
-- `POST /api/v1/video-projects` — `multipart/form-data` with a `file` (MP4, MOV, M4V, WEBM, MKV,
-  AVI or MPEG) and an optional `client_id`. Limited to `VIDEO_MAX_UPLOAD_MB` (1 GB by default);
+**Shorts options** (both optional, chosen when the upload starts and returned as
+`shorts_options: { length, count }`):
+
+| Field | Values | Meaning |
+| - | - | - |
+| `shorts_length` | `auto` (default), `under_30s` (12–30 s), `30s_1m` (30–60 s), `1m_2m` (62–120 s), `2m_3m` (122–180 s) | Target length range of every short. `1m_2m` clears TikTok's > 1 min Creator Rewards rule. `auto` picks 18–60 s per moment. |
+| `shorts_count` | `0` (auto, default) or `1`–`5` | Number of shorts. Auto cuts about one per 90 s of source (max 5). Fewer are returned when the video is too short to fit that many non-overlapping clips of the chosen length. |
+
+Unknown values return `400`. Moments are chosen from speech and from an audio-loudness / motion /
+scene-cut activity curve, so videos with little narration still get their most intense moments. A
+cheap vision model (`VIDEO_VISION_PROVIDER`/`VIDEO_VISION_MODEL`) ranks per-candidate frame grids.
+
+- `POST /api/v1/video-projects?client_id=&shorts_length=&shorts_count=` — `multipart/form-data` with
+  a `file` (MP4, MOV, M4V, WEBM, MKV, AVI or MPEG); every query parameter is optional. Limited to `VIDEO_MAX_UPLOAD_MB` (1 GB by default);
   larger uploads return `413` (immediately when `Content-Length` is already too big). → `202
   Accepted` with `{ "project": VideoProject }` in `status: "queued"`. `408` if the body stops
   arriving for 60 s, `429` when 2 projects are already queued/processing, `501` when the server has
@@ -396,10 +408,11 @@ The web app uploads this way, because a single large request does not survive ev
 Next.js `/api/v1` rewrite forwards at most 10 MB of a request body). Each chunk is a separate,
 retryable request of at most 8 MiB.
 
-- `POST /api/v1/video-uploads` — `{ "filename", "size_bytes", "client_id"? }` → `201` `VideoUpload`
-  `{ id, client_id, filename, size_bytes, received_bytes, chunk_size_bytes, created_at, updated_at,
-  complete, progress }`. Size (`413`), client ownership (`403`) and the processing limit (`429`) are
-  checked here, before any data is sent.
+- `POST /api/v1/video-uploads` — `{ "filename", "size_bytes", "client_id"?, "shorts_length"?,
+  "shorts_count"? }` → `201` `VideoUpload` `{ id, client_id, filename, size_bytes, received_bytes,
+  chunk_size_bytes, created_at, updated_at, complete, progress, shorts_options }`. Size (`413`),
+  client ownership (`403`), shorts options (`400`) and the processing limit (`429`) are checked here,
+  before any data is sent.
 - `PATCH /api/v1/video-uploads/{id}?offset=N` — raw `application/octet-stream` body of at most
   `chunk_size_bytes` → `200` `VideoUpload`. `offset` may rewind (re-sending a chunk whose response
   was lost replaces everything from there) but not skip past `received_bytes` (`409`). A failed
@@ -430,9 +443,11 @@ discards the oldest), and uploads without new data for 24 h are deleted.
   `short-render` (`?lang=&index=`). Add `download=1` to force an attachment.
 
 Each ready project carries one `captions` entry per language with `srt_url`/`vtt_url`, an `analysis`
-summary/hook/tags, `assets` URLs, and `shorts` with `start`/`end`, `title`, `hook`, `reason`,
-`score`, `video_url`, `poster_url` and cached `renders`. Shorts are 9:16 with the source-language
-captions burned in. If a translation fails, that track falls back to the source text and the reason
+summary/hook/tags, `assets` URLs, `shorts_options`, and `shorts` with `start`/`end`, `title`, `hook`,
+`reason`, `score`, `overlay_title`, `overlay_titles` (per caption language), `video_url`,
+`poster_url` and cached `renders`. Shorts are 9:16 with the source-language captions burned in, and
+open with `overlay_title` shown for ~3.5 s at the top in the same caption style. Language renders
+use that language's overlay title. If a translation fails, that track falls back to the source text and the reason
 is reported in `translation_errors`.
 
 ## Authenticated media streaming

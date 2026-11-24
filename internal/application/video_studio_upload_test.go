@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/videostore"
 )
 
@@ -37,20 +38,20 @@ func TestStartUploadEvictsTheOldestPendingUpload(t *testing.T) {
 
 	var ids []string
 	for i := 0; i < MaxPendingVideoUploadsPerUser; i++ {
-		u, err := studio.StartUpload(ctx, 1, nil, "clip.mp4", 10)
+		u, err := studio.StartUpload(ctx, 1, nil, "clip.mp4", 10, domain.VideoShortsOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, u.ID)
 	}
 	ageUpload(t, baseDir, ids[0], time.Hour)
-	other, err := studio.StartUpload(ctx, 2, nil, "clip.mp4", 10)
+	other, err := studio.StartUpload(ctx, 2, nil, "clip.mp4", 10, domain.VideoShortsOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ageUpload(t, baseDir, other.ID, 2*time.Hour)
 
-	if _, err := studio.StartUpload(ctx, 1, nil, "clip.mp4", 10); err != nil {
+	if _, err := studio.StartUpload(ctx, 1, nil, "clip.mp4", 10, domain.VideoShortsOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := studio.GetUpload(ctx, 1, ids[0]); !errors.Is(err, ErrVideoUploadNotFound) {
@@ -69,11 +70,11 @@ func TestStartUploadEvictsTheOldestPendingUpload(t *testing.T) {
 func TestPruneStaleUploadsRemovesOnlyIdleUploads(t *testing.T) {
 	ctx := context.Background()
 	studio, baseDir := newUploadTestStudio(t)
-	stale, err := studio.StartUpload(ctx, 1, nil, "old.mp4", 10)
+	stale, err := studio.StartUpload(ctx, 1, nil, "old.mp4", 10, domain.VideoShortsOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := studio.StartUpload(ctx, 1, nil, "new.mp4", 10)
+	fresh, err := studio.StartUpload(ctx, 1, nil, "new.mp4", 10, domain.VideoShortsOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestPruneStaleUploadsRemovesOnlyIdleUploads(t *testing.T) {
 func TestWriteUploadChunkRejectsConcurrentWrites(t *testing.T) {
 	ctx := context.Background()
 	studio, _ := newUploadTestStudio(t)
-	u, err := studio.StartUpload(ctx, 1, nil, "clip.mp4", 10)
+	u, err := studio.StartUpload(ctx, 1, nil, "clip.mp4", 10, domain.VideoShortsOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,5 +122,29 @@ func TestWriteUploadChunkRejectsConcurrentWrites(t *testing.T) {
 	got, err := studio.GetUpload(ctx, 1, u.ID)
 	if err != nil || got.ReceivedBytes != 5 {
 		t.Fatalf("received = %+v, %v; want 5 bytes", got, err)
+	}
+}
+
+// Shorts options chosen when an upload starts must survive the manifest
+// round-trip so CompleteUpload can pass them to the project.
+func TestStartUploadStoresShortsOptions(t *testing.T) {
+	ctx := context.Background()
+	studio, _ := newUploadTestStudio(t)
+	opts := domain.VideoShortsOptions{Length: domain.ShortsLength1mTo2m, Count: 3}
+	u, err := studio.StartUpload(ctx, 1, nil, "clip.mp4", 10, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := studio.GetUpload(ctx, 1, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ShortsOptions != opts {
+		t.Fatalf("shorts options = %+v, want %+v", got.ShortsOptions, opts)
+	}
+
+	bad := domain.VideoShortsOptions{Length: "10m", Count: 1}
+	if _, err := studio.StartUpload(ctx, 1, nil, "clip.mp4", 10, bad); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("invalid options error = %v, want ErrInvalidInput", err)
 	}
 }

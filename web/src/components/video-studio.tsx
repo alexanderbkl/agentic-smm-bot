@@ -12,6 +12,7 @@ import {
   Play,
   Sparkles,
   Trash2,
+  Type,
   Upload,
   X,
 } from "lucide-react";
@@ -27,9 +28,15 @@ import type {
   VideoProject,
   VideoProjectListResponse,
   VideoProjectShort,
+  VideoShortsLength,
+  VideoShortsOptions,
 } from "@/types/api";
 
 type Tab = "overview" | "transcript" | "captions";
+
+const SHORTS_LENGTHS: VideoShortsLength[] = ["auto", "under_30s", "30s_1m", "1m_2m", "2m_3m"];
+const SHORTS_COUNTS = [0, 1, 2, 3, 4, 5];
+const DEFAULT_SHORTS_OPTIONS: VideoShortsOptions = { length: "auto", count: 0 };
 
 const cardClass = "rounded-[var(--radius)] border border-border bg-sidebar";
 
@@ -74,6 +81,7 @@ export function VideoStudio() {
   const [renderingKey, setRenderingKey] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [isDragging, setIsDragging] = useState(false);
+  const [shortsOptions, setShortsOptions] = useState<VideoShortsOptions>(DEFAULT_SHORTS_OPTIONS);
 
   const loadProjects = useCallback(async () => {
     try {
@@ -141,6 +149,7 @@ export function VideoStudio() {
         // checks size, client and queue before any bytes are sent.
         const project = await uploadVideoInChunks(file, {
           clientId: uploadClientId ? Number(uploadClientId) : null,
+          shorts: shortsOptions,
           onProgress: (sent, total) => {
             setUploadPercent(total > 0 ? Math.min(100, Math.floor((sent / total) * 100)) : null);
           },
@@ -167,7 +176,7 @@ export function VideoStudio() {
         }
       }
     },
-    [loadProjects, notify, t, uploadClientId],
+    [loadProjects, notify, shortsOptions, t, uploadClientId],
   );
 
   const onFiles = useCallback(
@@ -333,6 +342,11 @@ export function VideoStudio() {
             />
           </div>
         </div>
+        <ShortsOptionsPicker
+          disabled={isUploading}
+          onChange={(patch) => setShortsOptions((current) => ({ ...current, ...patch }))}
+          value={shortsOptions}
+        />
         <p className="mt-3 text-xs text-foreground/50">{t("videoStudio.dragHint")}</p>
       </section>
 
@@ -426,6 +440,76 @@ export function VideoStudio() {
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+function useShortsLabels() {
+  const t = useT();
+  return useMemo(
+    () => ({
+      length: (length: VideoShortsLength) => t(`videoStudio.length.${length}` as const),
+      count: (count: number) => (count > 0 ? String(count) : t("videoStudio.count.auto")),
+    }),
+    [t],
+  );
+}
+
+function ShortsOptionsPicker({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: VideoShortsOptions;
+  onChange: (patch: Partial<VideoShortsOptions>) => void;
+  disabled: boolean;
+}) {
+  const t = useT();
+  const labels = useShortsLabels();
+  const chip = (selected: boolean) =>
+    cn(
+      "inline-flex min-h-10 min-w-10 items-center justify-center rounded-[var(--radius-control)] border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50",
+      selected
+        ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,var(--bg))] text-foreground"
+        : "border-border text-foreground/70 hover:bg-background",
+    );
+  return (
+    <div className="mt-4 grid gap-4 border-t border-border pt-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <fieldset className="min-w-0">
+        <legend className="text-xs font-medium text-foreground/80">{t("videoStudio.shortsLength")}</legend>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {SHORTS_LENGTHS.map((length) => (
+            <button
+              aria-pressed={value.length === length}
+              className={chip(value.length === length)}
+              disabled={disabled}
+              key={length}
+              onClick={() => onChange({ length })}
+              type="button"
+            >
+              {labels.length(length)}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="min-w-0">
+        <legend className="text-xs font-medium text-foreground/80">{t("videoStudio.shortsCount")}</legend>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {SHORTS_COUNTS.map((count) => (
+            <button
+              aria-pressed={value.count === count}
+              className={chip(value.count === count)}
+              disabled={disabled}
+              key={count}
+              onClick={() => onChange({ count })}
+              type="button"
+            >
+              {labels.count(count)}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <p className="text-xs text-foreground/60 md:col-span-2">{t("videoStudio.shortsHint")}</p>
     </div>
   );
 }
@@ -635,7 +719,9 @@ function OverviewTab({
   renderingKey: string | null;
 }) {
   const t = useT();
+  const labels = useShortsLabels();
   const analysis = detail.analysis;
+  const options = detail.shorts_options;
   return (
     <div className="space-y-5">
       <section>
@@ -681,7 +767,14 @@ function OverviewTab({
       </section>
       {detail.shorts.length > 0 ? (
         <section>
-          <h3 className="text-sm font-semibold text-foreground">{t("videoStudio.shorts")}</h3>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-sm font-semibold text-foreground">{t("videoStudio.shorts")}</h3>
+            {options ? (
+              <span className="text-xs text-foreground/60">
+                {t("videoStudio.shortsOptionsSummary", { length: labels.length(options.length), count: labels.count(options.count) })}
+              </span>
+            ) : null}
+          </div>
           <div className="mt-2">
             <ShortsGrid detail={detail} onRenderShort={onRenderShort} renderingKey={renderingKey} />
           </div>
@@ -780,6 +873,17 @@ function ShortsGrid({
           </div>
           <div className="space-y-2 p-3">
             <h3 className="text-sm font-semibold leading-5 text-foreground">{short.title || t("videoStudio.untitledShort")}</h3>
+            {short.overlay_title ? (
+              <p className="flex items-start gap-1.5 text-xs text-foreground/80">
+                <Type aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                <span>
+                  <span className="sr-only">{t("videoStudio.overlayTitle")}: </span>
+                  <span className="font-semibold uppercase tracking-wide" title={t("videoStudio.overlayTitle")}>
+                    {short.overlay_title}
+                  </span>
+                </span>
+              </p>
+            ) : null}
             {short.hook ? <p className="text-xs italic text-foreground/70">“{short.hook}”</p> : null}
             {short.reason ? <p className="text-xs text-foreground/60">{short.reason}</p> : null}
             <p className="text-[11px] text-foreground/50">

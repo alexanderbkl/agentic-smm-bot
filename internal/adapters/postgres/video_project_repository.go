@@ -49,7 +49,7 @@ func (r *VideoProjectRepository) Create(ctx context.Context, project *domain.Vid
 	if err != nil {
 		return fmt.Errorf("marshal video assets: %w", err)
 	}
-	metadata, err := marshalJSON(project.Metadata, map[string]any{})
+	metadata, err := marshalJSON(videoProjectMetadata(project), map[string]any{})
 	if err != nil {
 		return fmt.Errorf("marshal video metadata: %w", err)
 	}
@@ -272,17 +272,20 @@ func (r *VideoProjectRepository) UpdateAssets(ctx context.Context, id int64, ass
 	return requireVideoProject(result.RowsAffected)
 }
 
+// UpdateMetadata merges metadata into the stored object with a JSONB ||,
+// so keys written at creation (shorts_options) or by UpdateProgress survive.
 func (r *VideoProjectRepository) UpdateMetadata(ctx context.Context, id int64, metadata map[string]any) error {
 	encoded, err := marshalJSON(metadata, map[string]any{})
 	if err != nil {
 		return fmt.Errorf("marshal video metadata: %w", err)
 	}
-	vp := r.q.VideoProject
-	result, err := vp.WithContext(ctx).Where(vp.ID.Eq(id)).UpdateSimple(
-		vp.Metadata.Value(encoded),
-	)
-	if err != nil {
-		return fmt.Errorf("update video project metadata: %w", err)
+	result := r.q.VideoProject.WithContext(ctx).UnderlyingDB().Exec(`
+		UPDATE video_projects
+		SET metadata = metadata || ?::jsonb,
+		    updated_at = now()
+		WHERE id = ? AND deleted_at IS NULL`, encoded, id)
+	if result.Error != nil {
+		return fmt.Errorf("update video project metadata: %w", result.Error)
 	}
 	return requireVideoProject(result.RowsAffected)
 }
@@ -407,8 +410,33 @@ func toDomainVideoProject(record *model.VideoProject) (*domain.VideoProject, err
 		Analysis:        analysis,
 		Shorts:          shorts,
 		Assets:          assets,
+		ShortsOptions:   shortsOptionsFromMetadata(metadata),
 		Metadata:        metadata,
 		CreatedAt:       record.CreatedAt,
 		UpdatedAt:       record.UpdatedAt,
 	}, nil
+}
+
+const shortsOptionsMetadataKey = "shorts_options"
+
+// videoProjectMetadata returns the metadata to store for a new project,
+// including the typed ShortsOptions.
+func videoProjectMetadata(project *domain.VideoProject) map[string]any {
+	metadata := make(map[string]any, len(project.Metadata)+1)
+	for key, value := range project.Metadata {
+		metadata[key] = value
+	}
+	options := project.ShortsOptions.Normalized()
+	metadata[shortsOptionsMetadataKey] = map[string]any{"length": options.Length, "count": options.Count}
+	return metadata
+}
+
+func shortsOptionsFromMetadata(metadata map[string]any) domain.VideoShortsOptions {
+	var options domain.VideoShortsOptions
+	if raw, ok := metadata[shortsOptionsMetadataKey]; ok {
+		if encoded, err := json.Marshal(raw); err == nil {
+			_ = json.Unmarshal(encoded, &options)
+		}
+	}
+	return options.Normalized()
 }

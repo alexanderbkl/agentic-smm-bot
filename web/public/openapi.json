@@ -2660,7 +2660,7 @@
         ],
         "operationId": "createVideoProject",
         "summary": "Upload a long video and start the caption/shorts pipeline",
-        "description": "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default) in a single request. The file part is streamed straight to disk, so memory use does not grow with file size. For large files prefer the resumable `POST /api/v1/video-uploads` flow: a single request can be cut short by a proxy, and an upload that stops sending data for 60 s gets 408. Returns 202 when the upload is stored; processing then runs in a single background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and up to five vertical shorts. Poll `GET /api/v1/video-projects/{id}` every ~5 s and read `progress` (0-100) plus `stage` for the current step. At most 2 projects per user may be uploaded/queued/processing at once; further uploads get 429.",
+        "description": "Accepts a multipart video upload (up to `VIDEO_MAX_UPLOAD_MB`, 1 GB by default) in a single request. The file part is streamed straight to disk, so memory use does not grow with file size. For large files prefer the resumable `POST /api/v1/video-uploads` flow: a single request can be cut short by a proxy, and an upload that stops sending data for 60 s gets 408. Returns 202 when the upload is stored; processing then runs in a single background worker, checkpointing transcript, four translated caption tracks, a full MP4 with subtitle tracks, and one to five vertical shorts (length and count set by `shorts_length`/`shorts_count`, automatic by default; each opens with a title overlay). Poll `GET /api/v1/video-projects/{id}` every ~5 s and read `progress` (0-100) plus `stage` for the current step. At most 2 projects per user may be uploaded/queued/processing at once; further uploads get 429.",
         "parameters": [
           {
             "name": "client_id",
@@ -2670,6 +2670,33 @@
               "format": "int64"
             },
             "description": "Optional client (brand) to attach the video to"
+          },
+          {
+            "name": "shorts_length",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "under_30s",
+                "30s_1m",
+                "1m_2m",
+                "2m_3m"
+              ],
+              "default": "auto"
+            },
+            "description": "Shorts length range; 1m_2m clears TikTok's > 1 min monetization rule"
+          },
+          {
+            "name": "shorts_count",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5,
+              "default": 0
+            },
+            "description": "Number of shorts; 0 means automatic"
           }
         ],
         "requestBody": {
@@ -2727,7 +2754,7 @@
         ],
         "operationId": "startVideoUpload",
         "summary": "Start a resumable (chunked) video upload",
-        "description": "Recommended for anything larger than a few MB, and what the web app uses: a single large request can be cut short by proxies (the web app's `/api/v1` proxy forwards at most 10 MB of a body). The size limit, client ownership and the 2-projects-per-user processing limit are all checked here, before any video data is sent. Send the bytes with `PATCH /api/v1/video-uploads/{id}`, then call `/complete`. A user keeps at most 3 unfinished uploads (starting another discards the oldest), and uploads that receive no data for 24 hours are deleted.",
+        "description": "Recommended for anything larger than a few MB, and what the web app uses: a single large request can be cut short by proxies (the web app's `/api/v1` proxy forwards at most 10 MB of a body). The size limit, client ownership, shorts options and the 2-projects-per-user processing limit are all checked here, before any video data is sent. Send the bytes with `PATCH /api/v1/video-uploads/{id}`, then call `/complete`. A user keeps at most 3 unfinished uploads (starting another discards the oldest), and uploads that receive no data for 24 hours are deleted.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5346,7 +5373,18 @@
           },
           "score": {
             "type": "number",
-            "description": "Local transcript-based score"
+            "description": "Local score blending speech and audio/motion activity"
+          },
+          "overlay_title": {
+            "type": "string",
+            "description": "Title burned into the first ~3.5 s of the short, in the caption style"
+          },
+          "overlay_titles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Overlay title per caption language, used by language renders"
           },
           "video_url": {
             "type": "string"
@@ -5408,6 +5446,32 @@
           "tags",
           "topics",
           "language"
+        ]
+      },
+      "VideoShortsOptions": {
+        "type": "object",
+        "properties": {
+          "length": {
+            "type": "string",
+            "description": "Target length range of every short",
+            "enum": [
+              "auto",
+              "under_30s",
+              "30s_1m",
+              "1m_2m",
+              "2m_3m"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "Number of shorts; 0 means automatic"
+          }
+        },
+        "required": [
+          "length",
+          "count"
         ]
       },
       "VideoProjectAssets": {
@@ -5518,6 +5582,9 @@
           "analysis": {
             "$ref": "#/components/schemas/VideoProjectAnalysis"
           },
+          "shorts_options": {
+            "$ref": "#/components/schemas/VideoShortsOptions"
+          },
           "shorts": {
             "type": "array",
             "items": {
@@ -5550,6 +5617,7 @@
           "updated_at",
           "captions",
           "analysis",
+          "shorts_options",
           "shorts",
           "assets"
         ]
@@ -5633,6 +5701,23 @@
             ],
             "format": "int64",
             "description": "Optional client (brand) to attach the video to"
+          },
+          "shorts_length": {
+            "type": "string",
+            "description": "Shorts length range: auto (default, 18-60 s), under_30s (12-30 s), 30s_1m (30-60 s), 1m_2m (62-120 s, TikTok monetization) or 2m_3m (122-180 s)",
+            "enum": [
+              "auto",
+              "under_30s",
+              "30s_1m",
+              "1m_2m",
+              "2m_3m"
+            ]
+          },
+          "shorts_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "Number of shorts, 1-5; 0 or omitted means automatic (about one per 90 s, max 5)"
           }
         },
         "required": [
@@ -5688,6 +5773,9 @@
           "progress": {
             "type": "number",
             "description": "received_bytes / size_bytes (0-1)"
+          },
+          "shorts_options": {
+            "$ref": "#/components/schemas/VideoShortsOptions"
           }
         },
         "required": [
@@ -5700,7 +5788,8 @@
           "created_at",
           "updated_at",
           "complete",
-          "progress"
+          "progress",
+          "shorts_options"
         ]
       },
       "VideoShortRenderRequest": {

@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"os"
 	"strings"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
@@ -26,4 +27,58 @@ func NewLLMProviders() map[string]ports.LLMProvider {
 		ports.LLMProviderOpenAI: NewLLMProvider(ports.LLMProviderOpenAI),
 		ports.LLMProviderGemini: NewLLMProvider(ports.LLMProviderGemini),
 	}
+}
+
+// Default cheap multimodal models for Video Studio shorts ranking.
+const (
+	DefaultGeminiVisionModel = "gemini-2.5-flash-lite"
+	DefaultOpenAIVisionModel = "gpt-4o-mini"
+)
+
+// NewVideoVisionRunner returns the cheap vision model used to rank Video
+// Studio shorts from frame grids, and a "provider/model" label for logs.
+// provider is "gemini", "openai", "none"/"off", or empty/"auto" (Gemini when
+// GEMINI_API_KEY is set, else OpenAI when OPENAI_API_KEY is set). It
+// returns a nil runner when the provider is disabled, unknown or has no API
+// key, so callers fall back to the main LLM.
+func NewVideoVisionRunner(provider, model string) (ports.VideoTaskRunner, string) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	model = strings.TrimSpace(model)
+	if provider == "" || provider == "auto" {
+		switch {
+		case os.Getenv("GEMINI_API_KEY") != "":
+			provider = ports.LLMProviderGemini
+		case os.Getenv("OPENAI_API_KEY") != "":
+			provider = ports.LLMProviderOpenAI
+		default:
+			return nil, ""
+		}
+	}
+	switch provider {
+	case ports.LLMProviderGemini:
+		p := NewGeminiProvider()
+		if p.apiKey == "" {
+			return nil, ""
+		}
+		p.model = firstNonEmpty(model, DefaultGeminiVisionModel)
+		return p, provider + "/" + p.model
+	case ports.LLMProviderOpenAI:
+		p := NewOpenAIProvider()
+		if p.apiKey == "" {
+			return nil, ""
+		}
+		p.model = firstNonEmpty(model, DefaultOpenAIVisionModel)
+		return p, provider + "/" + p.model
+	default:
+		return nil, ""
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }

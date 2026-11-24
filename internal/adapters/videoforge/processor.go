@@ -276,22 +276,32 @@ func (p *Processor) Poster(ctx context.Context, path, output string) error {
 	return err
 }
 
-func (p *Processor) ContactSheet(ctx context.Context, path, output string, frames int) error {
-	if frames <= 0 {
-		frames = 9
-	}
-	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+func (p *Processor) ContactSheet(ctx context.Context, req ports.ContactSheetRequest) error {
+	if err := os.MkdirAll(filepath.Dir(req.OutputPath), 0o755); err != nil {
 		return err
 	}
-	_, err := p.run(ctx, "contact-sheet", path, "-o", output, "--frames", strconv.Itoa(frames))
+	args := []string{"contact-sheet", req.SourcePath, "-o", req.OutputPath,
+		"--frames", strconv.Itoa(positiveOr(req.Frames, 9)),
+		"--cols", strconv.Itoa(positiveOr(req.Columns, 3)),
+		"--cell", strconv.Itoa(positiveOr(req.CellWidth, 480)),
+	}
+	if req.End > req.Start {
+		args = append(args,
+			"--start", fmt.Sprintf("%.3f", req.Start),
+			"--end", fmt.Sprintf("%.3f", req.End))
+	}
+	_, err := p.run(ctx, args...)
 	return err
 }
 
-func (p *Processor) PlanShorts(ctx context.Context, wordsPath string, limit int, workdir string) ([]ports.ShortCandidate, error) {
-	if limit <= 0 {
-		limit = 12
+func (p *Processor) PlanShorts(ctx context.Context, req ports.ShortPlanRequest) ([]ports.ShortCandidate, error) {
+	args := []string{"plan-shorts", "--words", req.WordsPath, "--n", strconv.Itoa(positiveOr(req.Limit, 12))}
+	if req.MinDuration > 0 && req.MaxDuration > req.MinDuration {
+		args = append(args,
+			"--min-dur", fmt.Sprintf("%.1f", req.MinDuration),
+			"--max-dur", fmt.Sprintf("%.1f", req.MaxDuration))
 	}
-	out, err := p.run(ctx, "plan-shorts", "--words", wordsPath, "--n", strconv.Itoa(limit))
+	out, err := p.run(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -302,6 +312,41 @@ func (p *Processor) PlanShorts(ctx context.Context, wordsPath string, limit int,
 		return nil, fmt.Errorf("decode videoforge shorts plan: %w", err)
 	}
 	return parsed.Candidates, nil
+}
+
+func (p *Processor) Activity(ctx context.Context, path string) (*ports.VideoActivity, error) {
+	out, err := p.run(ctx, "activity", path)
+	if err != nil {
+		return nil, err
+	}
+	var activity ports.VideoActivity
+	if err := json.Unmarshal(out, &activity); err != nil {
+		return nil, fmt.Errorf("decode videoforge activity: %w", err)
+	}
+	if activity.Step <= 0 {
+		activity.Step = 1
+	}
+	return &activity, nil
+}
+
+func positiveOr(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+// titleArgs passes a summary title overlay to vf clip/burn-srt.
+func titleArgs(title string, seconds float64) []string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return nil
+	}
+	args := []string{"--title", title}
+	if seconds > 0 {
+		args = append(args, "--title-seconds", fmt.Sprintf("%.2f", seconds))
+	}
+	return args
 }
 
 func (p *Processor) RenderClip(ctx context.Context, req ports.VideoClipRequest) error {
@@ -322,10 +367,11 @@ func (p *Processor) RenderClip(ctx context.Context, req ports.VideoClipRequest) 
 		if req.WordsPath != "" {
 			args = append(args, "--asr", req.WordsPath)
 		}
-		if req.Upper {
-			args = append(args, "--upper")
-		}
 	}
+	if req.Upper && (req.Captions || strings.TrimSpace(req.Title) != "") {
+		args = append(args, "--upper")
+	}
+	args = append(args, titleArgs(req.Title, req.TitleSeconds)...)
 	_, err := p.run(ctx, args...)
 	return err
 }
@@ -359,6 +405,7 @@ func (p *Processor) BurnSRT(ctx context.Context, req ports.VideoSRTRequest) erro
 	if req.Vertical {
 		args = append(args, "--vertical")
 	}
+	args = append(args, titleArgs(req.Title, req.TitleSeconds)...)
 	_, err := p.run(ctx, args...)
 	return err
 }

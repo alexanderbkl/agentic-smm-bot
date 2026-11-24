@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -130,5 +131,26 @@ func TestLLMChoiceRowsIncludeDeepSeek(t *testing.T) {
 	}
 	if got := rows[0][0].Text; !strings.Contains(got, "DeepSeek") {
 		t.Fatalf("deepseek label = %q", got)
+	}
+}
+
+// Charging happens when the project is created (once per upload), not in
+// the processing job, which River may retry.
+func TestVideoStudioChargesOnProjectCreation(t *testing.T) {
+	studio, _ := newUploadTestStudio(t)
+	usage := &recordingUsage{}
+	studio.SetBilling(fakeAccounts{balance: 1}, usage)
+	ctx := context.Background()
+
+	project, err := studio.createProjectFromSource(ctx, 7, nil, "clip.mp4", domain.VideoShortsOptions{},
+		t.TempDir(), filepath.Join(t.TempDir(), "clip.mp4"), 1024)
+	if err != nil {
+		t.Fatalf("createProjectFromSource: %v", err)
+	}
+	if project.DurationSeconds != 60 {
+		t.Fatalf("duration = %v, want 60 from the probe", project.DurationSeconds)
+	}
+	if len(usage.events) != 1 || math.Abs(usage.events[0].CostUSD-0.01) > 1e-9 {
+		t.Fatalf("events = %+v, want one $0.01 charge", usage.events)
 	}
 }

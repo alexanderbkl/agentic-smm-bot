@@ -196,6 +196,21 @@ func (v *VideoStudio) createProjectFromSource(ctx context.Context, userID int64,
 		ShortsOptions:   opts.Normalized(),
 		Metadata:        map[string]any{},
 	}
+	// Charge once, here: River retries the processing job, so billing inside
+	// process() would charge a failed project again on every attempt. A
+	// failed probe leaves the project unbilled; processing fails on its own
+	// probe anyway.
+	if v.processor != nil {
+		if info, probeErr := v.processor.Probe(ctx, sourcePath); probeErr == nil && info.Duration > 0 {
+			project.DurationSeconds = info.Duration
+			project.Width = info.Width
+			project.Height = info.Height
+			if err := v.chargeStudio(ctx, project); err != nil {
+				_ = v.store.Remove(dir)
+				return nil, err
+			}
+		}
+	}
 	if err := v.projects.Create(ctx, project); err != nil {
 		_ = v.store.Remove(dir)
 		return nil, err
@@ -336,13 +351,6 @@ func (v *VideoStudio) process(ctx context.Context, project *domain.VideoProject)
 	project.DurationSeconds = info.Duration
 	project.Width = info.Width
 	project.Height = info.Height
-
-	// Bill the per-minute price now that the duration is known: doing it
-	// before transcription means an unfunded project fails fast instead of
-	// finishing for free.
-	if err := v.chargeStudio(ctx, project); err != nil {
-		return err
-	}
 
 	v.reportProgress(ctx, project.ID, 25, "Transcribing the audio")
 	// 1. Detect language from a short sample, then transcribe everything.

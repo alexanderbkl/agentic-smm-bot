@@ -200,12 +200,15 @@ func (v *VideoStudio) createProjectFromSource(ctx context.Context, userID int64,
 	// process() would charge a failed project again on every attempt. A
 	// failed probe leaves the project unbilled; processing fails on its own
 	// probe anyway.
+	charged := 0.0
 	if v.processor != nil {
 		if info, probeErr := v.processor.Probe(ctx, sourcePath); probeErr == nil && info.Duration > 0 {
 			project.DurationSeconds = info.Duration
 			project.Width = info.Width
 			project.Height = info.Height
-			if err := v.chargeStudio(ctx, project); err != nil {
+			var err error
+			charged, err = v.chargeStudio(ctx, project)
+			if err != nil {
 				_ = v.store.Remove(dir)
 				return nil, err
 			}
@@ -214,6 +217,13 @@ func (v *VideoStudio) createProjectFromSource(ctx context.Context, userID int64,
 	if err := v.projects.Create(ctx, project); err != nil {
 		_ = v.store.Remove(dir)
 		return nil, err
+	}
+	if charged > 0 {
+		// Remember the charge so a permanently failed run can be refunded
+		// exactly once.
+		if err := v.projects.SetChargedAmount(ctx, project.ID, charged); err != nil {
+			log.Printf("video studio: record charge for project %d: %v", project.ID, err)
+		}
 	}
 	if err := v.jobs.EnqueueProcessVideoProject(ctx, project.ID); err != nil {
 		_ = v.projects.UpdateStatus(ctx, project.ID, domain.VideoProjectStatusFailed, "could not queue processing")
@@ -306,7 +316,10 @@ func (v *VideoStudio) ReconcileOrphans(ctx context.Context) (int64, error) {
 		"processing was interrupted before it finished (the server restarted or ran out of memory). Upload the video again.")
 }
 
-func (v *VideoStudio) ProcessProject(ctx context.Context, projectID int64) error {
+// ProcessProject runs the whole pipeline for one project. finalAttempt is
+// true on the last River attempt, after which a failure is permanent and the
+// per-minute charge is refunded.
+func (v *VideoStudio) ProcessProject(ctx context.Context, projectID int64, finalAttempt bool) error {
 	project, err := v.projects.FindByID(ctx, projectID)
 	if err != nil {
 		return err
@@ -324,6 +337,9 @@ func (v *VideoStudio) ProcessProject(ctx context.Context, projectID int64) error
 		// Permanent and transient failures both surface to the UI; River
 		// retries a couple of times before discarding the job.
 		_ = v.projects.UpdateStatus(ctx, projectID, domain.VideoProjectStatusFailed, friendlyVideoError(err))
+		if finalAttempt {
+			v.refundProject(ctx, project)
+		}
 		return err
 	}
 	return nil
@@ -520,18 +536,19 @@ func shouldReplaceTitle(title string) bool {
 // this is margin, not pass-through — adjust here to reprice the studio.
 const videoStudioPricePerMinuteUSD = 0.01
 
-// chargeStudio deducts the per-minute price for project. A missing account
-// or ledger repository (tests, local dev) leaves the studio unbilled.
-func (v *VideoStudio) chargeStudio(ctx context.Context, project *domain.VideoProject) error {
+// chargeStudio debits the per-minute price for project and returns the
+// amount charged (0 when billing is not wired). A missing account or ledger
+// repository (tests, local dev) leaves the studio unbilled.
+func (v *VideoStudio) chargeStudio(ctx context.Context, project *domain.VideoProject) (float64, error) {
 	if v.accounts == nil || v.usage == nil || project.DurationSeconds <= 0 {
-		return nil
+		return 0, nil
 	}
 	price := project.DurationSeconds / 60.0 * videoStudioPricePerMinuteUSD
 	if price <= 0 {
-		return nil
+		return 0, nil
 	}
 	if err := requireCredit(ctx, v.accounts, project.UserID, price); err != nil {
-		return err
+		return 0, err
 	}
 	if err := v.usage.Record(ctx, domain.UsageEvent{
 		UserID:   project.UserID,
@@ -539,9 +556,31 @@ func (v *VideoStudio) chargeStudio(ctx context.Context, project *domain.VideoPro
 		Provider: "videostudio",
 		CostUSD:  price,
 	}); err != nil {
-		return fmt.Errorf("charge video studio: %w", err)
+		return 0, fmt.Errorf("charge video studio: %w", err)
 	}
-	return nil
+	return price, nil
+}
+
+// refundProject returns the charge for a permanently failed project, exactly
+// once: ClaimRefund flips refunded_at atomically and reports whether this
+// call won the race.
+func (v *VideoStudio) refundProject(ctx context.Context, project *domain.VideoProject) {
+	if v.projects == nil || v.usage == nil || project == nil {
+		return
+	}
+	amount, ok, err := v.projects.ClaimRefund(ctx, project.ID)
+	if err != nil {
+		log.Printf("video studio: refund project %d: %v", project.ID, err)
+		return
+	}
+	if !ok {
+		return
+	}
+	if err := v.usage.Refund(ctx, project.UserID, amount, "videostudio_refund"); err != nil {
+		log.Printf("video studio: refund %s to user %d for project %d: %v", formatCostUSD(amount), project.UserID, project.ID, err)
+		return
+	}
+	log.Printf("video studio: refunded %s to user %d for failed project %d", formatCostUSD(amount), project.UserID, project.ID)
 }
 
 func friendlyVideoError(err error) string {

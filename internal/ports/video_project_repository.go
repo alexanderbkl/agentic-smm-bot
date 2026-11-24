@@ -23,6 +23,13 @@ type VideoProjectRepository interface {
 	// River job remains to finish them, and returns how many it changed.
 	FailOrphaned(ctx context.Context, message string) (int64, error)
 	UpdateStatus(ctx context.Context, id int64, status, errorMessage string) error
+	// SetChargedAmount records what the project was billed, so a failed run
+	// can be refunded exactly once.
+	SetChargedAmount(ctx context.Context, id int64, amountUSD float64) error
+	// ClaimRefund marks the project refunded and returns the amount to
+	// credit. ok is false when nothing was charged or it was already
+	// refunded, which makes refunding idempotent across job retries.
+	ClaimRefund(ctx context.Context, id int64) (amountUSD float64, ok bool, err error)
 	UpdateProbe(ctx context.Context, id int64, info *VideoInfo) error
 	UpdateTranscript(ctx context.Context, id int64, language string, transcript domain.VideoTranscript) error
 	UpdateTranslations(ctx context.Context, id int64, translations map[string][]domain.VideoTranscriptSegment, captions map[string]domain.VideoCaptionFile) error

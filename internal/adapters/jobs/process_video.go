@@ -35,12 +35,14 @@ type ProcessVideoWorker struct {
 	// Process is application.VideoStudio.ProcessProject, injected as a
 	// function to keep this adapter free of an application import cycle
 	// and to make the worker trivial to test.
-	Process func(ctx context.Context, projectID int64) error
+	Process func(ctx context.Context, projectID int64, finalAttempt bool) error
 }
 
 func (w *ProcessVideoWorker) Work(ctx context.Context, job *river.Job[ProcessVideoArgs]) error {
 	if w.Process == nil {
 		return fmt.Errorf("video worker is not configured")
 	}
-	return w.Process(ctx, job.Args.ProjectID)
+	// River retries a failed job; the last attempt is where a failure is
+	// permanent, so the studio refunds the charge there.
+	return w.Process(ctx, job.Args.ProjectID, job.Attempt >= job.MaxAttempts)
 }

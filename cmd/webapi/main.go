@@ -165,7 +165,9 @@ func main() {
 		log.Printf("video studio: ranking shorts with vision model %s", label)
 	}
 
-	videoWorker := &jobs.ProcessVideoWorker{Process: videoStudio.ProcessProject}
+	videoWorker := &jobs.ProcessVideoWorker{Process: func(ctx context.Context, projectID int64, finalAttempt bool) error {
+		return videoStudio.ProcessProject(ctx, projectID, finalAttempt)
+	}}
 	riverClient, err := jobs.NewClient(sqlDB, publishPostWorker, videoWorker)
 	if err != nil {
 		log.Fatalf("river client setup failed: %v", err)

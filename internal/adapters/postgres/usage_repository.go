@@ -22,6 +22,31 @@ func (r *UsageRepository) Record(ctx context.Context, event domain.UsageEvent) e
 	return recordUsage(ctx, r.db, event.UserID, event.Kind, event.Provider, &event.CostUSD)
 }
 
+// Refund credits a previously billed amount back to the user and records the
+// negative usage event in the same transaction, so both the balance and the
+// reported spend move together.
+func (r *UsageRepository) Refund(ctx context.Context, userID int64, costUSD float64, provider string) error {
+	if userID == 0 || costUSD <= 0 {
+		return nil
+	}
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(
+			`UPDATE users SET credit_balance_usd = credit_balance_usd + ? WHERE id = ?`,
+			costUSD, userID,
+		).Error; err != nil {
+			return err
+		}
+		return tx.Exec(
+			`INSERT INTO usage_events (user_id, kind, provider, cost_usd) VALUES (?, ?, ?, ?)`,
+			userID, domain.UsageKindVideo, provider, -costUSD,
+		).Error
+	})
+	if err != nil {
+		return fmt.Errorf("refund usage: %w", err)
+	}
+	return nil
+}
+
 // Report aggregates every period in one pass over the user's ledger rows
 // (served by usage_events_user_id_created_at_idx).
 func (r *UsageRepository) Report(ctx context.Context, userID int64, bounds domain.UsageBounds) (*domain.UsageReport, error) {

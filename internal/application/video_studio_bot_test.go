@@ -19,10 +19,33 @@ type fakeVideoProjectRepository struct {
 	nextID   int64
 	projects map[int64]*domain.VideoProject
 	err      error
+	charged  map[int64]float64
+	refunded map[int64]bool
 }
 
 func newFakeVideoProjectRepository() *fakeVideoProjectRepository {
-	return &fakeVideoProjectRepository{projects: map[int64]*domain.VideoProject{}}
+	return &fakeVideoProjectRepository{
+		projects: map[int64]*domain.VideoProject{},
+		charged:  map[int64]float64{},
+		refunded: map[int64]bool{},
+	}
+}
+
+func (f *fakeVideoProjectRepository) SetChargedAmount(_ context.Context, id int64, amountUSD float64) error {
+	f.charged[id] = amountUSD
+	return nil
+}
+
+func (f *fakeVideoProjectRepository) ClaimRefund(_ context.Context, id int64) (float64, bool, error) {
+	if f.refunded[id] {
+		return 0, false, nil
+	}
+	amount := f.charged[id]
+	if amount <= 0 {
+		return 0, false, nil
+	}
+	f.refunded[id] = true
+	return amount, true, nil
 }
 
 func (f *fakeVideoProjectRepository) CountActive(_ context.Context, userID int64) (int, error) {

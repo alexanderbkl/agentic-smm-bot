@@ -14,7 +14,8 @@ import (
 )
 
 type recordingUsage struct {
-	events []domain.UsageEvent
+	events  []domain.UsageEvent
+	refunds []domain.UsageEvent
 }
 
 func (r *recordingUsage) Record(_ context.Context, event domain.UsageEvent) error {
@@ -24,6 +25,16 @@ func (r *recordingUsage) Record(_ context.Context, event domain.UsageEvent) erro
 
 func (r *recordingUsage) Report(context.Context, int64, domain.UsageBounds) (*domain.UsageReport, error) {
 	return &domain.UsageReport{}, nil
+}
+
+func (r *recordingUsage) Refund(_ context.Context, userID int64, costUSD float64, provider string) error {
+	r.refunds = append(r.refunds, domain.UsageEvent{
+		UserID:   userID,
+		Kind:     domain.UsageKindVideo,
+		Provider: provider,
+		CostUSD:  -costUSD,
+	})
+	return nil
 }
 
 func newBilledStudio(balance float64) (*VideoStudio, *recordingUsage) {
@@ -39,7 +50,7 @@ func TestVideoStudioChargesPerMinute(t *testing.T) {
 	v, usage := newBilledStudio(1)
 	project := &domain.VideoProject{ID: 1, UserID: 7, DurationSeconds: 600}
 
-	if err := v.chargeStudio(context.Background(), project); err != nil {
+	if _, err := v.chargeStudio(context.Background(), project); err != nil {
 		t.Fatalf("chargeStudio: %v", err)
 	}
 	if len(usage.events) != 1 {
@@ -56,7 +67,7 @@ func TestVideoStudioChargesPerMinute(t *testing.T) {
 
 func TestVideoStudioRefusesWithoutCredit(t *testing.T) {
 	v, usage := newBilledStudio(0.05)
-	err := v.chargeStudio(context.Background(), &domain.VideoProject{UserID: 7, DurationSeconds: 600})
+	_, err := v.chargeStudio(context.Background(), &domain.VideoProject{UserID: 7, DurationSeconds: 600})
 	if !errors.Is(err, domain.ErrInsufficientCredit) {
 		t.Fatalf("err = %v, want insufficient credit", err)
 	}
@@ -68,7 +79,7 @@ func TestVideoStudioRefusesWithoutCredit(t *testing.T) {
 // Without billing wired (tests, local dev) the studio stays free.
 func TestVideoStudioUnbilledWithoutBilling(t *testing.T) {
 	v := NewVideoStudio(nil, nil, nil, nil, nil, nil)
-	if err := v.chargeStudio(context.Background(), &domain.VideoProject{UserID: 7, DurationSeconds: 600}); err != nil {
+	if _, err := v.chargeStudio(context.Background(), &domain.VideoProject{UserID: 7, DurationSeconds: 600}); err != nil {
 		t.Fatalf("chargeStudio: %v", err)
 	}
 }
@@ -152,5 +163,51 @@ func TestVideoStudioChargesOnProjectCreation(t *testing.T) {
 	}
 	if len(usage.events) != 1 || math.Abs(usage.events[0].CostUSD-0.01) > 1e-9 {
 		t.Fatalf("events = %+v, want one $0.01 charge", usage.events)
+	}
+}
+
+// failingTranscribe makes the pipeline fail after the charge, which is the
+// path a refund has to cover.
+type failingTranscribe struct{ fakeVideoProcessor }
+
+func (failingTranscribe) Transcribe(context.Context, string, string, string, func(int)) (*domain.VideoTranscript, error) {
+	return nil, errors.New("whisper exploded")
+}
+
+func TestVideoStudioRefundsOnFinalAttemptOnly(t *testing.T) {
+	ctx := context.Background()
+	projects := newFakeVideoProjectRepository()
+	usage := &recordingUsage{}
+	v := NewVideoStudio(projects, nil, failingTranscribe{}, nil, nil, nil)
+	v.SetBilling(fakeAccounts{balance: 1}, usage)
+
+	project := &domain.VideoProject{UserID: 7, SourcePath: filepath.Join(t.TempDir(), "clip.mp4")}
+	if err := projects.Create(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	if err := projects.SetChargedAmount(ctx, project.ID, 0.10); err != nil {
+		t.Fatal(err)
+	}
+
+	// A transient failure is retried, so it must not refund yet.
+	if err := v.ProcessProject(ctx, project.ID, false); err == nil {
+		t.Fatal("expected the first attempt to fail")
+	}
+	if len(usage.refunds) != 0 {
+		t.Fatalf("refunded before the final attempt: %+v", usage.refunds)
+	}
+
+	// The last attempt is permanent: the charge comes back once.
+	if err := v.ProcessProject(ctx, project.ID, true); err == nil {
+		t.Fatal("expected the final attempt to fail")
+	}
+	if err := v.ProcessProject(ctx, project.ID, true); err == nil {
+		t.Fatal("expected a repeated final attempt to fail")
+	}
+	if len(usage.refunds) != 1 {
+		t.Fatalf("refunds = %+v, want exactly one", usage.refunds)
+	}
+	if got := usage.refunds[0]; got.UserID != 7 || got.Provider != "videostudio_refund" || math.Abs(got.CostUSD+0.10) > 1e-9 {
+		t.Fatalf("refund event = %+v", got)
 	}
 }

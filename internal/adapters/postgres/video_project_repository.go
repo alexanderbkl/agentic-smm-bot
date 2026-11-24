@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,11 +18,12 @@ import (
 // artifacts as JSONB (transcript, translations, analysis, shorts, assets,
 // metadata) so each stage can be checkpointed independently.
 type VideoProjectRepository struct {
-	q *query.Query
+	q  *query.Query
+	db *gorm.DB
 }
 
 func NewVideoProjectRepository(db *gorm.DB) *VideoProjectRepository {
-	return &VideoProjectRepository{q: query.Use(db)}
+	return &VideoProjectRepository{q: query.Use(db), db: db}
 }
 
 func (r *VideoProjectRepository) Create(ctx context.Context, project *domain.VideoProject) error {
@@ -164,6 +166,38 @@ func (r *VideoProjectRepository) FailOrphaned(ctx context.Context, message strin
 		return 0, fmt.Errorf("fail orphaned video projects: %w", result.Error)
 	}
 	return result.RowsAffected, nil
+}
+
+// SetChargedAmount records what the project was billed, so a permanently
+// failed run can be refunded exactly once.
+func (r *VideoProjectRepository) SetChargedAmount(ctx context.Context, id int64, amountUSD float64) error {
+	if amountUSD <= 0 {
+		return nil
+	}
+	if err := r.db.WithContext(ctx).
+		Exec("UPDATE video_projects SET charged_usd = ? WHERE id = ?", amountUSD, id).Error; err != nil {
+		return fmt.Errorf("set video project charged amount: %w", err)
+	}
+	return nil
+}
+
+// ClaimRefund atomically marks the project refunded and returns the amount to
+// credit. The WHERE clause makes a second call (job retry, duplicate failure)
+// a no-op instead of a second refund.
+func (r *VideoProjectRepository) ClaimRefund(ctx context.Context, id int64) (float64, bool, error) {
+	var charged float64
+	err := r.db.WithContext(ctx).Raw(
+		`UPDATE video_projects SET refunded_at = now()
+		 WHERE id = ? AND refunded_at IS NULL AND charged_usd > 0
+		 RETURNING charged_usd`, id,
+	).Row().Scan(&charged)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("claim video project refund: %w", err)
+	}
+	return charged, charged > 0, nil
 }
 
 func (r *VideoProjectRepository) UpdateStatus(ctx context.Context, id int64, status, errorMessage string) error {

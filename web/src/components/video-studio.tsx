@@ -10,7 +10,6 @@ import {
   Film,
   LoaderCircle,
   Play,
-  Scissors,
   Sparkles,
   Trash2,
   Upload,
@@ -30,7 +29,7 @@ import type {
   VideoProjectShort,
 } from "@/types/api";
 
-type Tab = "overview" | "transcript" | "captions" | "shorts";
+type Tab = "overview" | "transcript" | "captions";
 
 const cardClass = "rounded-[var(--radius)] border border-border bg-sidebar";
 
@@ -488,7 +487,6 @@ function ProjectDetail({
     { key: "overview", label: t("videoStudio.tab.overview"), icon: Sparkles },
     { key: "transcript", label: t("videoStudio.tab.transcript"), icon: Captions },
     { key: "captions", label: t("videoStudio.tab.captions"), icon: Download },
-    { key: "shorts", label: t("videoStudio.tab.shorts"), icon: Scissors },
   ];
   const preview = buildVideoProjectMediaUrl(detail.assets.preview_url || detail.assets.subtitled_url || detail.assets.source_url);
 
@@ -582,7 +580,7 @@ function ProjectDetail({
 
       <div className="p-4 sm:p-5">
         {tab === "overview" ? (
-          <OverviewTab detail={detail} />
+          <OverviewTab detail={detail} onRenderShort={onRenderShort} renderingKey={renderingKey} />
         ) : null}
         {tab === "transcript" ? (
           <div className="space-y-3">
@@ -622,15 +620,20 @@ function ProjectDetail({
           </div>
         ) : null}
         {tab === "captions" ? <CaptionsTab detail={detail} /> : null}
-        {tab === "shorts" ? (
-          <ShortsTab detail={detail} onRenderShort={onRenderShort} renderingKey={renderingKey} />
-        ) : null}
       </div>
     </div>
   );
 }
 
-function OverviewTab({ detail }: { detail: VideoProject }) {
+function OverviewTab({
+  detail,
+  onRenderShort,
+  renderingKey,
+}: {
+  detail: VideoProject;
+  onRenderShort: (short: VideoProjectShort, language: string) => Promise<void>;
+  renderingKey: string | null;
+}) {
   const t = useT();
   const analysis = detail.analysis;
   return (
@@ -676,6 +679,14 @@ function OverviewTab({ detail }: { detail: VideoProject }) {
           </a>
         ) : null}
       </section>
+      {detail.shorts.length > 0 ? (
+        <section>
+          <h3 className="text-sm font-semibold text-foreground">{t("videoStudio.shorts")}</h3>
+          <div className="mt-2">
+            <ShortsGrid detail={detail} onRenderShort={onRenderShort} renderingKey={renderingKey} />
+          </div>
+        </section>
+      ) : null}
       {detail.assets.contact_sheet_url ? (
         <section>
           <h3 className="text-sm font-semibold text-foreground">{t("videoStudio.contactSheet")}</h3>
@@ -732,7 +743,7 @@ function CaptionsTab({ detail }: { detail: VideoProject }) {
   );
 }
 
-function ShortsTab({
+function ShortsGrid({
   detail,
   onRenderShort,
   renderingKey,
@@ -742,9 +753,6 @@ function ShortsTab({
   renderingKey: string | null;
 }) {
   const t = useT();
-  if (detail.shorts.length === 0) {
-    return <p className="text-sm text-foreground/60">{t("videoStudio.shortsPending")}</p>;
-  }
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       {detail.shorts.map((short) => (

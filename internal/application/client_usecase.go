@@ -1445,7 +1445,23 @@ const imageVariationIndexStandalone = -1
 func (u *BotUseCase) createPostDraftFromCache(ctx context.Context, chatID int64, userID int64, clientID int64, variationIndex int) (*domain.PostDraft, error) {
 	cache, ok := u.getGeneratedPostIdeas(chatID)
 	if !ok || cache.clientID != clientID {
+		// The cache can expire, or the bot can restart, between generating
+		// media and saving the variation. An existing draft for that variation
+		// is still the right answer, so reuse it before reporting a dead
+		// session.
+		if existing := u.findReusableDraft(ctx, userID, clientID, variationIndex); existing != nil {
+			u.attachCachedMedia(ctx, existing)
+			return existing, nil
+		}
 		return nil, errSessionExpired
+	}
+
+	// Saving the same variation twice must not create a second draft: the
+	// first save already owns this variation's media, and a duplicate is how
+	// users ended up with an empty draft next to the one holding their video.
+	if existing := u.findReusableDraft(ctx, userID, clientID, variationIndex); existing != nil {
+		u.attachCachedMedia(ctx, existing)
+		return existing, nil
 	}
 
 	variation := cache.variations[variationIndex]
@@ -1453,6 +1469,10 @@ func (u *BotUseCase) createPostDraftFromCache(ctx context.Context, chatID int64,
 	if err := u.postDrafts.Create(ctx, draft); err != nil {
 		return nil, fmt.Errorf("create draft: %w", err)
 	}
+	// The image and/or video may already exist: generated for this variation
+	// but never kept. Linking them here is what makes Publish work instead of
+	// answering "add an image or video".
+	u.attachCachedMedia(ctx, draft)
 	return draft, nil
 }
 
@@ -1486,7 +1506,13 @@ func (u *BotUseCase) savePostDraft(ctx context.Context, chatID int64, tgUser Tel
 		}
 		return err
 	}
-	if err := u.tg.SendMessage(chatID, i18n.T(lang, "create_post.saved_next")); err != nil {
+	// "Add an image to publish it" is wrong when the variation already has one:
+	// pick the message that matches the draft's actual state.
+	savedKey := "create_post.saved_next"
+	if u.draftHasMedia(ctx, draft.ID) {
+		savedKey = "create_post.saved"
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, savedKey)); err != nil {
 		return err
 	}
 	// Show the saved draft with its next actions immediately. Previously
@@ -2283,7 +2309,17 @@ func (u *BotUseCase) keepVideo(ctx context.Context, chatID int64, tgUser Telegra
 		return fmt.Errorf("attach video to post draft: %w", err)
 	}
 
-	return u.tg.SendMessage(chatID, i18n.T(lang, "video.kept"))
+	// "Video kept" used to be a dead end: no publish button, no way forward.
+	// Show the draft instead, with the actions that turn the clip into a post.
+	client, err := u.clients.FindByID(ctx, vid.ClientID)
+	if err != nil {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "video.kept"))
+	}
+	draft, err := u.postDrafts.FindByID(ctx, postDraftID)
+	if err != nil {
+		return u.tg.SendMessage(chatID, i18n.T(lang, "video.kept"))
+	}
+	return u.sendPostDraftWithMedia(ctx, chatID, lang, *draft, client.HasLinkedInCredentials())
 }
 
 // removeVideo handles both cbVidDelete (removing a video already attached
@@ -2704,6 +2740,16 @@ func (u *BotUseCase) removeClientAssets(ctx context.Context, clientID int64) err
 // (uploading it through ports.ObjectStorage if configured), calls the
 // publisher, marks the draft as published, and replies with the Instagram
 // media ID.
+// replyPublishNeedsMedia answers a publish attempt on a draft without media: the
+// warning alone left users stuck, so the draft card follows with the button that
+// generates the missing image.
+func (u *BotUseCase) replyPublishNeedsMedia(ctx context.Context, chatID int64, lang i18n.Language, draft domain.PostDraft, client *domain.Client) error {
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_media")); err != nil {
+		return err
+	}
+	return u.sendPostDraftWithMedia(ctx, chatID, lang, draft, client.HasLinkedInCredentials())
+}
+
 func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64, platform string) error {
 	draft, lang, err := u.loadOwnedPostDraft(ctx, tgUser, postID)
 	if err != nil {
@@ -2752,11 +2798,11 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 
 	// LinkedIn is the only platform that can publish a text-only post.
 	if len(videos) == 0 && len(images) == 0 && platform != ports.PublisherLinkedIn {
-		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_media"))
+		return u.replyPublishNeedsMedia(ctx, chatID, lang, *draft, client)
 	}
 
 	if platform == ports.PublisherTikTok && len(videos) == 0 {
-		return u.tg.SendMessage(chatID, i18n.T(lang, "post.publish_missing_media"))
+		return u.replyPublishNeedsMedia(ctx, chatID, lang, *draft, client)
 	}
 
 	opts := ports.PublishOptions{}

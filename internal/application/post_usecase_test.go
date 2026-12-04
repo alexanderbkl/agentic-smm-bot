@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -1406,6 +1407,10 @@ func TestPublishPostDraft_MissingMedia(t *testing.T) {
 	client := &domain.Client{ID: 1, UserID: user.ID, Name: "Acme", InstagramAccountID: &accountID, InstagramAccessToken: &accessToken}
 	clients.clientsByID[client.ID] = client
 
+	// Production always has an image provider; the add-image button in the
+	// reply depends on one being configured.
+	uc.imageProviders = map[string]ports.ImageProvider{ports.ImageProviderDALLE: &fakeImageProvider{}}
+
 	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Caption: "Hello", Status: domain.PostDraftStatusDraft}
 	if err := postDrafts.Create(ctx, draft); err != nil {
 		t.Fatalf("create draft: %v", err)
@@ -1421,8 +1426,29 @@ func TestPublishPostDraft_MissingMedia(t *testing.T) {
 	if postDrafts.draftsByID[draft.ID].Status != domain.PostDraftStatusDraft {
 		t.Fatalf("expected post draft status to remain draft, got %q", postDrafts.draftsByID[draft.ID].Status)
 	}
-	if len(tg.messages) != 1 || tg.messages[0] == "" {
-		t.Fatalf("expected a single 'missing media' message, got %v", tg.messages)
+	// The warning alone used to be a dead end. It must be followed by the
+	// draft card, whose "add image" button is the way out.
+	if len(tg.messages) < 1 || tg.messages[0] == "" {
+		t.Fatalf("expected a 'missing media' message, got %v", tg.messages)
+	}
+	if len(tg.rowsHistory) == 0 {
+		t.Fatal("no action buttons after the missing-media warning")
+	}
+	last := tg.rowsHistory[len(tg.rowsHistory)-1]
+	var callbacks []string
+	for _, row := range last {
+		for _, b := range row {
+			callbacks = append(callbacks, b.CallbackData)
+		}
+	}
+	hasAddImage := false
+	for _, cb := range callbacks {
+		if strings.HasPrefix(cb, cbDraftImage+":") {
+			hasAddImage = true
+		}
+	}
+	if !hasAddImage {
+		t.Fatalf("missing-media reply offers no way to add media: %v", callbacks)
 	}
 }
 

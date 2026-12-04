@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/adapters/auth"
@@ -69,7 +70,7 @@ func TestGetIntegrations(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&body)
 	if resp.StatusCode != http.StatusOK || body["contact_email"] != "dev@example.com" ||
 		body["contact_telegram"] != "devhandle" || body["tiktok_oauth_enabled"] != true ||
-		body["tiktok_connect_paused"] != true {
+		body["tiktok_connect_paused"] != false {
 		t.Fatalf("status=%d body=%v", resp.StatusCode, body)
 	}
 }
@@ -110,10 +111,16 @@ func TestConnectInstagram(t *testing.T) {
 
 func TestTikTokAuthorize(t *testing.T) {
 	ts, _, token := newIntegrationServer(t, fakeTikTokLinker{enabled: true})
-	// The app is in review: even with OAuth configured, the endpoint refuses
-	// with 503 instead of handing out a link that would fail at TikTok.
-	if resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/clients/10/tiktok/authorize", token, nil); resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("paused: status=%d", resp.StatusCode)
+	// The app is live: a configured OAuth server hands out the authorization
+	// link for the caller's own client.
+	resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/clients/10/tiktok/authorize", token, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("authorize: status=%d", resp.StatusCode)
+	}
+	var body map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if url, _ := body["url"].(string); !strings.HasPrefix(url, "https://tiktok.test/auth") {
+		t.Fatalf("authorize returned %v", body)
 	}
 	if resp := doJSON(t, http.MethodPost, ts.URL+"/api/v1/clients/20/tiktok/authorize", token, nil); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("foreign client: status=%d", resp.StatusCode)

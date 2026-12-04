@@ -15,9 +15,9 @@ func (fakeTikTokAuthLinker) LinkFor(clientID, chatID int64, lang string) string 
 	return "https://tiktok.example/authorize"
 }
 
-// Tapping "Connect TikTok" while TikTok reviews the app must explain the
-// state instead of sending the user into an authorization flow that fails.
-func TestConnectTikTokExplainsReviewPause(t *testing.T) {
+// With the app live, "Connect TikTok" must hand out the authorization link
+// instead of the old "under review" notice.
+func TestConnectTikTokOffersAuthorization(t *testing.T) {
 	uc, tg, clients, _, _, _, _ := newActivationBot(t, &fakeIdeasLLM{})
 	uc.SetTikTokOAuth(fakeTikTokAuthLinker{})
 	ctx := context.Background()
@@ -28,13 +28,17 @@ func TestConnectTikTokExplainsReviewPause(t *testing.T) {
 		t.Fatalf("startTikTokWizard: %v", err)
 	}
 
-	if len(tg.messages) != 1 {
-		t.Fatalf("expected one message, got %q", tg.messages)
+	if len(tg.rowsHistory) != 1 {
+		t.Fatalf("expected one authorization keyboard, got %v", tg.rowsHistory)
 	}
-	if !strings.Contains(tg.messages[0], "TikTok reviews the app") {
-		t.Fatalf("message does not explain the review: %q", tg.messages[0])
+	rows := tg.rowsHistory[0]
+	if len(rows) != 1 || len(rows[0]) != 1 {
+		t.Fatalf("unexpected rows: %v", rows)
 	}
-	if len(tg.rowsHistory) != 0 {
-		t.Fatalf("no authorization button should be offered, got %v", tg.rowsHistory)
+	if got := rows[0][0].URL; got != "https://tiktok.example/authorize" {
+		t.Fatalf("authorization URL = %q", got)
+	}
+	if joined := strings.Join(tg.messages, " "); strings.Contains(joined, "reviews the app") {
+		t.Fatalf("stale review notice still sent: %q", joined)
 	}
 }

@@ -195,3 +195,34 @@ func TestTikTokFallsBackToPrivateWhenPrivacyRejected(t *testing.T) {
 		t.Fatalf("privacy levels attempted = %v, want [public, SELF_ONLY]", levels)
 	}
 }
+
+// A business error must surface as a typed error so the bot can explain it.
+func TestTikTokErrorsCarryTheCode(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]any{
+				"code":    "unaudited_client_can_only_post_to_private_accounts",
+				"message": "Please review our integration guidelines",
+			},
+		})
+	}))
+	defer api.Close()
+
+	adapter := NewTikTokAdapter()
+	adapter.baseURL = api.URL
+	client := &domain.Client{}
+	openID, token := "o", "t"
+	client.TikTokOpenID = &openID
+	client.TikTokAccessToken = &token
+
+	_, err := adapter.PublishPost(context.Background(), client, ports.PublishOptions{
+		VideoData: []byte("v"), Caption: "x",
+	})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !IsTikTokCode(err, TikTokErrUnauditedClient) {
+		t.Fatalf("error does not carry the TikTok code: %v", err)
+	}
+}

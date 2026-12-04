@@ -2731,6 +2731,25 @@ func (u *BotUseCase) removeClientAssets(ctx context.Context, clientID int64) err
 // (uploading it through ports.ObjectStorage if configured), calls the
 // publisher, marks the draft as published, and replies with the Instagram
 // media ID.
+// tiktokPublishProblem maps a TikTok API error code to an explanation the user
+// can act on. Returns ok=false for anything unrecognised, so the caller falls
+// back to the generic failure message.
+func (u *BotUseCase) tiktokPublishProblem(lang i18n.Language, err error) (string, bool) {
+	var coded interface{ TikTokCode() string }
+	if !errors.As(err, &coded) {
+		return "", false
+	}
+	switch coded.TikTokCode() {
+	case "unaudited_client_can_only_post_to_private_accounts":
+		return i18n.T(lang, "post.publish_tiktok_unaudited", u.contactEmail, u.contactTelegram), true
+	case "scope_not_authorized":
+		return i18n.T(lang, "post.publish_tiktok_scope"), true
+	case "spam_risk_too_many_posts":
+		return i18n.T(lang, "post.publish_tiktok_rate_limited"), true
+	}
+	return "", false
+}
+
 // replyPublishNeedsMedia answers a publish attempt on a draft without media: the
 // warning alone left users stuck, so the draft card follows with the button that
 // generates the missing image.
@@ -2828,6 +2847,11 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 
 	mediaID, err := publisher.PublishPost(ctx, client, opts)
 	if err != nil {
+		// A TikTok business error explains itself better than "try again":
+		// surface the actionable ones instead of a generic failure.
+		if msg, ok := u.tiktokPublishProblem(lang, err); ok {
+			return u.tg.SendMessage(chatID, msg)
+		}
 		failKey := "post.publish_failed"
 		if errors.Is(err, ports.ErrPublisherAuthExpired) {
 			failKey = "post.publish_token_expired"

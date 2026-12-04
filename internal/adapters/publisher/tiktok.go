@@ -186,7 +186,7 @@ func (a *TikTokAdapter) initVideoPost(ctx context.Context, accessToken string, o
 		return "", err
 	}
 	if out.Error.Code != "" && out.Error.Code != "ok" {
-		return "", fmt.Errorf("tiktok init returned error %s: %s", out.Error.Code, out.Error.Message)
+		return "", &TikTokAPIError{Code: out.Error.Code, Message: out.Error.Message, Endpoint: "post/publish/video/init"}
 	}
 	if out.Data.PublishID == "" {
 		return "", fmt.Errorf("tiktok did not return a publish_id")
@@ -218,7 +218,7 @@ func (a *TikTokAdapter) waitUntilPublished(ctx context.Context, accessToken, pub
 			return err
 		}
 		if status.Error.Code != "" && status.Error.Code != "ok" {
-			return fmt.Errorf("tiktok status check returned error %s: %s", status.Error.Code, status.Error.Message)
+			return &TikTokAPIError{Code: status.Error.Code, Message: status.Error.Message, Endpoint: "post/publish/status/fetch"}
 		}
 
 		switch status.Data.Status {
@@ -263,6 +263,21 @@ func (a *TikTokAdapter) doJSON(ctx context.Context, endpoint, accessToken string
 	}
 
 	if resp.StatusCode >= 300 {
+		// TikTok puts the business error in the body even on 4xx; decode it so
+		// callers get a code they can act on instead of a JSON blob.
+		var apiErr struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if jsonErr := json.Unmarshal(respBody, &apiErr); jsonErr == nil && apiErr.Error.Code != "" {
+			return &TikTokAPIError{
+				Code:     apiErr.Error.Code,
+				Message:  fmt.Sprintf("%s (status %d)", apiErr.Error.Message, resp.StatusCode),
+				Endpoint: endpoint,
+			}
+		}
 		return fmt.Errorf("tiktok content posting api returned status %d: %s", resp.StatusCode, string(respBody))
 	}
 

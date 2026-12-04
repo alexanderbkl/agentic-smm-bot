@@ -72,7 +72,7 @@ func (a *TikTokAdapter) initFileUpload(ctx context.Context, accessToken string, 
 		return "", "", err
 	}
 	if out.Error.Code != "" && out.Error.Code != "ok" {
-		return "", "", fmt.Errorf("tiktok init returned error %s: %s", out.Error.Code, out.Error.Message)
+		return "", "", &TikTokAPIError{Code: out.Error.Code, Message: out.Error.Message, Endpoint: "post/publish/video/init"}
 	}
 	if out.Data.PublishID == "" || out.Data.UploadURL == "" {
 		return "", "", fmt.Errorf("tiktok did not return a publish_id and upload_url")

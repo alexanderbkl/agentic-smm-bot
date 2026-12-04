@@ -2,12 +2,14 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
+	"github.com/alexanderbkl/agentic-smm-bot/internal/infrastructure/i18n"
 	"github.com/alexanderbkl/agentic-smm-bot/internal/ports"
 )
 
@@ -248,4 +250,33 @@ type fixedAccounts struct {
 
 func (f *fixedAccounts) Get(context.Context, int64) (*domain.Account, error) {
 	return &domain.Account{Timezone: f.timezone}, nil
+}
+
+// codedPublishError mimics a TikTok business error: the bot must explain it
+// instead of replying "try again later".
+type codedPublishError struct{ code string }
+
+func (e *codedPublishError) Error() string      { return "tiktok " + e.code }
+func (e *codedPublishError) TikTokCode() string { return e.code }
+
+func TestTikTokPublishProblemExplainsBusinessErrors(t *testing.T) {
+	uc, _, _, _, _, _, _ := newTestBotUseCase(t)
+
+	msg, ok := uc.tiktokPublishProblem(i18n.English,
+		&codedPublishError{code: "unaudited_client_can_only_post_to_private_accounts"})
+	if !ok || !strings.Contains(msg, "unaudited") {
+		t.Fatalf("unaudited code not explained: ok=%v msg=%q", ok, msg)
+	}
+
+	msg, ok = uc.tiktokPublishProblem(i18n.English, &codedPublishError{code: "scope_not_authorized"})
+	if !ok || !strings.Contains(msg, "permission") {
+		t.Fatalf("scope code not explained: ok=%v msg=%q", ok, msg)
+	}
+
+	if _, ok := uc.tiktokPublishProblem(i18n.English, &codedPublishError{code: "something_else"}); ok {
+		t.Fatal("unknown codes must fall back to the generic message")
+	}
+	if _, ok := uc.tiktokPublishProblem(i18n.English, errors.New("network down")); ok {
+		t.Fatal("plain errors must fall back to the generic message")
+	}
 }

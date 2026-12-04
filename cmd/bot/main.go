@@ -7,6 +7,7 @@ import (
 	"log"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // embed zone data so timezones resolve on minimal hosts
@@ -246,207 +247,253 @@ func main() {
 
 	updates := tg.Updates()
 
+	// Handlers used to run inline in this loop, so one user's post
+	// generation, image render or 20 MB upload download stalled every other
+	// user's messages until it finished. Each update now runs on a bounded
+	// worker pool, and a per-chat mutex keeps one chat's updates in order
+	// (a wizard's steps must not overtake each other).
+	var (
+		chatLocks sync.Map
+		slots     = make(chan struct{}, botUpdateConcurrency)
+	)
+
 	for update := range updates {
-		if pc := update.PreCheckoutQuery; pc != nil {
-			if err := useCase.HandlePreCheckout(context.Background(), pc.ID, toTelegramUser(pc.From), pc.Currency, pc.TotalAmount, pc.InvoicePayload); err != nil {
-				log.Printf("handle pre-checkout failed: %v", err)
+		key := updateChatKey(update)
+		slots <- struct{}{}
+		go func(update tgbotapi.Update, key int64) {
+			defer func() { <-slots }()
+			if key != 0 {
+				mu, _ := chatLocks.LoadOrStore(key, &sync.Mutex{})
+				lock := mu.(*sync.Mutex)
+				lock.Lock()
+				defer lock.Unlock()
 			}
-			continue
+			handleUpdate(useCase, update)
+		}(update, key)
+	}
+}
+
+// botUpdateConcurrency bounds how many Telegram updates are handled at once.
+// Generous enough that a slow media job never blocks a plain /start, small
+// enough that a burst cannot exhaust file descriptors or the DB pool.
+const botUpdateConcurrency = 16
+
+// updateChatKey returns the chat an update belongs to, so updates from the
+// same chat are handled one at a time. 0 means "no ordering needed".
+func updateChatKey(u tgbotapi.Update) int64 {
+	if u.CallbackQuery != nil && u.CallbackQuery.Message != nil {
+		return u.CallbackQuery.Message.Chat.ID
+	}
+	if u.Message != nil {
+		return u.Message.Chat.ID
+	}
+	if u.PreCheckoutQuery != nil && u.PreCheckoutQuery.From != nil {
+		return u.PreCheckoutQuery.From.ID
+	}
+	return 0
+}
+
+// handleUpdate dispatches a single Telegram update to its handler.
+func handleUpdate(useCase *application.BotUseCase, update tgbotapi.Update) {
+	if pc := update.PreCheckoutQuery; pc != nil {
+		if err := useCase.HandlePreCheckout(context.Background(), pc.ID, toTelegramUser(pc.From), pc.Currency, pc.TotalAmount, pc.InvoicePayload); err != nil {
+			log.Printf("handle pre-checkout failed: %v", err)
 		}
-		if update.CallbackQuery != nil {
-			handleCallbackQuery(useCase, update.CallbackQuery)
-			continue
+		return
+	}
+	if update.CallbackQuery != nil {
+		handleCallbackQuery(useCase, update.CallbackQuery)
+		return
+	}
+
+	if update.Message == nil {
+		return
+	}
+
+	if sp := update.Message.SuccessfulPayment; sp != nil && update.Message.From != nil {
+		if err := useCase.HandleSuccessfulPayment(context.Background(), update.Message.Chat.ID, toTelegramUser(update.Message.From), sp.Currency, sp.TotalAmount, sp.InvoicePayload, sp.TelegramPaymentChargeID); err != nil {
+			log.Printf("handle successful payment failed: %v", err)
+		}
+		return
+	}
+
+	storeMessage(useCase, update)
+
+	if len(update.Message.Photo) > 0 {
+		handlePhotoMessage(useCase, update.Message)
+		return
+	}
+	if update.Message.Video != nil {
+		handleVideoMessage(useCase, update.Message)
+		return
+	}
+	if update.Message.Document != nil {
+		handleDocumentMessage(useCase, update.Message)
+		return
+	}
+
+	from := update.Message.From
+	text := update.Message.Text
+
+	switch {
+	case strings.EqualFold(text, "/start"), strings.HasPrefix(strings.ToLower(text), "/start "):
+		if from == nil {
+			log.Printf("handle /start failed: missing sender info")
+			return
 		}
 
-		if update.Message == nil {
-			continue
+		if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, toTelegramUser(from), update.Message.CommandArguments()); err != nil {
+			log.Printf("handle /start failed: %v", err)
+		}
+	case strings.EqualFold(text, "/language"), application.MatchesMenuButton(text, application.MenuKeyLanguage):
+		if from == nil {
+			log.Printf("handle language failed: missing sender info")
+			return
 		}
 
-		if sp := update.Message.SuccessfulPayment; sp != nil && update.Message.From != nil {
-			if err := useCase.HandleSuccessfulPayment(context.Background(), update.Message.Chat.ID, toTelegramUser(update.Message.From), sp.Currency, sp.TotalAmount, sp.InvoicePayload, sp.TelegramPaymentChargeID); err != nil {
-				log.Printf("handle successful payment failed: %v", err)
-			}
-			continue
+		if err := useCase.HandleLanguageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle language failed: %v", err)
+		}
+	case strings.EqualFold(text, "/weblogin"), application.MatchesMenuButton(text, application.MenuKeyWebLogin):
+		if from == nil {
+			log.Printf("handle web login failed: missing sender info")
+			return
 		}
 
-		storeMessage(useCase, update)
-
-		if len(update.Message.Photo) > 0 {
-			handlePhotoMessage(useCase, update.Message)
-			continue
+		if err := useCase.HandleWebLoginButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle web login failed: %v", err)
 		}
-		if update.Message.Video != nil {
-			handleVideoMessage(useCase, update.Message)
-			continue
-		}
-		if update.Message.Document != nil {
-			handleDocumentMessage(useCase, update.Message)
-			continue
+	case strings.EqualFold(text, "/usage"), application.MatchesMenuButton(text, application.MenuKeyUsage):
+		if from == nil {
+			log.Printf("handle usage failed: missing sender info")
+			return
 		}
 
-		from := update.Message.From
-		text := update.Message.Text
+		if err := useCase.HandleUsageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle usage failed: %v", err)
+		}
+	case strings.EqualFold(text, "/support"), application.MatchesMenuButton(text, application.MenuKeySupport):
+		if from == nil {
+			return
+		}
+		if err := useCase.HandleSupportButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle support failed: %v", err)
+		}
+	case strings.EqualFold(text, "/buy"), application.MatchesMenuButton(text, application.MenuKeyBuyCredit):
+		if from == nil {
+			return
+		}
+		if err := useCase.HandleBuyCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle buy failed: %v", err)
+		}
+	case strings.EqualFold(text, "/referral"), application.MatchesMenuButton(text, application.MenuKeyReferral):
+		if from == nil {
+			return
+		}
+		if err := useCase.HandleReferralButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle referral failed: %v", err)
+		}
+	case strings.EqualFold(text, "/admin"), application.MatchesMenuButton(text, application.MenuKeyAdmin):
+		if from == nil {
+			return
+		}
+		if err := useCase.HandleAdminCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle admin failed: %v", err)
+		}
+	case strings.EqualFold(text, "/timezone"), application.MatchesMenuButton(text, application.MenuKeyTimezone):
+		if from == nil {
+			log.Printf("handle timezone failed: missing sender info")
+			return
+		}
+		if err := useCase.HandleTimezoneButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle timezone failed: %v", err)
+		}
+	case application.MatchesMenuButton(text, application.MenuKeyNewClient):
+		if from == nil {
+			log.Printf("handle new client failed: missing sender info")
+			return
+		}
 
-		switch {
-		case strings.EqualFold(text, "/start"), strings.HasPrefix(strings.ToLower(text), "/start "):
-			if from == nil {
-				log.Printf("handle /start failed: missing sender info")
-				continue
-			}
+		if err := useCase.HandleNewClientButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle new client failed: %v", err)
+		}
+	case application.MatchesMenuButton(text, application.MenuKeyMyClients):
+		if from == nil {
+			log.Printf("handle my clients failed: missing sender info")
+			return
+		}
 
-			if err := useCase.HandleStart(context.Background(), update.Message.Chat.ID, toTelegramUser(from), update.Message.CommandArguments()); err != nil {
-				log.Printf("handle /start failed: %v", err)
-			}
-		case strings.EqualFold(text, "/language"), application.MatchesMenuButton(text, application.MenuKeyLanguage):
-			if from == nil {
-				log.Printf("handle language failed: missing sender info")
-				continue
-			}
+		if err := useCase.HandleMyClientsButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle my clients failed: %v", err)
+		}
+	case strings.EqualFold(text, "/video"), application.MatchesMenuButton(text, application.MenuKeyVideoStudio):
+		if from == nil {
+			log.Printf("handle video studio failed: missing sender info")
+			return
+		}
+		if err := useCase.HandleVideoStudioButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle video studio failed: %v", err)
+		}
+	case strings.EqualFold(text, "/ai"), application.MatchesMenuButton(text, application.MenuKeyAIConsole):
+		if from == nil {
+			log.Printf("handle ai console failed: missing sender info")
+			return
+		}
+		if err := useCase.HandleAIConsoleButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle ai console failed: %v", err)
+		}
+	case strings.EqualFold(text, "/create_post"), application.MatchesMenuButton(text, application.MenuKeyCreatePost):
+		if from == nil {
+			log.Printf("handle create post failed: missing sender info")
+			return
+		}
 
-			if err := useCase.HandleLanguageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle language failed: %v", err)
-			}
-		case strings.EqualFold(text, "/weblogin"), application.MatchesMenuButton(text, application.MenuKeyWebLogin):
-			if from == nil {
-				log.Printf("handle web login failed: missing sender info")
-				continue
-			}
-
-			if err := useCase.HandleWebLoginButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle web login failed: %v", err)
-			}
-		case strings.EqualFold(text, "/usage"), application.MatchesMenuButton(text, application.MenuKeyUsage):
-			if from == nil {
-				log.Printf("handle usage failed: missing sender info")
-				continue
-			}
-
-			if err := useCase.HandleUsageButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle usage failed: %v", err)
-			}
-		case strings.EqualFold(text, "/support"), application.MatchesMenuButton(text, application.MenuKeySupport):
-			if from == nil {
-				continue
-			}
-			if err := useCase.HandleSupportButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle support failed: %v", err)
-			}
-		case strings.EqualFold(text, "/buy"), application.MatchesMenuButton(text, application.MenuKeyBuyCredit):
-			if from == nil {
-				continue
-			}
-			if err := useCase.HandleBuyCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle buy failed: %v", err)
-			}
-		case strings.EqualFold(text, "/referral"), application.MatchesMenuButton(text, application.MenuKeyReferral):
-			if from == nil {
-				continue
-			}
-			if err := useCase.HandleReferralButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle referral failed: %v", err)
-			}
-		case strings.EqualFold(text, "/admin"), application.MatchesMenuButton(text, application.MenuKeyAdmin):
-			if from == nil {
-				continue
-			}
-			if err := useCase.HandleAdminCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle admin failed: %v", err)
-			}
-		case strings.EqualFold(text, "/timezone"), application.MatchesMenuButton(text, application.MenuKeyTimezone):
-			if from == nil {
-				log.Printf("handle timezone failed: missing sender info")
-				continue
-			}
-			if err := useCase.HandleTimezoneButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle timezone failed: %v", err)
-			}
-		case application.MatchesMenuButton(text, application.MenuKeyNewClient):
-			if from == nil {
-				log.Printf("handle new client failed: missing sender info")
-				continue
-			}
-
-			if err := useCase.HandleNewClientButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle new client failed: %v", err)
-			}
-		case application.MatchesMenuButton(text, application.MenuKeyMyClients):
-			if from == nil {
-				log.Printf("handle my clients failed: missing sender info")
-				continue
-			}
-
-			if err := useCase.HandleMyClientsButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle my clients failed: %v", err)
-			}
-		case strings.EqualFold(text, "/video"), application.MatchesMenuButton(text, application.MenuKeyVideoStudio):
-			if from == nil {
-				log.Printf("handle video studio failed: missing sender info")
-				continue
-			}
-			if err := useCase.HandleVideoStudioButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle video studio failed: %v", err)
-			}
-		case strings.EqualFold(text, "/ai"), application.MatchesMenuButton(text, application.MenuKeyAIConsole):
-			if from == nil {
-				log.Printf("handle ai console failed: missing sender info")
-				continue
-			}
-			if err := useCase.HandleAIConsoleButton(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle ai console failed: %v", err)
-			}
-		case strings.EqualFold(text, "/create_post"), application.MatchesMenuButton(text, application.MenuKeyCreatePost):
-			if from == nil {
-				log.Printf("handle create post failed: missing sender info")
-				continue
-			}
-
-			if err := useCase.HandleCreatePostCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
-				log.Printf("handle create post failed: %v", err)
-			}
-		default:
-			// A chat in console mode sends its plain text to the agent.
-			if from != nil {
-				handled, err := useCase.HandleAIConsoleText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text)
-				if err != nil {
-					log.Printf("handle ai console text failed: %v", err)
-					continue
-				}
-				if handled {
-					continue
-				}
-			}
-
-			if from != nil {
-				handled, err := useCase.HandleVideoStudioText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text)
-				if err != nil {
-					log.Printf("handle video studio text failed: %v", err)
-					continue
-				}
-				if handled {
-					continue
-				}
-			}
-
-			handled, err := useCase.HandleWizardText(context.Background(), update.Message.Chat.ID, text)
+		if err := useCase.HandleCreatePostCommand(context.Background(), update.Message.Chat.ID, toTelegramUser(from)); err != nil {
+			log.Printf("handle create post failed: %v", err)
+		}
+	default:
+		// A chat in console mode sends its plain text to the agent.
+		if from != nil {
+			handled, err := useCase.HandleAIConsoleText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text)
 			if err != nil {
-				log.Printf("handle wizard text failed: %v", err)
-				continue
+				log.Printf("handle ai console text failed: %v", err)
+				return
 			}
 			if handled {
-				continue
+				return
 			}
+		}
 
-			if from == nil {
-				log.Printf("handle unrecognized text failed: missing sender info")
-				if err := useCase.HandleMessageResponse(context.Background(), update.Message.Chat.ID, fmt.Sprintf("Could not get a valid response for: %s", text)); err != nil {
-					log.Printf("handle message response failed: %v", err)
-				}
-				continue
+		if from != nil {
+			handled, err := useCase.HandleVideoStudioText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text)
+			if err != nil {
+				log.Printf("handle video studio text failed: %v", err)
+				return
 			}
+			if handled {
+				return
+			}
+		}
 
-			if err := useCase.HandleUnrecognizedText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text); err != nil {
+		handled, err := useCase.HandleWizardText(context.Background(), update.Message.Chat.ID, text)
+		if err != nil {
+			log.Printf("handle wizard text failed: %v", err)
+			return
+		}
+		if handled {
+			return
+		}
+
+		if from == nil {
+			log.Printf("handle unrecognized text failed: missing sender info")
+			if err := useCase.HandleMessageResponse(context.Background(), update.Message.Chat.ID, fmt.Sprintf("Could not get a valid response for: %s", text)); err != nil {
 				log.Printf("handle message response failed: %v", err)
 			}
+			return
+		}
+
+		if err := useCase.HandleUnrecognizedText(context.Background(), update.Message.Chat.ID, toTelegramUser(from), text); err != nil {
+			log.Printf("handle message response failed: %v", err)
 		}
 	}
 }

@@ -19,7 +19,13 @@ type PublishOptions struct {
 	// VideoURL, when set, publishes the post as an Instagram Reel instead
 	// of an image post.
 	VideoURL string
-	Caption  string
+	// VideoData is the video's raw bytes, when the caller already has them.
+	// Publishers that support direct upload (TikTok's FILE_UPLOAD source) use
+	// it and ignore VideoURL, which avoids the URL-ownership verification
+	// TikTok applies to PULL_FROM_URL on unverified domains. Instagram still
+	// needs a public URL and ignores this field.
+	VideoData []byte
+	Caption   string
 }
 
 // SocialPublisher is the hexagonal port for publishing a generated post to

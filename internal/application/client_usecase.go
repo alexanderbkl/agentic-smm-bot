@@ -714,6 +714,20 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.sendClientPosts(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbPostsPage:
+		clientID, page, parseErr := parsePagePayload(payload)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.sendClientPostsPage(ctx, cb.ChatID, cb.TelegramUser, clientID, page)
+	case cbPostOpen:
+		id, parseErr := strconv.ParseInt(strings.TrimSpace(payload), 10, 64)
+		if parseErr != nil {
+			err = fmt.Errorf("parse post id from %q: %w", payload, parseErr)
+			break
+		}
+		err = u.openPost(ctx, cb.ChatID, cb.TelegramUser, id)
 	case cbPostRemove:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -2442,29 +2456,6 @@ func (u *BotUseCase) replyPostNotFound(chatID int64, lang i18n.Language, err err
 // hashtags and status), together with any images and videos already
 // attached to it, each with its own delete action so users can review and
 // clean up what's been generated for a client's posts at any time.
-func (u *BotUseCase) sendClientPosts(ctx context.Context, chatID int64, tgUser TelegramUser, clientID int64) error {
-	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
-	if err != nil {
-		return u.replyClientNotFound(chatID, lang, err)
-	}
-
-	drafts, err := u.postDrafts.ListByClientID(ctx, clientID)
-	if err != nil {
-		return fmt.Errorf("list post drafts: %w", err)
-	}
-
-	if len(drafts) == 0 {
-		return u.tg.SendMessage(chatID, i18n.T(lang, "post.none_yet"))
-	}
-
-	for _, draft := range drafts {
-		if err := u.sendPostDraftWithMedia(ctx, chatID, lang, draft, client.HasLinkedInCredentials()); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // postMediaItem is a single already-read image or video attached to a post
 // draft, ready to be sent to Telegram; used by sendPostDraftWithMedia to
 // determine which item is actually the last one sent (a file may have been
@@ -2812,6 +2803,17 @@ func (u *BotUseCase) publishPostDraft(ctx context.Context, chatID int64, tgUser 
 			return fmt.Errorf("resolve public video url: %w", err)
 		}
 		opts.VideoURL = videoURL
+		// TikTok only accepts a PULL_FROM_URL source from a domain verified in
+		// its developer portal, and these clips live on object storage, so hand
+		// it the bytes instead (FILE_UPLOAD). Other publishers ignore this.
+		if platform == ports.PublisherTikTok {
+			data, readErr := os.ReadFile(videos[0].FilePath)
+			if readErr != nil {
+				log.Printf("read video %d for tiktok upload: %v", videos[0].ID, readErr)
+			} else {
+				opts.VideoData = data
+			}
+		}
 	} else if len(images) > 0 {
 		imageURL, err := u.resolvePublicImageURL(ctx, images[0])
 		if err != nil {

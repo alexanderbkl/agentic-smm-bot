@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
@@ -47,6 +50,11 @@ type TikTokAdapter struct {
 	httpClient *http.Client
 	baseURL    string
 	refresher  TikTokTokenRefresher
+	// privacyLevel is sent as post_info.privacy_level. An unaudited TikTok
+	// client may only post SELF_ONLY (private); override with
+	// TIKTOK_PRIVACY_LEVEL once the app is audited (PUBLIC_TO_EVERYONE,
+	// MUTUAL_FOLLOW_FRIENDS, FOLLOWER_OF_CREATOR).
+	privacyLevel string
 }
 
 // TikTokTokenRefresher renews a client's expired TikTok access token (and
@@ -63,9 +71,17 @@ func (a *TikTokAdapter) SetTokenRefresher(r TikTokTokenRefresher) {
 
 // NewTikTokAdapter builds a TikTokAdapter.
 func NewTikTokAdapter() *TikTokAdapter {
+	level := os.Getenv("TIKTOK_PRIVACY_LEVEL")
+	if level == "" {
+		// An audited app may post publicly; an unaudited one is rejected with
+		// privacy_level errors and PublishPost retries as SELF_ONLY, so start
+		// from the value that actually produces a visible post.
+		level = "PUBLIC_TO_EVERYONE"
+	}
 	return &TikTokAdapter{
-		httpClient: &http.Client{Timeout: 30 * time.Second},
-		baseURL:    defaultTikTokBaseURL,
+		httpClient:   &http.Client{Timeout: 30 * time.Second},
+		baseURL:      defaultTikTokBaseURL,
+		privacyLevel: level,
 	}
 }
 
@@ -77,8 +93,8 @@ func (a *TikTokAdapter) PublishPost(ctx context.Context, client *domain.Client, 
 	if client == nil || !client.HasTikTokCredentials() {
 		return "", fmt.Errorf("client missing tiktok credentials")
 	}
-	if opts.VideoURL == "" {
-		return "", fmt.Errorf("tiktok publishing requires a video URL: TikTok's Content Posting API is video-only")
+	if opts.VideoURL == "" && len(opts.VideoData) == 0 {
+		return "", fmt.Errorf("tiktok publishing requires a video: TikTok's Content Posting API is video-only")
 	}
 
 	if a.refresher != nil {
@@ -88,30 +104,67 @@ func (a *TikTokAdapter) PublishPost(ctx context.Context, client *domain.Client, 
 	}
 	accessToken := *client.TikTokAccessToken
 
-	publishID, err := a.initVideoPost(ctx, accessToken, opts)
-	if err != nil {
-		return "", fmt.Errorf("failed to init tiktok video post: %w", err)
+	publish := func() (string, error) {
+		// Prefer a direct upload: PULL_FROM_URL only works for domains verified
+		// in the TikTok developer portal, and the generated clips live on object
+		// storage (see tiktok_upload.go).
+		if len(opts.VideoData) > 0 {
+			publishID, err := a.publishFromData(ctx, client, accessToken, a.postInfo(opts.Caption), opts.VideoData)
+			if err != nil {
+				return "", fmt.Errorf("failed to upload video to tiktok: %w", err)
+			}
+			return publishID, nil
+		}
+
+		publishID, err := a.initVideoPost(ctx, accessToken, opts)
+		if err != nil {
+			return "", fmt.Errorf("failed to init tiktok video post: %w", err)
+		}
+		if err := a.waitUntilPublished(ctx, accessToken, publishID); err != nil {
+			return "", fmt.Errorf("failed waiting for tiktok post to publish: %w", err)
+		}
+		return publishID, nil
 	}
 
-	if err := a.waitUntilPublished(ctx, accessToken, publishID); err != nil {
-		return "", fmt.Errorf("failed waiting for tiktok post to publish: %w", err)
+	publishID, err := publish()
+	if err == nil || !isPrivacyRejection(err) || a.privacyLevel == "SELF_ONLY" {
+		return publishID, err
 	}
 
-	return publishID, nil
+	// The app is not audited for public posting: publish privately rather than
+	// failing the user's request outright, and say so in the log.
+	log.Printf("tiktok: privacy_level %q rejected, retrying as SELF_ONLY: %v", a.privacyLevel, err)
+	a.privacyLevel = "SELF_ONLY"
+	return publish()
+}
+
+// isPrivacyRejection reports whether TikTok refused the post because of
+// post_info.privacy_level (unaudited client, or a value the account cannot use).
+func isPrivacyRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "privacy_level") || strings.Contains(msg, "unaudited")
 }
 
 // initVideoPost performs POST /post/publish/video/init/, returning the
 // resulting publish_id TikTok will process asynchronously.
+// postInfo builds the post_info block shared by both upload sources.
+func (a *TikTokAdapter) postInfo(caption string) map[string]any {
+	return map[string]any{
+		"title":                    textlimit.TruncateUTF16(caption, textlimit.TikTokTitle),
+		"privacy_level":            a.privacyLevel,
+		"disable_duet":             false,
+		"disable_comment":          false,
+		"disable_stitch":           false,
+		"video_cover_timestamp_ms": 1000,
+	}
+}
+
 func (a *TikTokAdapter) initVideoPost(ctx context.Context, accessToken string, opts ports.PublishOptions) (string, error) {
 	body := map[string]any{
-		"post_info": map[string]any{
-			"title":                    textlimit.TruncateUTF16(opts.Caption, textlimit.TikTokTitle),
-			"privacy_level":            "SELF_ONLY",
-			"disable_duet":             false,
-			"disable_comment":          false,
-			"disable_stitch":           false,
-			"video_cover_timestamp_ms": 1000,
-		},
+		"post_info": a.postInfo(opts.Caption),
 		"source_info": map[string]any{
 			"source":    "PULL_FROM_URL",
 			"video_url": opts.VideoURL,

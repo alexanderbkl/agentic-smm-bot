@@ -325,11 +325,20 @@ func (u *BotUseCase) finishStandaloneVideoWizard(ctx context.Context, chatID int
 // ports.VideoProvider.GenerateVideo call and persistence/reply, run on a
 // background goroutine by finishStandaloneVideoWizard (see runAsync).
 func (u *BotUseCase) finishStandaloneVideoWizardAsync(ctx context.Context, chatID int64, state *standaloneVideoWizardState, provider ports.VideoProvider, imageURL string) {
+	// A scene-level prompt needs a new still first, otherwise the provider just
+	// pans over the old one. Done here, off the update loop: generating the
+	// still takes as long as any other image.
+	prompt := state.prompt
+	if upgraded := u.prepareVideoSource(ctx, chatID, state.userID, state.clientID, state.lang, state.prompt, imageURL); upgraded != imageURL {
+		imageURL = upgraded
+		prompt = motionPromptForScene()
+	}
+
 	genCtx, cancel := context.WithTimeout(ctx, videoGenerationTimeout)
 	defer cancel()
 	stopKeepAlive := u.startVideoKeepAlive(genCtx, chatID, state.lang)
 	asset, err := provider.GenerateVideo(genCtx, ports.VideoGenerationRequest{
-		Prompt:          state.prompt,
+		Prompt:          prompt,
 		NegativePrompt:  state.negativePrompt,
 		ImageURL:        imageURL,
 		Lang:            string(state.lang),
@@ -823,11 +832,19 @@ func (u *BotUseCase) finishImageToVideoWizard(ctx context.Context, chatID int64,
 // ports.VideoProvider.GenerateVideo call and persistence/reply, run on a
 // background goroutine by finishImageToVideoWizard (see runAsync).
 func (u *BotUseCase) finishImageToVideoWizardAsync(ctx context.Context, chatID int64, state *imageToVideoWizardState, provider ports.VideoProvider, img *domain.GeneratedImage, imageURL string) {
+	// On-screen action cannot be produced by animating the existing still, so
+	// build the scene first. Background work: the render is already async.
+	prompt := state.prompt
+	if upgraded := u.prepareVideoSource(ctx, chatID, state.userID, img.ClientID, state.lang, state.prompt, imageURL); upgraded != imageURL {
+		imageURL = upgraded
+		prompt = motionPromptForScene()
+	}
+
 	genCtx, cancel := context.WithTimeout(ctx, videoGenerationTimeout)
 	defer cancel()
 	stopKeepAlive := u.startVideoKeepAlive(genCtx, chatID, state.lang)
 	asset, err := provider.GenerateVideo(genCtx, ports.VideoGenerationRequest{
-		Prompt:          state.prompt,
+		Prompt:          prompt,
 		NegativePrompt:  state.negativePrompt,
 		ImageURL:        imageURL,
 		Lang:            string(state.lang),
@@ -1045,6 +1062,8 @@ func (u *BotUseCase) startAutoVideoGeneration(ctx context.Context, chatID int64,
 	if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "video.generating", u.providerDisplayName(state.provider.Name()))+"\n"+estCostLine(state.lang, estimateVideoCostUSD(state.provider.Name(), state.durationSeconds))); err != nil {
 		return err
 	}
+	// The AI-prompts flow already generated a motion-only prompt for this
+	// still, so there is nothing to upgrade here.
 	u.runAsync(func() {
 		u.finishImageToVideoWizardAsync(ctx, chatID, state, state.provider, state.img, state.imageURL)
 	})

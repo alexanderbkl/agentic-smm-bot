@@ -12,9 +12,9 @@ import (
 )
 
 // Card top-up bounds, mirroring the Telegram Stars rules in stars.go and
-// web/src/lib/credits.ts (min $5, max $100).
+// web/src/lib/credits.ts (min $2, max $100).
 const (
-	minCardTopUpUSD = 5.0
+	minCardTopUpUSD = 2.0
 	maxCardTopUpUSD = 100.0
 )
 

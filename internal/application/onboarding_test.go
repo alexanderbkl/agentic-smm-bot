@@ -132,3 +132,38 @@ func TestWizardCompletionOffersFirstPosts(t *testing.T) {
 		t.Fatalf("nudge should name the new brand, got %q", last)
 	}
 }
+
+// Creating a brand must end in generated content, not in a button the user has
+// to press: every organic user who stalled did it right here, on the nudge.
+func TestWizardCompletionGeneratesFirstPostWithoutATap(t *testing.T) {
+	uc, tg, _, _, _, _, _ := newTestBotUseCaseWithImageProvider(t)
+	uc.llm = &batchLLMProvider{}
+	uc.syncAsyncMediaGeneration = true
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 782, FirstName: "Ana", LanguageCode: "en"}
+
+	if err := uc.HandleStart(ctx, 782, tgUser, ""); err != nil {
+		t.Fatalf("HandleStart: %v", err)
+	}
+	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 782, TelegramUser: tgUser, Data: cbNewClient}); err != nil {
+		t.Fatalf("start wizard: %v", err)
+	}
+	for i, answer := range []string{"Rosy Coffee", "specialty coffee", "sell beans", "instagram", "en"} {
+		if _, err := uc.HandleWizardText(ctx, 782, answer); err != nil {
+			t.Fatalf("field %d: %v", i, err)
+		}
+	}
+
+	joined := strings.Join(tg.messages, "\n")
+	if !strings.Contains(joined, "First post") {
+		t.Fatalf("first generation was not started, messages: %q", joined)
+	}
+	if !strings.Contains(joined, "Variation 1") {
+		t.Fatalf("no variations were sent, messages: %q", joined)
+	}
+	for _, rows := range tg.rowsHistory {
+		if len(rows) > 0 && strings.HasPrefix(rows[0][0].CallbackData, cbClientGenerate+":") {
+			t.Fatalf("user was asked to tap %q instead of getting content", rows[0][0].CallbackData)
+		}
+	}
+}

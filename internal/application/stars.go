@@ -15,8 +15,10 @@ const (
 	// starsPerUSD: 850 Stars buy $10 of credit (target range 800-900).
 	starsPerUSD = 85
 	// minTopUpUSD / maxTopUpUSD bound a single purchase (Telegram caps an
-	// invoice at 10000 Stars).
-	minTopUpUSD = 5.0
+	// invoice at 10000 Stars). The floor is deliberately low: a curious user
+	// who just burned the $1 signup credit will pay $2 to keep going, but not
+	// $5 to find out whether the product is worth anything.
+	minTopUpUSD = 2.0
 	maxTopUpUSD = 100.0
 
 	cbBuy            = "buy"
@@ -26,7 +28,7 @@ const (
 	fragmentStarsURL = "https://fragment.com/stars"
 )
 
-var topUpPresetsUSD = []int{5, 10, 20}
+var topUpPresetsUSD = []int{2, 5, 10, 20}
 
 // starsForUSD converts a USD credit amount into the Stars price.
 func starsForUSD(usd float64) int {

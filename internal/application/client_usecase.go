@@ -605,9 +605,14 @@ func (u *BotUseCase) finishWizard(ctx context.Context, chatID int64, state *clie
 		if err := u.tg.SendMessage(chatID, i18n.T(state.lang, "client.created", state.draft.Name)); err != nil {
 			return err
 		}
-		// One tap to the first generated content instead of a 17-button menu.
-		if err := u.sendFirstPostNudge(chatID, state.lang, state.draft.ID, state.draft.Name); err != nil {
-			return u.sendClientList(ctx, chatID, state.draft.UserID, state.lang)
+		// Generate the first post immediately instead of waiting for a tap:
+		// every user who stopped right after creating a client stopped on this
+		// nudge, never on an error. Fall back to the nudge if generation cannot
+		// start (no credit, provider down) so the chat is never a dead end.
+		if err := u.startFirstPostGeneration(ctx, chatID, &state.draft, state.lang); err != nil {
+			if err := u.sendFirstPostNudge(chatID, state.lang, state.draft.ID, state.draft.Name); err != nil {
+				return u.sendClientList(ctx, chatID, state.draft.UserID, state.lang)
+			}
 		}
 		return nil
 	}
@@ -1028,7 +1033,15 @@ func (u *BotUseCase) startFirstPostGeneration(ctx context.Context, chatID int64,
 		contentLang: client.Language,
 	}
 	u.setPostWizard(chatID, state)
-	return u.handlePostWizardText(ctx, chatID, "", state)
+	if err := u.handlePostWizardText(ctx, chatID, "", state); err != nil {
+		return err
+	}
+	// A failed generation leaves no ideas cache and only a "try again" text:
+	// give the user the button that starts it over.
+	if _, ok := u.getGeneratedPostIdeas(chatID); !ok {
+		return u.sendFirstPostNudge(chatID, lang, client.ID, client.Name)
+	}
+	return nil
 }
 
 func (u *BotUseCase) startPostWizard(chatID int64, client *domain.Client, lang i18n.Language, llmName string) error {
@@ -1297,6 +1310,13 @@ func (u *BotUseCase) handlePostWizardText(ctx context.Context, chatID int64, top
 		topic = ""
 	}
 
+	// A bare number is a request for that many posts, not a topic: users were
+	// answering the "what topic?" prompt with "10" / "25" and getting three
+	// variations about the number, then leaving. See batch_posts.go.
+	if count, ok := parseBatchPostCount(topic); ok {
+		return u.startBatchPosts(ctx, chatID, state, count)
+	}
+
 	ideas, err := u.llmByName(state.llm).GeneratePostIdeas(ctx, ports.PostIdeasRequest{
 		ClientSystemPrompt: state.sysprompt,
 		UserTopic:          topic,
@@ -1429,25 +1449,7 @@ func (u *BotUseCase) createPostDraftFromCache(ctx context.Context, chatID int64,
 	}
 
 	variation := cache.variations[variationIndex]
-	draft := &domain.PostDraft{
-		ClientID:    clientID,
-		UserID:      userID,
-		Variation:   variationIndex,
-		Caption:     variation.Caption,
-		Hashtags:    strings.Join(variation.Hashtags, " "),
-		ImagePrompt: variation.ImagePrompt,
-		Status:      "draft",
-		CostUSD:     cache.costUSD,
-		// Omni-Channel Splitter: every platform variant is saved
-		// automatically alongside the generic caption.
-		CaptionInstagram: variation.CaptionInstagram,
-		CaptionTikTok:    variation.CaptionTikTok,
-		CaptionLinkedIn:  variation.CaptionLinkedIn,
-	}
-	if cache.llm != "" {
-		llmName := cache.llm
-		draft.LLMProvider = &llmName
-	}
+	draft := draftFromVariation(userID, clientID, variation, variationIndex, cache.costUSD, cache.llm)
 	if err := u.postDrafts.Create(ctx, draft); err != nil {
 		return nil, fmt.Errorf("create draft: %w", err)
 	}

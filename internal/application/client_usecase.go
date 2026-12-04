@@ -2487,6 +2487,11 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 	}
 
 	text := withActualCost(lang, i18n.T(lang, "post.list_caption", draft.Status, formatDraftCaptions(draft, 280), strings.TrimSpace(draft.Hashtags)), draft.CostUSD)
+	// Say what media the draft has (or lacks). Without this a draft with no
+	// image simply showed fewer buttons than the one next to it, which reads as
+	// a broken screen instead of "Instagram and TikTok need media".
+	hasMedia := len(images) > 0 || len(videos) > 0
+	text += "\n\n" + postMediaLine(lang, len(images), len(videos))
 	editButton := ports.InlineButton{Text: i18n.T(lang, "button.edit_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostEdit, draft.ID)}
 	deleteRow := [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.delete_post"), CallbackData: fmt.Sprintf("%s:%d", cbPostRemove, draft.ID)}},
@@ -2497,11 +2502,12 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 
 	linkedinButton := ports.InlineButton{Text: i18n.T(lang, "button.publish_linkedin"), CallbackData: fmt.Sprintf("%s:%d", cbPostPublishLinkedIn, draft.ID)}
 
-	if len(images) == 0 && len(videos) == 0 {
+	if !hasMedia {
 		// Without media only LinkedIn can publish the draft, but the user
 		// still needs an obvious next step: generate the image that turns
 		// this caption into an Instagram/TikTok post. This one button is
 		// the bridge from "Draft saved" to actually publishing.
+		text += "\n\n" + i18n.T(lang, "post.no_media_hint")
 		rows := [][]ports.InlineButton{}
 		if provider, ok := u.defaultImageProvider(); ok && draft.Status != domain.PostDraftStatusPublished {
 			rows = append(rows, []ports.InlineButton{{

@@ -121,8 +121,13 @@ func (u *BotUseCase) sendClientPostsPage(ctx context.Context, chatID int64, tgUs
 		created := draft.CreatedAt.In(loc).Format("2 Jan 2006 15:04")
 		line := i18n.T(lang, "posts.list_item", i+1, postStatusIcon(draft.Status), created, postSneakPeek(draft))
 		b.WriteString("\n\n" + line)
+		// Flag drafts that cannot be published yet: two drafts with the same
+		// caption are otherwise indistinguishable, and the one without media is
+		// the one that silently has no publish button.
 		if media := u.postMediaSummary(ctx, draft.ID); media != "" {
 			b.WriteString("\n" + media)
+		} else {
+			b.WriteString("\n" + i18n.T(lang, "posts.no_media_marker"))
 		}
 	}
 
@@ -161,6 +166,22 @@ func (u *BotUseCase) sendClientPostsPage(ctx context.Context, chatID int64, tgUs
 	)
 
 	return u.tg.SendMessageWithInlineKeyboard(chatID, b.String(), rows)
+}
+
+// postMediaLine renders the media status under a draft's caption, e.g.
+// "🖼 1 · 🎬 1" or "⚠️ no image or video yet".
+func postMediaLine(lang i18n.Language, images, videos int) string {
+	var parts []string
+	if images > 0 {
+		parts = append(parts, fmt.Sprintf("🖼 %d", images))
+	}
+	if videos > 0 {
+		parts = append(parts, fmt.Sprintf("🎬 %d", videos))
+	}
+	if len(parts) == 0 {
+		return i18n.T(lang, "post.media_none")
+	}
+	return i18n.T(lang, "post.media_some", strings.Join(parts, " · "))
 }
 
 // postMediaSummary renders "🖼 1 · 🎬 1" for a draft, or "" when it has none.

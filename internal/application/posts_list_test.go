@@ -280,3 +280,104 @@ func TestTikTokPublishProblemExplainsBusinessErrors(t *testing.T) {
 		t.Fatal("plain errors must fall back to the generic message")
 	}
 }
+
+// A draft with no media must say why it cannot be published instead of just
+// showing fewer buttons than the draft above it in the list.
+func TestDraftWithoutMediaExplainsMissingPublishButtons(t *testing.T) {
+	uc, tg, _, postDrafts, client, _ := postsListBot(t, 1)
+	ctx := context.Background()
+
+	drafts, _ := postDrafts.ListByClientID(ctx, client.ID)
+	draft := drafts[0]
+
+	if err := uc.sendPostDraftWithMedia(ctx, 100, i18n.English, draft, false); err != nil {
+		t.Fatalf("sendPostDraftWithMedia: %v", err)
+	}
+
+	body := strings.Join(tg.messages, "\n")
+	if !strings.Contains(body, "Media: none yet") {
+		t.Fatalf("media status missing: %q", body)
+	}
+	if !strings.Contains(body, "can't publish a post without an image") {
+		t.Fatalf("no explanation for the missing publish buttons: %q", body)
+	}
+	// And it must not offer publishing.
+	last := tg.rowsHistory[len(tg.rowsHistory)-1]
+	for _, row := range last {
+		for _, b := range row {
+			if strings.HasPrefix(b.CallbackData, cbPostPublish+":") {
+				t.Fatalf("publish offered for a draft with no media: %v", b)
+			}
+		}
+	}
+}
+
+// A draft with media must show the counts and the publish/schedule actions.
+func TestDraftWithMediaShowsCountsAndActions(t *testing.T) {
+	uc, tg, _, postDrafts, client, _ := postsListBot(t, 1)
+	ctx := context.Background()
+
+	drafts, _ := postDrafts.ListByClientID(ctx, client.ID)
+	draftID := drafts[0].ID
+	img := &domain.GeneratedImage{
+		ClientID: client.ID, UserID: drafts[0].UserID, PostDraftID: &draftID,
+		FilePath: writeTempImageFile(t, t.TempDir()), Status: domain.ImageStatusSaved,
+	}
+	if err := uc.generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("seed image: %v", err)
+	}
+
+	if err := uc.sendPostDraftWithMedia(ctx, 100, i18n.English, drafts[0], false); err != nil {
+		t.Fatalf("sendPostDraftWithMedia: %v", err)
+	}
+	body := strings.Join(tg.messages, "\n")
+	if !strings.Contains(body, "Media: 🖼 1") {
+		t.Fatalf("media counts missing: %q", body)
+	}
+	if strings.Contains(body, "can't publish a post without") {
+		t.Fatalf("wrong hint on a draft that has media: %q", body)
+	}
+
+	last := tg.rowsHistory[len(tg.rowsHistory)-1]
+	var hasPublish, hasSchedule bool
+	for _, row := range last {
+		for _, b := range row {
+			if strings.HasPrefix(b.CallbackData, cbPostPublish+":") {
+				hasPublish = true
+			}
+			if strings.HasPrefix(b.CallbackData, cbPostSchedule+":") {
+				hasSchedule = true
+			}
+		}
+	}
+	if !hasPublish || !hasSchedule {
+		t.Fatalf("actions missing (publish=%v schedule=%v): %v", hasPublish, hasSchedule, last)
+	}
+}
+
+// The list must flag drafts that cannot be published, so the empty duplicate of
+// a real post is not mistaken for it.
+func TestPostsListFlagsDraftsWithoutMedia(t *testing.T) {
+	uc, tg, _, postDrafts, client, tgUser := postsListBot(t, 2)
+	ctx := context.Background()
+
+	drafts, _ := postDrafts.ListByClientID(ctx, client.ID)
+	img := &domain.GeneratedImage{
+		ClientID: client.ID, UserID: drafts[0].UserID, PostDraftID: &drafts[0].ID,
+		FilePath: writeTempImageFile(t, t.TempDir()), Status: domain.ImageStatusSaved,
+	}
+	if err := uc.generatedImages.Create(ctx, img); err != nil {
+		t.Fatalf("seed image: %v", err)
+	}
+
+	if err := uc.sendClientPosts(ctx, 100, tgUser, client.ID); err != nil {
+		t.Fatalf("sendClientPosts: %v", err)
+	}
+	body := tg.messages[len(tg.messages)-1]
+	if !strings.Contains(body, "no media") {
+		t.Fatalf("draft without media not flagged: %q", body)
+	}
+	if !strings.Contains(body, "🖼 1") {
+		t.Fatalf("draft with media not counted: %q", body)
+	}
+}

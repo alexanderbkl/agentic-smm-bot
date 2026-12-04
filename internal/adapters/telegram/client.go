@@ -54,7 +54,7 @@ func (c *Client) SendMessageWithKeyboard(chatID int64, text string, buttons []st
 // built from the given rows of buttons.
 func (c *Client) SendMessageWithInlineKeyboard(chatID int64, text string, rows [][]ports.InlineButton) error {
 	msg := tgbotapi.NewMessage(chatID, textlimit.TruncateUTF16(text, textlimit.TelegramMessage))
-	msg.ReplyMarkup = inlineKeyboard(rows)
+	msg.ReplyMarkup = inlineKeyboardMarkup(rows)
 
 	if _, err := c.bot.Send(msg); err != nil {
 		return fmt.Errorf("send telegram message with inline keyboard: %w", err)
@@ -68,7 +68,7 @@ func (c *Client) SendMessageWithInlineKeyboard(chatID int64, text string, rows [
 func (c *Client) SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	msg := tgbotapi.NewPhoto(chatID, tgbotapi.FileBytes{Name: filename, Bytes: photo})
 	msg.Caption = textlimit.TruncateUTF16(caption, textlimit.TelegramMediaCaption)
-	msg.ReplyMarkup = inlineKeyboard(rows)
+	msg.ReplyMarkup = inlineKeyboardMarkup(rows)
 
 	if _, err := c.bot.Send(msg); err != nil {
 		return fmt.Errorf("send telegram photo with inline keyboard: %w", err)
@@ -82,7 +82,7 @@ func (c *Client) SendPhotoWithInlineKeyboard(chatID int64, photo []byte, filenam
 func (c *Client) SendVideoWithInlineKeyboard(chatID int64, video []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	msg := tgbotapi.NewVideo(chatID, tgbotapi.FileBytes{Name: filename, Bytes: video})
 	msg.Caption = textlimit.TruncateUTF16(caption, textlimit.TelegramMediaCaption)
-	msg.ReplyMarkup = inlineKeyboard(rows)
+	msg.ReplyMarkup = inlineKeyboardMarkup(rows)
 	msg.SupportsStreaming = true
 
 	if _, err := c.bot.Send(msg); err != nil {
@@ -97,7 +97,7 @@ func (c *Client) SendVideoWithInlineKeyboard(chatID int64, video []byte, filenam
 func (c *Client) SendDocumentWithInlineKeyboard(chatID int64, document []byte, filename string, caption string, rows [][]ports.InlineButton) error {
 	msg := tgbotapi.NewDocument(chatID, tgbotapi.FileBytes{Name: filename, Bytes: document})
 	msg.Caption = textlimit.TruncateUTF16(caption, textlimit.TelegramMediaCaption)
-	msg.ReplyMarkup = inlineKeyboard(rows)
+	msg.ReplyMarkup = inlineKeyboardMarkup(rows)
 
 	if _, err := c.bot.Send(msg); err != nil {
 		return fmt.Errorf("send telegram document with inline keyboard: %w", err)
@@ -181,6 +181,25 @@ func (c *Client) AnswerPreCheckoutQuery(queryID string, ok bool, errorMessage st
 		return fmt.Errorf("answer pre-checkout query: %w", err)
 	}
 	return nil
+}
+
+// inlineKeyboardMarkup returns nil when there are no buttons, so callers can
+// assign it straight to ReplyMarkup. An empty InlineKeyboardMarkup marshals to
+// {"inline_keyboard":null}, which Telegram rejects with "field
+// inline_keyboard must be of type Array" — that silently dropped every media
+// message sent without buttons (e.g. the non-final images of a draft card).
+func inlineKeyboardMarkup(rows [][]ports.InlineButton) *tgbotapi.InlineKeyboardMarkup {
+	nonEmpty := make([][]ports.InlineButton, 0, len(rows))
+	for _, row := range rows {
+		if len(row) > 0 {
+			nonEmpty = append(nonEmpty, row)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		return nil
+	}
+	markup := inlineKeyboard(nonEmpty)
+	return &markup
 }
 
 func inlineKeyboard(rows [][]ports.InlineButton) tgbotapi.InlineKeyboardMarkup {

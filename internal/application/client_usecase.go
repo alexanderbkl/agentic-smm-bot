@@ -2525,10 +2525,6 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 		return u.tg.SendMessageWithInlineKeyboard(chatID, text, rows)
 	}
 
-	if err := u.tg.SendMessage(chatID, text); err != nil {
-		return err
-	}
-
 	lastRows := deleteRow
 	if draft.Status != domain.PostDraftStatusPublished {
 		publishRow := []ports.InlineButton{
@@ -2570,22 +2566,26 @@ func (u *BotUseCase) sendPostDraftWithMedia(ctx context.Context, chatID int64, l
 		items = append(items, postMediaItem{isVideo: true, data: data, filename: filepath.Base(vid.FilePath), caption: actualCostLine(lang, vid.CostUSD)})
 	}
 
-	for i, item := range items {
-		var rows [][]ports.InlineButton
-		if i == len(items)-1 {
-			rows = lastRows
-		}
+	// Media first, then the caption card with its actions: the buttons must
+	// not depend on a media message succeeding, and a failed photo used to
+	// abort the whole card (leaving a draft with no way to publish it).
+	var mediaErr error
+	for _, item := range items {
 		if item.isVideo {
-			if err := u.tg.SendVideoWithInlineKeyboard(chatID, item.data, item.filename, item.caption, rows); err != nil {
-				return err
+			if err := u.tg.SendVideoWithInlineKeyboard(chatID, item.data, item.filename, item.caption, nil); err != nil {
+				mediaErr = err
+				continue
 			}
-			continue
-		}
-		if err := u.tg.SendPhotoWithInlineKeyboard(chatID, item.data, item.filename, item.caption, rows); err != nil {
-			return err
+		} else {
+			if err := u.tg.SendPhotoWithInlineKeyboard(chatID, item.data, item.filename, item.caption, nil); err != nil {
+				mediaErr = err
+			}
 		}
 	}
-	return nil
+	if mediaErr != nil {
+		log.Printf("send draft media (draft %d): %v", draft.ID, mediaErr)
+	}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, text, lastRows)
 }
 
 func (u *BotUseCase) sendPostRemoveConfirmation(ctx context.Context, chatID int64, tgUser TelegramUser, postID int64) error {

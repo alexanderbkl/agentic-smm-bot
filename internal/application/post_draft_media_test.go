@@ -215,3 +215,61 @@ func TestDraftHasMediaDetectsVideos(t *testing.T) {
 		t.Fatal("draft with a video reported as having no media")
 	}
 }
+
+// The draft card must end with a text message carrying the actions: buttons
+// attached only to the last media message disappear when that send fails (a
+// real photo send returned 'inline_keyboard must be of type Array' and left the
+// user with a draft they could not publish).
+func TestDraftCardPutsActionsOnTheTextMessage(t *testing.T) {
+	uc, tg, _, postDrafts, images, videos, user, client := mediaTestBot(t)
+	ctx := context.Background()
+
+	draft := &domain.PostDraft{ClientID: client.ID, UserID: user.ID, Variation: 0, Caption: "hello", Status: "draft"}
+	if err := postDrafts.Create(ctx, draft); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	for i, name := range []string{"a.png", "b.png"} {
+		img := &domain.GeneratedImage{
+			ClientID: client.ID, UserID: user.ID, PostDraftID: &draft.ID, VariationIndex: 0,
+			Provider: "dalle", Prompt: "p", FilePath: writeTempFile(t, name), Status: domain.ImageStatusSaved,
+		}
+		if err := images.Create(ctx, img); err != nil {
+			t.Fatalf("seed image %d: %v", i, err)
+		}
+	}
+	vid := &domain.GeneratedVideo{
+		ClientID: client.ID, UserID: user.ID, PostDraftID: &draft.ID, VariationIndex: 0,
+		Provider: "wan25", Prompt: "p", FilePath: writeTempFile(t, "v.mp4"), Status: domain.VideoStatusSaved,
+	}
+	if err := videos.Create(ctx, vid); err != nil {
+		t.Fatalf("seed video: %v", err)
+	}
+
+	if err := uc.sendPostDraftWithMedia(ctx, 811, i18n.English, *draft, false); err != nil {
+		t.Fatalf("sendPostDraftWithMedia: %v", err)
+	}
+
+	// Media messages carry no keyboard; the final text message carries them all.
+	if len(tg.rowsHistory) == 0 {
+		t.Fatal("no message carried a keyboard")
+	}
+	last := tg.rowsHistory[len(tg.rowsHistory)-1]
+	var callbacks []string
+	for _, row := range last {
+		for _, b := range row {
+			callbacks = append(callbacks, b.CallbackData)
+		}
+	}
+	hasPublish := false
+	for _, cb := range callbacks {
+		if strings.HasPrefix(cb, cbPostPublish+":") {
+			hasPublish = true
+		}
+	}
+	if !hasPublish {
+		t.Fatalf("draft card without a publish action: %v", callbacks)
+	}
+	if tg.photos != 2 || tg.videos != 1 {
+		t.Fatalf("media sent = %d photos / %d videos, want 2/1", tg.photos, tg.videos)
+	}
+}

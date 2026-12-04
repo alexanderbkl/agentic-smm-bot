@@ -7,7 +7,6 @@ import (
 	"log"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // embed zone data so timezones resolve on minimal hosts
@@ -249,27 +248,16 @@ func main() {
 
 	// Handlers used to run inline in this loop, so one user's post
 	// generation, image render or 20 MB upload download stalled every other
-	// user's messages until it finished. Each update now runs on a bounded
-	// worker pool, and a per-chat mutex keeps one chat's updates in order
-	// (a wizard's steps must not overtake each other).
-	var (
-		chatLocks sync.Map
-		slots     = make(chan struct{}, botUpdateConcurrency)
-	)
+	// user's messages until it finished. Updates now run on a bounded worker
+	// pool with one ordered queue per chat (see dispatch.go): a wizard's steps
+	// must not overtake each other, but different users never wait.
+	dispatcher := newUpdateDispatcher(botUpdateConcurrency)
 
 	for update := range updates {
-		key := updateChatKey(update)
-		slots <- struct{}{}
-		go func(update tgbotapi.Update, key int64) {
-			defer func() { <-slots }()
-			if key != 0 {
-				mu, _ := chatLocks.LoadOrStore(key, &sync.Mutex{})
-				lock := mu.(*sync.Mutex)
-				lock.Lock()
-				defer lock.Unlock()
-			}
-			handleUpdate(useCase, update)
-		}(update, key)
+		upd := update
+		dispatcher.Submit(updateChatKey(upd), upd, func(u tgbotapi.Update) {
+			handleUpdate(useCase, u)
+		})
 	}
 }
 

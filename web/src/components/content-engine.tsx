@@ -102,15 +102,26 @@ export function ContentEngine() {
 
   // "Resume" from the Generated content page arrives as /app?session=<id>.
   // This component mounts on that navigation (the provider above does not), so
-  // a mount effect is the right place to pick the id up. Read from
-  // window.location instead of useSearchParams to keep /app statically
-  // prerendered.
+  // a mount effect is the right place to pick the id up. It also waits for
+  // clientId, because on a hard load of the deep link the client is still
+  // resolving when this first runs. Read from window.location instead of
+  // useSearchParams to keep /app statically prerendered.
+  const resumedRef = useRef("");
   useEffect(() => {
-    const requested = Number(new URLSearchParams(window.location.search).get("session")) || 0;
-    if (requested) {
-      resumeSession(requested);
+    if (!clientId) {
+      return;
     }
-  }, [resumeSession]);
+    const requested = Number(new URLSearchParams(window.location.search).get("session")) || 0;
+    if (!requested) {
+      return;
+    }
+    const key = `${clientId}:${requested}`;
+    if (resumedRef.current === key) {
+      return;
+    }
+    resumedRef.current = key;
+    resumeSession(requested);
+  }, [clientId, resumeSession]);
 
   // Resume a one-click-month job that was still running when the page was left.
   useEffect(() => {

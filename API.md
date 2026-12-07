@@ -158,6 +158,11 @@ sessions accumulate an `alternates` array of variants replaced by `post_modify` 
 `completed` once a variation is saved as a post draft.
 `400` on a negative/non-numeric `limit`/`offset`, `403`/`404` as for other client-owned resources.
 
+`GET /api/v1/clients/{id}/content-sessions/{sessionID}` →
+`{ ContentSession }`. The list is paginated, so this is how a client opens a session older than the
+newest page (the web app's **Resume**). `404` for an unknown id, `403` when the session belongs to
+another client.
+
 ### ⚡ Newsjack (instant trend adapter)
 
 `POST /api/v1/llm/newsjack-ideas` — `{ client_id, trend_input, language, model? }` → same

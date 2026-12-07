@@ -681,6 +681,28 @@ func (s *Server) handleListContentSessions(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, contentSessionListResponse{Sessions: out, Total: total, Limit: limit, Offset: offset})
 }
 
+// handleGetContentSession returns a single persisted Content Engine session.
+// The list handler is paginated (max 100 per page), so this is the only way to
+// open an old session from the Generated content page.
+func (s *Server) handleGetContentSession(w http.ResponseWriter, r *http.Request, userID int64) {
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid client id")
+		return
+	}
+	sessionID, err := strconv.ParseInt(r.PathValue("sessionID"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid session id")
+		return
+	}
+	session, err := s.webUseCase.GetContentSession(r.Context(), userID, id, sessionID)
+	if err != nil {
+		writeError(w, statusForOwnedResourceErr(err), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, toContentSessionDTO(*session))
+}
+
 func optionalNonNegativeInt(r *http.Request, name string) (int, error) {
 	raw := r.URL.Query().Get(name)
 	if raw == "" {

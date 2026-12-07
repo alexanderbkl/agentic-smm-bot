@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -246,6 +247,28 @@ func TestRoastEndpointJSONAndMultipart(t *testing.T) {
 	resp, body = doRequest(t, http.MethodGet, ts.URL+"/api/v1/clients/10/content-sessions?kind=newsjack", token, "", nil)
 	if total, _ := body["total"].(float64); total != 0 {
 		t.Fatalf("kind=newsjack filter leaked sessions: got total %v (%v)", total, body)
+	}
+
+	// A single session can be fetched by id. This is what "Resume" on the
+	// Generated content page needs, because the list above is paginated and
+	// only ever returns the newest page.
+	sessionID := int(newest["id"].(float64))
+	oneURL := fmt.Sprintf("%s/api/v1/clients/10/content-sessions/%d", ts.URL, sessionID)
+	resp, body = doRequest(t, http.MethodGet, oneURL, token, "", nil)
+	if resp.StatusCode != http.StatusOK || body["id"] != newest["id"] || body["kind"] != "roast" {
+		t.Fatalf("get session by id: %d %v", resp.StatusCode, body)
+	}
+	if meta, _ := body["metadata"].(map[string]any); meta["critique"] != "Too salesy." {
+		t.Fatalf("critique missing from single-session response: %v", body)
+	}
+	// Unknown ids are 404, and asking under the wrong client does not leak it.
+	resp, body = doRequest(t, http.MethodGet, fmt.Sprintf("%s/api/v1/clients/10/content-sessions/999999", ts.URL), token, "", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown session id: got %d %v", resp.StatusCode, body)
+	}
+	resp, body = doRequest(t, http.MethodGet, fmt.Sprintf("%s/api/v1/clients/11/content-sessions/%d", ts.URL, sessionID), token, "", nil)
+	if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("session fetched under another client: got %d %v", resp.StatusCode, body)
 	}
 
 	// Non-image uploads and empty drafts are rejected.

@@ -567,6 +567,14 @@ const paths = {
       ],
     }),
   },
+  "/api/v1/clients/{id}/content-sessions/{sessionID}": {
+    get: op(T.content, "getContentSession", "Get one content session", "Use this to open a session that is older than the newest page returned by the list endpoint (which is capped at 100 per page).", { 200: ok("Session", ref("ContentSession")), ...OWNED }, {
+      parameters: [
+        idParam("Client ID"),
+        { name: "sessionID", in: "path", required: true, description: "Content session ID", schema: { type: "integer", format: "int64" } },
+      ],
+    }),
+  },
   "/api/v1/clients/{id}/instagram": {
     put: op(T.clients, "connectInstagram", "Store Instagram Graph API credentials", "Stores the numeric Instagram Business/Creator account ID and a long-lived Meta Graph API access token (about 60 days). Returns 400 when `account_id` is blank or non-numeric. Setup guide: /docs/platforms/instagram.", { 200: ok("Updated client", ref("Client")), ...OWNED }, { parameters: [idParam("Client ID")], requestBody: body(ref("InstagramConnectRequest")) }),
   },

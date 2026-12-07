@@ -94,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/clients/{id}", s.auth(s.handleUpdateClient))
 	mux.Handle("DELETE /api/v1/clients/{id}", s.auth(s.handleDeleteClient))
 	mux.Handle("GET /api/v1/clients/{id}/content-sessions", s.auth(s.handleListContentSessions))
+	mux.Handle("GET /api/v1/clients/{id}/content-sessions/{sessionID}", s.auth(s.handleGetContentSession))
 	mux.Handle("PUT /api/v1/clients/{id}/instagram", s.auth(s.handleConnectInstagram))
 	mux.Handle("POST /api/v1/clients/{id}/tiktok/authorize", s.auth(s.handleTikTokAuthorize))
 	mux.Handle("POST /api/v1/clients/{id}/linkedin/authorize", s.auth(s.handleLinkedInAuthorize))

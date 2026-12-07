@@ -71,6 +71,8 @@ Send at least one of text or image. Images must be PNG, JPEG, WebP or GIF, at mo
 
 `kind` restricts the result to one flow; `limit` defaults to 20 (max 100). `status` becomes `completed` once a variation is saved as a post draft.
 
+`GET /api/v1/clients/{id}/content-sessions/{sessionID}` returns a single session. The list above is paginated, so this is the only way to open a session that is older than the newest page — it is what the web app's **Resume** button uses. An unknown id is `404`; a session that belongs to another client is `403`.
+
 ## 🗓 One-click month
 
 `POST /api/v1/posts/bulk-plan`: `{ client_id, theme?, language?, count?, model?, media_type? }` → `202 Accepted`, with a `BulkPlanJob` body and a `Location: /api/v1/posts/bulk-plan/{job_id}` header.

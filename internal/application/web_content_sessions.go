@@ -137,6 +137,16 @@ func (w *WebUseCase) ListContentSessions(ctx context.Context, userID, clientID i
 	return w.contentSessions.ListByClientID(ctx, clientID, kind, limit, offset)
 }
 
+// GetContentSession returns one persisted session by id. The list endpoint is
+// paginated, so a session older than the last page is not reachable through it;
+// resuming from the Generated content page needs a direct lookup.
+func (w *WebUseCase) GetContentSession(ctx context.Context, userID, clientID, sessionID int64) (*domain.ContentSession, error) {
+	if _, err := w.loadOwnedClient(ctx, userID, clientID); err != nil {
+		return nil, err
+	}
+	return w.loadOwnedContentSession(ctx, userID, clientID, sessionID)
+}
+
 // CompleteContentSession marks a session as turned into a draft. It is
 // best effort: a failure never affects the already saved draft.
 func (w *WebUseCase) CompleteContentSession(ctx context.Context, userID, clientID, sessionID int64) {

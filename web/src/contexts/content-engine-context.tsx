@@ -213,10 +213,18 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
   // navigation and its hydrate effect does not re-run; the page has to hand
   // the id over explicitly.
   const resumeRef = useRef<number>(0);
+  // Latest committed state, readable from callbacks with empty dependency
+  // lists (resumeSession needs to know whether the turn is already loaded).
+  const stateRef = useRef<EngineClientState | null>(null);
 
   useEffect(() => {
     activeClientIdRef.current = activeClientId;
   }, [activeClientId]);
+
+  // Mirror the committed state for callbacks that cannot depend on it.
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   // Persist the active slice back into the per-client map and localStorage —
   // only when the state actually belongs to the active client.
@@ -341,27 +349,56 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
   // Resume a session opened from the Generated content page. The provider is
   // mounted in the root layout, so /history → /app does not remount it and the
   // hydrate effect above never re-runs; this is the hand-off. When the turn is
-  // already in memory (the usual case — the sessions hydrated when the client
-  // was selected) it is reordered now, otherwise resumeRef is picked up by the
-  // hydrate effect once the sessions arrive.
+  // already in memory the session is reordered now; otherwise it is fetched by
+  // id, which is the only way to open a session older than the newest page the
+  // list endpoint returns (it is capped at 100).
   const resumeSession = useCallback((sessionId: number) => {
     if (!sessionId) {
       return;
     }
     resumeRef.current = sessionId;
-    setState((current) => {
-      if (!current) {
-        return current;
-      }
-      const index = current.turns.findIndex((turn) => "sessionId" in turn && turn.sessionId === sessionId);
-      if (index < 0) {
-        return current;
-      }
-      const next = [...current.turns];
-      const [wanted] = next.splice(index, 1);
-      next.push(wanted);
-      return { ...current, turns: next, mode: wanted.kind };
-    });
+    const current = stateRef.current;
+    const index = current ? current.turns.findIndex((turn) => "sessionId" in turn && turn.sessionId === sessionId) : -1;
+    if (current && index >= 0) {
+      setState((slice) => {
+        if (!slice) {
+          return slice;
+        }
+        const position = slice.turns.findIndex((turn) => "sessionId" in turn && turn.sessionId === sessionId);
+        if (position < 0) {
+          return slice;
+        }
+        const next = [...slice.turns];
+        const [wanted] = next.splice(position, 1);
+        next.push(wanted);
+        return { ...slice, turns: next, mode: wanted.kind };
+      });
+      return;
+    }
+    const clientId = activeClientIdRef.current;
+    if (!clientId) {
+      return;
+    }
+    apiFetch<ContentSession>(`/clients/${clientId}/content-sessions/${sessionId}`)
+      .then((session) => {
+        if (!session) {
+          return;
+        }
+        const [turn] = sessionToTurns(session);
+        if (!turn) {
+          return;
+        }
+        setState((slice) => {
+          if (!slice) {
+            return slice;
+          }
+          if (slice.turns.some((item) => "sessionId" in item && item.sessionId === sessionId)) {
+            return slice;
+          }
+          return { ...slice, turns: [...slice.turns, turn], mode: turn.kind };
+        });
+      })
+      .catch(() => undefined);
   }, []);
 
   const value = useMemo<ContentEngineContextValue>(

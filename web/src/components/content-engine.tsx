@@ -54,7 +54,7 @@ export function ContentEngine() {
   const { activeClient } = useClient();
   const { notify } = useToast();
   const { t, language: uiLanguage } = useI18n();
-  const { state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthMediaType, appendTurn, updateTurn } =
+  const { state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthMediaType, appendTurn, updateTurn, resumeSession } =
     useContentEngine();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [modalItem, setModalItem] = useState<MediaModalItem | null>(null);
@@ -99,6 +99,18 @@ export function ContentEngine() {
   useEffect(() => {
     setModalItem(null);
   }, [clientId]);
+
+  // "Resume" from the Generated content page arrives as /app?session=<id>.
+  // This component mounts on that navigation (the provider above does not), so
+  // a mount effect is the right place to pick the id up. Read from
+  // window.location instead of useSearchParams to keep /app statically
+  // prerendered.
+  useEffect(() => {
+    const requested = Number(new URLSearchParams(window.location.search).get("session")) || 0;
+    if (requested) {
+      resumeSession(requested);
+    }
+  }, [resumeSession]);
 
   // Resume a one-click-month job that was still running when the page was left.
   useEffect(() => {

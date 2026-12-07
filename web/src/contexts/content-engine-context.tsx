@@ -86,6 +86,12 @@ type ContentEngineContextValue = {
   updateTurn: (clientId: number, turnId: string, patch: Partial<ConversationTurn>) => void;
   /** Whether the active client's sessions have been fetched from the backend at least once. */
   hydrated: boolean;
+  /**
+   * Brings a persisted session back into the workspace and switches to its
+   * tab. Safe to call before hydration: the id is remembered and applied when
+   * the sessions arrive.
+   */
+  resumeSession: (sessionId: number) => void;
 };
 
 const ContentEngineContext = createContext<ContentEngineContextValue | undefined>(undefined);
@@ -202,6 +208,11 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
   // the OLD client's state and the NEW activeClientId right after a switch,
   // contaminating the new client's slice with the previous client's work.
   const stateOwnerRef = useRef<number | null>(null);
+  // Session the user asked to resume from the Generated content page. This
+  // provider lives in the root layout, so it survives the /history → /app
+  // navigation and its hydrate effect does not re-run; the page has to hand
+  // the id over explicitly.
+  const resumeRef = useRef<number>(0);
 
   useEffect(() => {
     activeClientIdRef.current = activeClientId;
@@ -240,7 +251,9 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
         const sessions = response?.sessions ?? [];
         // The API returns newest first; flip to oldest-first chat order.
         const hydratedTurns = sessions.flatMap(sessionToTurns).reverse();
-        const requested = Number(new URLSearchParams(window.location.search).get("session")) || 0;
+        // resumeRef covers the hard-load case (/app?session=N opened directly):
+        // the page component asked to resume before these sessions arrived.
+        const requested = resumeRef.current || Number(new URLSearchParams(window.location.search).get("session")) || 0;
         setState((current) => {
           if (!current) {
             return current;
@@ -253,14 +266,27 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
               next.push(turn);
             }
           }
+          // "Resume" from the Generated content page: bring that session back
+          // into the workspace. Moving it to the END matters — the feed is
+          // oldest-first and auto-scrolls to the bottom, so promoting it to the
+          // front would leave it scrolled out of view above the fold. Switching
+          // the mode tab matters just as much: the feed only renders turns of
+          // the active mode, so a resumed newsjack session is invisible while
+          // the "ideas" tab is selected.
+          let mode = current.mode;
           if (requested) {
             const index = next.findIndex((item) => "sessionId" in item && item.sessionId === requested);
-            if (index > 0) {
+            if (index >= 0) {
               const [wanted] = next.splice(index, 1);
-              next.unshift(wanted);
+              next.push(wanted);
+              mode = wanted.kind;
             }
           }
-          return next.length === current.turns.length ? current : { ...current, turns: next };
+          const reordered = next.some((turn, index) => turn.id !== current.turns[index]?.id);
+          if (next.length === current.turns.length && !reordered && mode === current.mode) {
+            return current;
+          }
+          return { ...current, turns: next, mode };
         });
       })
       .catch(() => undefined)
@@ -312,6 +338,32 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
     );
   }, []);
 
+  // Resume a session opened from the Generated content page. The provider is
+  // mounted in the root layout, so /history → /app does not remount it and the
+  // hydrate effect above never re-runs; this is the hand-off. When the turn is
+  // already in memory (the usual case — the sessions hydrated when the client
+  // was selected) it is reordered now, otherwise resumeRef is picked up by the
+  // hydrate effect once the sessions arrive.
+  const resumeSession = useCallback((sessionId: number) => {
+    if (!sessionId) {
+      return;
+    }
+    resumeRef.current = sessionId;
+    setState((current) => {
+      if (!current) {
+        return current;
+      }
+      const index = current.turns.findIndex((turn) => "sessionId" in turn && turn.sessionId === sessionId);
+      if (index < 0) {
+        return current;
+      }
+      const next = [...current.turns];
+      const [wanted] = next.splice(index, 1);
+      next.push(wanted);
+      return { ...current, turns: next, mode: wanted.kind };
+    });
+  }, []);
+
   const value = useMemo<ContentEngineContextValue>(
     () => ({
       state,
@@ -324,8 +376,9 @@ export function ContentEngineProvider({ children }: { children: React.ReactNode 
       setMonthMediaType,
       appendTurn,
       updateTurn,
+      resumeSession,
     }),
-    [state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthMediaType, appendTurn, updateTurn],
+    [state, hydrated, setMode, setPrompt, setRoastImage, setMonthTheme, setMonthCount, setMonthMediaType, appendTurn, updateTurn, resumeSession],
   );
 
   return <ContentEngineContext.Provider value={value}>{children}</ContentEngineContext.Provider>;

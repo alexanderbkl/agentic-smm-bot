@@ -123,7 +123,7 @@ export function ContentHistory() {
               </div>
               <button
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-hover)]"
-                onClick={() => router.push(`/?session=${session.id}`)}
+                onClick={() => router.push(`/app?session=${session.id}`)}
                 type="button"
               >
                 <Play className="h-4 w-4" /> {t("history.resume")}

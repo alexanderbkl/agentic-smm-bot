@@ -45,7 +45,7 @@ export default async function OpengraphImage() {
             Your whole social pipeline, run by an AI agent.
           </div>
           <div style={{ fontSize: 30, color: "#9fb3ad", maxWidth: 900, lineHeight: 1.35 }}>
-            AI post ideas, images and videos — published to Instagram, TikTok and LinkedIn.
+            AI post ideas, images and video — plus captioned vertical shorts cut from your long recordings.
           </div>
         </div>
 

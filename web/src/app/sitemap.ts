@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 const LEGAL_PATHS = ["/terms", "/privacy"];
 
 /** Feature landing pages that target a single long-tail query each. */
-const FEATURE_PATHS = ["/image-to-video", "/roast-my-post"];
+const FEATURE_PATHS = ["/video-to-shorts", "/image-to-video", "/roast-my-post"];
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const base = getSiteUrl();

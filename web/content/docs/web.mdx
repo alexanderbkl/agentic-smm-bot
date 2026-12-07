@@ -1,6 +1,6 @@
 ---
 title: Web app
-description: Features of the Agentic SMM browser workspace, including the content engine, newsjacking, roasts, one-click month, gallery, usage and API tokens.
+description: Features of the Agentic SMM browser workspace, including the content engine, Video Studio for long video to captioned shorts, newsjacking, roasts, one-click month, gallery, usage and API tokens.
 ---
 
 The web app is a companion to the Telegram bot and uses the same account, clients and credits. Log in from the bot with **🌐 Web UI Login**. The one-time link signs you in without a password.
@@ -15,6 +15,18 @@ The web app is a companion to the Telegram bot and uses the same account, client
 - **Content Plan**: the interactive `/plan` wizard — pick days, posts per day and format, generate captions, edit or upload media per slot, then save everything as scheduled drafts.
 - **Images** and **Videos** libraries: every generated asset with keep/discard, plus attaching standalone media to a new draft.
 - **Posts**: edit a draft's text, rewrite it with AI, or regenerate its media from the gallery.
+- **Video Studio** (`/video-studio`): upload a long video and get captions in four languages plus up to five vertical shorts. See [Video Studio](#video-studio) below.
+
+## Video Studio
+
+The web studio handles recordings too large for the Telegram bot's ~20 MB download limit, and it is where you go when you want to choose the shorts yourself.
+
+1. Upload an MP4, MOV, WEBM or MKV. Large files upload in resumable chunks, so a dropped connection continues where it stopped.
+2. Choose the shorts length — auto, under 30 s, 30 s to 1 min, 1–2 min or 2–3 min — and how many you want (auto, or 1 to 5).
+3. Wait for processing. The project shows a progress bar and can take a while on long footage; you can close the tab and come back.
+4. Download the shorts, the captioned preview, the full video with four selectable subtitle tracks, or the SRT and WebVTT files per language.
+
+Each short is cropped to 9:16 with the spoken language's captions burned in and its title on screen for about 3.5 seconds. If you need the same clip in another language, re-render it rather than re-cutting it — renders are cached. Processing costs one cent per minute of source video, charged once when the project is created; a permanent failure is refunded automatically. Full API contract: [Video Studio endpoints](/docs/endpoints/video-studio).
 
 ## Content modes
 

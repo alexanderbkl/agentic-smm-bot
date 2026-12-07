@@ -1,6 +1,6 @@
 # Agentic SMM API
 
-> Agentic SMM is an AI social media manager (Telegram bot + web app). Its REST API lets scripts and AI agents do everything the bot can: manage clients (brands), generate AI post ideas, images and videos, attach media to drafts, and publish or schedule to Instagram, TikTok and LinkedIn.
+> Agentic SMM is an AI social media manager (Telegram bot + web app). Its REST API lets scripts and AI agents do everything the bot can: manage clients (brands), generate AI post ideas, images and videos, turn a long recording into captioned vertical shorts, attach media to drafts, and publish or schedule to Instagram, TikTok and LinkedIn.
 
 - Base URL: `/api/v1` on this origin. JSON in, JSON out. Errors are always `{ "error": string }`.
 - Auth: send `Authorization: Bearer <token>`. Use a personal API token (`smm_live_` + 64 hex chars, created in the web app under Settings → API tokens) or a 24 h web session JWT.
@@ -11,7 +11,8 @@
 
 ## Product overview
 
-- [Agentic SMM](https://autosmm.app/): AI social media manager — post ideas, AI images, image-to-video, publishing and scheduling to Instagram, TikTok and LinkedIn
+- [Agentic SMM](https://autosmm.app/): AI social media manager — post ideas, AI images, image-to-video, long video to captioned shorts, publishing and scheduling to Instagram, TikTok and LinkedIn
+- [Long video to shorts](/video-to-shorts): turn a podcast, webinar or stream into up to five captioned 9:16 clips with opening titles
 - [AI image to video](/image-to-video): how a still becomes a 720p clip, clip length, motion prompts
 - [Roast my post](/roast-my-post): AI critique of a draft from the target audience's point of view
 - Try it: [@AgenticSMMBot](https://t.me/AgenticSMMBot) — new accounts get $1 of credit, no card required
@@ -32,6 +33,7 @@
 - [Content engine](/docs/endpoints/content-engine): post ideas, modify, newsjack, roast, bulk month plan
 - [Posts](/docs/endpoints/posts): drafts, publish, schedule
 - [Images](/docs/endpoints/images) and [Videos](/docs/endpoints/videos): async generation, keep/discard, media streaming
+- [Video Studio](/docs/endpoints/video-studio): upload a long video, get four-language captions and up to five vertical shorts; resumable chunked uploads
 - [Account](/docs/endpoints/account): profile, settings, usage, pricing, referral
 - [Errors](/docs/errors): status codes
 

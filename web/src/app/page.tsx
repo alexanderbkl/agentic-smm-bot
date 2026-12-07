@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, CalendarClock, Check, ImageIcon, Layers, Sparkles, TrendingUp, Video, Wand2 } from "lucide-react";
+import { ArrowRight, CalendarClock, Captions, Check, ImageIcon, Layers, Scissors, Sparkles, TrendingUp, Video, Wand2 } from "lucide-react";
 import { BotCta } from "@/components/bot-cta";
 
 const SITE_URL = "https://autosmm.app";
@@ -8,7 +8,7 @@ const SITE_URL = "https://autosmm.app";
 export const metadata: Metadata = {
   title: "Agentic SMM — AI Social Media Manager & Auto-Poster",
   description:
-    "AI social media manager in Telegram and on the web. Generate ideas, images and video, then schedule to Instagram, TikTok and LinkedIn. From $5.",
+    "AI social media manager in Telegram and on the web. Generate ideas, images and video, cut long videos into captioned vertical shorts, then schedule to Instagram, TikTok and LinkedIn. From $2.",
   alternates: { canonical: SITE_URL },
   openGraph: {
     type: "website",
@@ -16,12 +16,13 @@ export const metadata: Metadata = {
     siteName: "Agentic SMM",
     title: "Agentic SMM — AI Social Media Manager & Auto-Poster",
     description:
-      "Generate ideas, images and video, then schedule to Instagram, TikTok and LinkedIn. From $5.",
+      "Generate ideas, images and video, cut long recordings into captioned shorts, then schedule to Instagram, TikTok and LinkedIn. From $2.",
   },
   twitter: {
     card: "summary_large_image",
     title: "Agentic SMM — AI Social Media Manager",
-    description: "AI post ideas, images and video, published to Instagram, TikTok and LinkedIn.",
+    description:
+      "AI post ideas, images, video and captioned shorts, published to Instagram, TikTok and LinkedIn.",
   },
   robots: { index: true, follow: true },
 };
@@ -41,6 +42,16 @@ const FEATURES = [
     icon: Video,
     title: "Image to video for Reels and TikTok",
     body: "Animate a generated image into a short vertical clip ready for Reels, Shorts and TikTok.",
+  },
+  {
+    icon: Scissors,
+    title: "Long video to captioned shorts",
+    body: "Upload a podcast, webinar or stream and get up to five 9:16 shorts with captions burned in and a title on the opening frames — no editing.",
+  },
+  {
+    icon: Captions,
+    title: "Subtitles in four languages",
+    body: "Every recording is transcribed and translated into English, Spanish, Russian and German, with SRT and WebVTT for each.",
   },
   {
     icon: CalendarClock,
@@ -72,7 +83,7 @@ const FAQ = [
   },
   {
     q: "How does pricing work?",
-    a: "Credit-based. Top up $5, $10 or $20 by card or with Telegram Stars. Each AI action charges its actual cost, so you pay for what you use.",
+    a: "Credit-based. Top up from $2 by card or with Telegram Stars — $2, $5, $10 or $20 in one tap. Each AI action charges its actual cost, so you pay for what you use, and Video Studio is one cent per minute of source video.",
   },
   {
     q: "Which platforms can it publish to?",
@@ -91,6 +102,14 @@ const FAQ = [
     a: "Yes. One click generates 10–15 posts with images and schedules them days apart in the client's timezone. You can edit or move any slot before it goes out.",
   },
   {
+    q: "Can I turn a long video into shorts?",
+    a: "Yes — that is Video Studio. Upload an MP4, MOV, WEBM or MKV and it transcribes the recording, picks the moments that stand on their own, and cuts up to five vertical 9:16 clips with captions burned in and a title on the opening frames. You choose the length and count, or leave it on auto.",
+  },
+  {
+    q: "What languages are the captions in?",
+    a: "The spoken language is detected and the transcript is translated into English, Spanish, Russian and German. Every project gives you SRT and WebVTT per language, and any short can be re-rendered with another language burned in.",
+  },
+  {
     q: "What happens to my card details?",
     a: "Card payments are handled by Stripe Checkout. Card data never touches our servers.",
   },
@@ -106,8 +125,10 @@ const jsonLd = {
       operatingSystem: "Web, Telegram",
       url: SITE_URL,
       description:
-        "AI social media manager that generates post ideas, images and videos and publishes or schedules them to Instagram, TikTok and LinkedIn.",
+        "AI social media manager that generates post ideas, images and videos, turns long recordings into captioned vertical shorts, and publishes or schedules everything to Instagram, TikTok and LinkedIn.",
+      featureList: FEATURES.map((f) => f.title),
       offers: [
+        { "@type": "Offer", price: "2", priceCurrency: "USD", name: "Minimum credit top-up" },
         { "@type": "Offer", price: "5", priceCurrency: "USD", name: "Credit top-up" },
         { "@type": "Offer", price: "10", priceCurrency: "USD", name: "Credit top-up" },
         { "@type": "Offer", price: "20", priceCurrency: "USD", name: "Credit top-up" },
@@ -164,12 +185,14 @@ export default function LandingPage() {
               Your AI social media manager, from idea to published post.
             </h1>
             <p className="mt-5 max-w-2xl text-base text-foreground/75 sm:text-lg">
-              Generate ideas, images and image-to-video clips for every brand, then publish or
-              schedule to Instagram, TikTok and LinkedIn — from one Telegram bot and web app.
+              Generate ideas, images and video for every brand, cut a long recording into captioned
+              vertical shorts, then publish or schedule to Instagram, TikTok and LinkedIn — from one
+              Telegram bot and web app.
             </p>
             <ul className="mt-6 space-y-2 text-sm text-foreground/80">
               {[
                 "Ideas, captions, images and short videos in one flow",
+                "Long videos in, captioned 9:16 shorts out — no editing",
                 "Multi-brand: a separate voice and calendar per client",
                 "Publish now or schedule a month of posts in minutes",
               ].map((item) => (
@@ -203,8 +226,8 @@ export default function LandingPage() {
           <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
             <h2 className="text-2xl font-semibold sm:text-3xl">Everything from idea to published post</h2>
             <p className="mt-2 max-w-2xl text-sm text-foreground/70">
-              Six tools that replace the tabs you keep open all day — an AI social media post
-              generator with a publishing calendar built in.
+              Eight tools that replace the tabs you keep open all day — an AI social media post
+              generator, a video studio and a publishing calendar built in.
             </p>
             <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {FEATURES.map((f) => (
@@ -234,7 +257,17 @@ export default function LandingPage() {
         </section>
 
         <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Link
+              className="group rounded-[var(--radius)] border border-border bg-sidebar p-6 transition-colors hover:border-[var(--accent)]"
+              href="/video-to-shorts"
+            >
+              <h2 className="text-lg font-semibold">Long video to captioned shorts</h2>
+              <p className="mt-2 text-sm text-foreground/70">
+                How an hour of footage becomes five vertical clips, how the moments are chosen, and
+                why the length you pick decides whether TikTok pays. Read the guide →
+              </p>
+            </Link>
             <Link
               className="group rounded-[var(--radius)] border border-border bg-sidebar p-6 transition-colors hover:border-[var(--accent)]"
               href="/image-to-video"
@@ -283,14 +316,16 @@ export default function LandingPage() {
           <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
             <h2 className="text-2xl font-semibold sm:text-3xl">Pay for what you generate</h2>
             <p className="mt-2 max-w-2xl text-sm text-foreground/70">
-              No subscription. Top up credit by card or with Telegram Stars; each AI action charges its
-              actual cost. Start at $5.
+              No subscription. Top up credit by card or with Telegram Stars from $2; each AI action
+              charges its actual cost.
             </p>
-            <div className="mt-8 grid gap-4 sm:grid-cols-3">
-              {[5, 10, 20].map((usd) => (
+            <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {[2, 5, 10, 20].map((usd) => (
                 <div className="rounded-[var(--radius)] border border-border bg-background p-5" key={usd}>
                   <p className="text-3xl font-semibold">${usd}</p>
-                  <p className="mt-1 text-sm text-foreground/70">generation credit</p>
+                  <p className="mt-1 text-sm text-foreground/70">
+                    {usd === 2 ? "smallest top-up" : "generation credit"}
+                  </p>
                   <ul className="mt-4 space-y-1.5 text-sm text-foreground/75">
                     <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />Ideas, captions and images</li>
                     <li className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />Publishing to 3 platforms</li>
@@ -306,7 +341,8 @@ export default function LandingPage() {
               ))}
             </div>
             <p className="mt-4 text-xs text-foreground/55">
-              Card payments are processed by Stripe. Credit never expires. Prices in USD.
+              Card payments are processed by Stripe. Credit never expires. Prices in USD. Video
+              Studio is billed at one cent per minute of source video.
             </p>
           </div>
         </section>

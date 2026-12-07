@@ -35,7 +35,7 @@ export default function CreditsPage() {
         method: "POST",
         body: JSON.stringify({ amount_usd: usd }),
       });
-      window.location.href = url;
+      window.location.assign(url);
     } catch {
       setPayError(t("credits.cardError"));
       setPaying(null);
@@ -119,7 +119,7 @@ export default function CreditsPage() {
           {t("credits.cardTitle")}
         </h3>
         <p className="mt-2 text-sm text-foreground/80">{t("credits.cardIntro")}</p>
-        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
           {TOP_UP_PRESETS_USD.map((usd) => (
             <button
               key={usd}
@@ -142,7 +142,7 @@ export default function CreditsPage() {
           {t("credits.starsTitle")}
         </h3>
         <p className="mt-2 text-sm text-foreground/80">{t("credits.starsIntro", { stars: starsForUsd(10) })}</p>
-        <ul className="mt-4 grid gap-2 sm:grid-cols-3">
+        <ul className="mt-4 grid gap-2 sm:grid-cols-2">
           {TOP_UP_PRESETS_USD.map((usd) => (
             <li key={usd} className="rounded-[var(--radius-control)] border border-border bg-background px-3 py-2 text-sm">
               <span className="font-semibold">${usd}</span>

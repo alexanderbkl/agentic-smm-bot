@@ -5,6 +5,7 @@ const PUBLIC_PREFIXES = [
   "/privacy",
   "/docs",
   // Marketing pages: public, indexable, no app shell.
+  "/video-to-shorts",
   "/image-to-video",
   "/roast-my-post",
 ];

@@ -257,7 +257,7 @@
   box-shadow: 0 0 0 3px var(--accent-soft);
   flex: none;
 }
-.px-hero .pill strong{ color: var(--fg); font-weight: 600; }
+.px-hero .pill strong{ color: var(--fg); font-weight: 600; white-space: nowrap; flex: none; }
 .px-hero h1{
   margin: 22px 0 0;
   font-size: clamp(2.15rem, 5.6vw, 3.85rem);
@@ -566,6 +566,146 @@
 }
 .px-hero .signin:hover{ color: var(--fg); }
 @media (min-width: 560px){ .px-hero .signin{ display: inline-flex; align-items: center; height: 38px; padding: 0 10px; } }
+
+/* "Start free" chooser: a native <dialog>, so Escape, focus trapping and the
+   backdrop are the platform's job. Tokens come from .px-hero, so it themes with
+   the page. */
+.px-hero .chooser{
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  color: var(--fg);
+}
+/* Cover the viewport while open, so a click outside the panel lands on the
+   dialog itself and can close it. A shrink-wrapped dialog leaves those clicks
+   on ::backdrop, which dispatches no event. */
+.px-hero .chooser[open]{
+  display: grid;
+  place-items: center;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+}
+.px-hero .chooser::backdrop{
+  background: #0b0b0c66;
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.px-hero .chooser__panel{
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-elev);
+  box-shadow: 0 24px 64px -24px #00000059, 0 2px 8px #00000014;
+  text-align: left;
+}
+.px-hero .chooser__head{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.px-hero .chooser__title{
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+.px-hero .chooser__close{
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px -4px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-3);
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.px-hero .chooser__close:hover{ background: var(--accent-soft); color: var(--fg); }
+.px-hero .chooser__lead{
+  margin: 6px 0 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--fg-2);
+}
+.px-hero .chooser__option{
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--card);
+  color: var(--fg);
+  text-decoration: none;
+  transition: border-color .15s ease, background .15s ease, transform .06s ease;
+}
+.px-hero .chooser__option + .chooser__option{ margin-top: 10px; }
+.px-hero .chooser__option:hover{
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
+  background: var(--accent-soft);
+}
+.px-hero .chooser__option:active{ transform: translateY(1px); }
+.px-hero .chooser__option--primary{
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.px-hero .chooser__option--primary:hover{
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.px-hero .chooser__badge{
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--accent);
+}
+.px-hero .chooser__option--primary .chooser__badge{
+  border-color: #ffffff33;
+  background: #ffffff1f;
+  color: var(--accent-ink);
+}
+.px-hero .chooser__text{ display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.px-hero .chooser__label{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.px-hero .chooser__tag{
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #ffffff2e;
+  color: inherit;
+}
+.px-hero .chooser__desc{
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.px-hero .chooser__option--primary .chooser__desc{ color: inherit; opacity: .82; }
+
 @media (min-width: 640px){.px-hero .grid{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .px-hero .steps{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .px-hero .prices{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, type ReactNode } from "react";
 import { BotCta, useBotDeepLink } from "@/components/bot-cta";
+import { StartChooser } from "./start-chooser";
 import { FAQ, FEATURES, PRICES, STEPS, type FeatureIcon } from "./content";
 import { initPixelHero } from "./engine";
 
@@ -117,9 +118,9 @@ export function PixelHero() {
                 <rect x="5" y="5" width="6" height="6" fill="currentColor" />
               </svg>
             </button>
-            <BotCta className="btn btn--primary" placement="header">
+            <StartChooser className="btn btn--primary" placement="header">
               Start free
-            </BotCta>
+            </StartChooser>
           </div>
         </div>
       </header>
@@ -187,9 +188,9 @@ export function PixelHero() {
             </p>
 
             <div className="hero__cta-row">
-              <BotCta className="btn btn--primary btn--lg" placement="hero">
+              <StartChooser className="btn btn--primary btn--lg" placement="hero">
                 Start free — $1 credit
-              </BotCta>
+              </StartChooser>
               <a className="btn btn--ghost btn--lg" href="#studio">
                 See Video Studio
               </a>

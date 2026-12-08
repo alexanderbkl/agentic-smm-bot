@@ -1,81 +1,32 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { BotCta, useBotDeepLink } from "@/components/bot-cta";
+import { FAQ, FEATURES, PRICES, STEPS, type FeatureIcon } from "./content";
 import { initPixelHero } from "./engine";
 
-const BOT_URL = "https://t.me/AgenticSMMBot";
-
-const FEATURES = [
-  {
-    title: "Ideas in your voice",
-    body: "Describe a client once. The agent writes on-brand ideas, captions and hashtags for every platform.",
-    icon: <path fill="currentColor" d="M4 0h1v3h3v1H5v3H4V4H1V3h3z" />,
-  },
-  {
-    title: "Images in seconds",
-    body: "Turn a headline into a scroll-stopping visual, then edit, regenerate or keep the versions you like.",
-    icon: (
-      <>
-        <path fill="currentColor" d="M0 1h9v7H0zM1 2h7v4H1z" opacity=".9" />
-        <rect x="2" y="4" width="1" height="1" fill="var(--accent-soft)" />
-        <rect x="4" y="3" width="1" height="2" fill="var(--accent-soft)" />
-      </>
-    ),
-  },
-  {
-    title: "Image to video",
-    body: "Animate a still into a 5–30 second vertical clip, framed for Reels, Shorts and TikTok.",
-    icon: <path fill="currentColor" d="M2 1h1v1h1v1h1v1h1v1h1v1H6v1H5v1H4V7H3V6H2z" />,
-  },
-  {
-    title: "Long video to shorts",
-    body: "Upload a podcast or stream. Get up to five captioned 9:16 clips with a title on the opening frames.",
-    icon: <path fill="currentColor" d="M0 4h9v1H0zM3 1h1v2H3zM5 6h1v2H5z" />,
-  },
-  {
-    title: "A month in one click",
-    body: "Generate 10–15 posts with images and schedule them days apart in the client's timezone.",
-    icon: (
-      <>
-        <path fill="currentColor" d="M0 0h9v1H0zM0 0h1v9H0zM8 0h1v9H8zM0 8h9v1H0z" />
-        <rect x="3" y="3" width="1" height="1" fill="currentColor" />
-        <rect x="5" y="3" width="1" height="1" fill="currentColor" />
-        <rect x="3" y="5" width="1" height="1" fill="currentColor" />
-      </>
-    ),
-  },
-  {
-    title: "Publish everywhere",
-    body: "Instagram, TikTok and LinkedIn, with platform-specific captions and automatic token refresh.",
-    icon: <path fill="currentColor" d="M0 1h2v7H0zM3 3h2v5H3zM6 0h2v8H6z" />,
-  },
-];
-
-const STEPS = [
-  {
-    n: "01 — UPLOAD",
-    title: "Drop the long video",
-    body: "A podcast, a webinar, a stream. Resumable chunked upload, up to 1 GB.",
-  },
-  {
-    n: "02 — CHOOSE",
-    title: "Pick length and count",
-    body: "Under 30 s, 30 s–1 min, 1–2 min or 2–3 min. One to five clips, or let it decide.",
-  },
-  {
-    n: "03 — PUBLISH",
-    title: "Get captioned 9:16 clips",
-    body: "SRT and WebVTT in English, Spanish, Russian and German. One cent per minute.",
-  },
-];
-
-const PRICES = [
-  { amount: "$2", note: "smallest top-up", items: ["Enough to try a full month"] },
-  { amount: "$5", note: "generation credit", items: ["Ideas, captions and images"] },
-  { amount: "$10", note: "generation credit", items: ["Plus video and shorts"] },
-  { amount: "$20", note: "generation credit", items: ["For agencies, several brands"] },
-];
+const ICONS: Record<FeatureIcon, ReactNode> = {
+  sparkle: <path fill="currentColor" d="M4 0h1v3h3v1H5v3H4V4H1V3h3z" />,
+  image: (
+    <>
+      <path fill="currentColor" d="M0 1h9v7H0zM1 2h7v4H1z" opacity=".9" />
+      <rect x="2" y="4" width="1" height="1" fill="var(--accent-soft)" />
+      <rect x="4" y="3" width="1" height="2" fill="var(--accent-soft)" />
+    </>
+  ),
+  play: <path fill="currentColor" d="M2 1h1v1h1v1h1v1h1v1h1v1H6v1H5v1H4V7H3V6H2z" />,
+  scissors: <path fill="currentColor" d="M0 4h9v1H0zM3 1h1v2H3zM5 6h1v2H5z" />,
+  calendar: (
+    <>
+      <path fill="currentColor" d="M0 0h9v1H0zM0 0h1v9H0zM8 0h1v9H8zM0 8h9v1H0z" />
+      <rect x="3" y="3" width="1" height="1" fill="currentColor" />
+      <rect x="5" y="3" width="1" height="1" fill="currentColor" />
+      <rect x="3" y="5" width="1" height="1" fill="currentColor" />
+    </>
+  ),
+  chart: <path fill="currentColor" d="M0 1h2v7H0zM3 3h2v5H3zM6 0h2v8H6z" />,
+};
 
 export function PixelHero() {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -84,6 +35,9 @@ export function PixelHero() {
   const stillDarkRef = useRef<HTMLImageElement | null>(null);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  // Same deep link every BotCta uses: it forwards ?utm_source= as the Telegram
+  // /start payload, which is the only way a signup is attributable to a channel.
+  const { href: botHref } = useBotDeepLink();
 
   useEffect(() => {
     const host = hostRef.current;
@@ -124,10 +78,13 @@ export function PixelHero() {
             <a href="#features">Features</a>
             <a href="#studio">Video Studio</a>
             <a href="#pricing">Pricing</a>
-            <a href="#docs">Docs</a>
+            <a href="#faq">FAQ</a>
           </nav>
 
           <div className="header-actions">
+            <Link className="signin" href="/login">
+              Sign in
+            </Link>
             <button
               className="icon-btn"
               id="theme-toggle"
@@ -160,9 +117,9 @@ export function PixelHero() {
                 <rect x="5" y="5" width="6" height="6" fill="currentColor" />
               </svg>
             </button>
-            <a className="btn btn--primary" href={BOT_URL} target="_blank" rel="noopener noreferrer">
+            <BotCta className="btn btn--primary" placement="header">
               Start free
-            </a>
+            </BotCta>
           </div>
         </div>
       </header>
@@ -202,7 +159,7 @@ export function PixelHero() {
               id="prompt"
               onSubmit={(event) => {
                 event.preventDefault();
-                window.open(BOT_URL, "_blank", "noopener");
+                window.open(botHref, "_blank", "noopener");
               }}
             >
               <input
@@ -230,9 +187,9 @@ export function PixelHero() {
             </p>
 
             <div className="hero__cta-row">
-              <a className="btn btn--primary btn--lg" href={BOT_URL} target="_blank" rel="noopener noreferrer">
+              <BotCta className="btn btn--primary btn--lg" placement="hero">
                 Start free — $1 credit
-              </a>
+              </BotCta>
               <a className="btn btn--ghost btn--lg" href="#studio">
                 See Video Studio
               </a>
@@ -254,7 +211,7 @@ export function PixelHero() {
                 <article className="card" key={f.title}>
                   <div className="card__icon">
                     <svg width="14" height="14" viewBox="0 0 9 9" shapeRendering="crispEdges" aria-hidden="true">
-                      {f.icon}
+                      {ICONS[f.icon]}
                     </svg>
                   </div>
                   <h3>{f.title}</h3>
@@ -297,14 +254,17 @@ export function PixelHero() {
 
             <div className="prices">
               {PRICES.map((p) => (
-                <div className="price" key={p.amount}>
-                  <div className="price__amt">{p.amount}</div>
+                <div className="price" key={p.usd}>
+                  <div className="price__amt">${p.usd}</div>
                   <div className="price__note">{p.note}</div>
                   <ul>
                     {p.items.map((item) => (
                       <li key={item}>{item}</li>
                     ))}
                   </ul>
+                  <BotCta className="btn btn--primary price__cta" placement={`pricing_${p.usd}`}>
+                    Get ${p.usd} credit
+                  </BotCta>
                 </div>
               ))}
             </div>
@@ -313,31 +273,51 @@ export function PixelHero() {
           </div>
         </section>
 
-        <section className="sec" id="docs">
-          <div className="shell" style={{ textAlign: "center" }}>
-            <h2 style={{ marginInline: "auto", maxWidth: 520 }}>Open the bot, press start</h2>
-            <p className="sec__lead" style={{ marginInline: "auto" }}>
+        <section className="sec" id="faq">
+          <div className="shell">
+            <p className="eyebrow">Questions</p>
+            <h2>Before you start</h2>
+
+            <div className="faq">
+              {FAQ.map((item) => (
+                <details className="faq__item" key={item.q}>
+                  <summary className="faq__q">
+                    {item.q}
+                    <span className="faq__marker" aria-hidden="true">
+                      +
+                    </span>
+                  </summary>
+                  <p className="faq__a">{item.a}</p>
+                </details>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="sec sec--last">
+          <div className="shell shell--center">
+            <h2 className="center-heading">Open the bot, press start</h2>
+            <p className="sec__lead sec__lead--center">
               You get $1 of credit to generate your first month of content. No card required.
             </p>
-            <div className="hero__cta-row" style={{ marginTop: 26 }}>
-              <a className="btn btn--primary btn--lg" href={BOT_URL} target="_blank" rel="noopener noreferrer">
+            <div className="hero__cta-row">
+              <BotCta className="btn btn--primary btn--lg" placement="final">
                 Open @AgenticSMMBot
-              </a>
+              </BotCta>
               <Link className="btn btn--ghost btn--lg" href="/docs">
                 Read the docs
               </Link>
             </div>
-            <p className="note">Design test — pixel field, light/dark themes. Not the live homepage.</p>
           </div>
         </section>
       </main>
 
       <footer className="site-footer">
         <div className="shell site-footer__inner">
-          <p style={{ margin: 0 }}>© {new Date().getFullYear()} Agentic SMM</p>
+          <p className="footer-copy">© {new Date().getFullYear()} Agentic SMM</p>
           <nav aria-label="Footer">
             <Link href="/docs">Docs</Link>
-            <a href="#pricing">Pricing</a>
+            <Link href="/video-to-shorts">Video Studio</Link>
             <Link href="/terms">Terms</Link>
             <Link href="/privacy">Privacy</Link>
           </nav>

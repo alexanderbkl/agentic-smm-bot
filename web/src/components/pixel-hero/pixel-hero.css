@@ -74,7 +74,9 @@
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
+  /* No overflow-x here on purpose: `hidden` would turn this wrapper into a
+     scroll container and the sticky header would stop sticking. The hero clips
+     its own field, so nothing escapes. */
 }
 .px-hero a{ color: inherit; text-decoration: none; }
 .px-hero ::selection{ background: var(--accent); color: var(--accent-ink); }
@@ -503,6 +505,67 @@
   font-family: var(--font-mono);
   letter-spacing: .02em;
 }
+.px-hero .price__cta{
+  margin-top: 16px;
+  width: 100%;
+  height: 34px;
+  font-size: 12.5px;
+}
+/* FAQ accordion — native <details>, so it works without JS */
+.px-hero .faq{
+  margin-top: 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--card);
+  overflow: hidden;
+}
+.px-hero .faq__item + .faq__item{ border-top: 1px solid var(--line); }
+.px-hero .faq__q{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 20px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--fg);
+  list-style: none;
+  transition: background .15s ease;
+}
+.px-hero .faq__q::-webkit-details-marker{ display: none; }
+.px-hero .faq__q:hover{ background: var(--accent-soft); }
+.px-hero .faq__marker{
+  flex: none;
+  color: var(--accent);
+  font-size: 17px;
+  line-height: 1;
+  transition: transform .18s ease;
+}
+.px-hero .faq__item[open] .faq__marker{ transform: rotate(45deg); }
+.px-hero .faq__a{
+  margin: 0;
+  padding: 0 20px 18px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--fg-2);
+  max-width: 68ch;
+}
+/* closing CTA: the only centred block below the hero */
+.px-hero .sec--last{ border-bottom: 0; }
+.px-hero .shell--center{ text-align: center; }
+.px-hero .center-heading{ margin-inline: auto; max-width: 520px; }
+.px-hero .sec__lead--center{ margin-inline: auto; }
+.px-hero .footer-copy{ margin: 0; }
+
+.px-hero .signin{
+  display: none;
+  font-size: 13.5px;
+  color: var(--fg-2);
+  transition: color .15s ease;
+}
+.px-hero .signin:hover{ color: var(--fg); }
+@media (min-width: 560px){ .px-hero .signin{ display: inline-flex; align-items: center; height: 38px; padding: 0 10px; } }
 @media (min-width: 640px){.px-hero .grid{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .px-hero .steps{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .px-hero .prices{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}

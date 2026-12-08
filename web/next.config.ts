@@ -22,6 +22,11 @@ const nextConfig: NextConfig = {
     ).replace(/\/+$/, "");
     return [{ source: "/api/v1/:path*", destination: `${backend}/api/v1/:path*` }];
   },
+  // The pixel hero started life at /impact-design-test. It is the homepage now,
+  // so the old URL redirects rather than rendering a duplicate of `/`.
+  async redirects() {
+    return [{ source: "/impact-design-test", destination: "/", permanent: true }];
+  },
 };
 
 // fumadocs-mdx compiles content/docs/**/*.mdx and generates .source/.

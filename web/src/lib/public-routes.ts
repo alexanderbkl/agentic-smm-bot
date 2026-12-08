@@ -8,6 +8,8 @@ const PUBLIC_PREFIXES = [
   "/video-to-shorts",
   "/image-to-video",
   "/roast-my-post",
+  // Design exploration: public by URL, but noindex (see the page's metadata).
+  "/impact-design-test",
 ];
 
 /** Routes reachable without logging in and rendered without the app shell. */

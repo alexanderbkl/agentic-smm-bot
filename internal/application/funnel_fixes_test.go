@@ -175,3 +175,57 @@ func itoa(n int64) string {
 	}
 	return string(b)
 }
+
+// Onboarding must end on "connect an account", not on a draft with no way to
+// publish it. 0 of 56 registered users ever reached the publishing screen while
+// the connect buttons sat at rows 14-16 of the 17-button brand menu.
+func TestFirstPostSavedOffersConnectStep(t *testing.T) {
+	llm := &fakeIdeasLLM{}
+	uc, tg, clients, _, _, _, _ := newActivationBot(t, llm)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 601, FirstName: "Ana", LanguageCode: "en"}
+	_, client := seedBrand(t, uc, clients, tgUser)
+
+	if err := uc.startFirstPostGeneration(ctx, 601, client, "en"); err != nil {
+		t.Fatalf("startFirstPostGeneration: %v", err)
+	}
+
+	if len(tg.rowsHistory) == 0 {
+		t.Fatal("the saved-draft message carried no buttons")
+	}
+	last := tg.rowsHistory[len(tg.rowsHistory)-1]
+	var hasConnect, hasView bool
+	for _, row := range last {
+		for _, b := range row {
+			if strings.HasPrefix(b.CallbackData, cbClientConnectTikTok+":") {
+				hasConnect = true
+			}
+			if strings.HasPrefix(b.CallbackData, cbClientPosts+":") {
+				hasView = true
+			}
+		}
+	}
+	if !hasConnect {
+		t.Fatalf("no connect-TikTok button in the first-saved keyboard: %v", last)
+	}
+	if !hasView {
+		t.Fatalf("no view-posts button in the first-saved keyboard: %v", last)
+	}
+
+	// A brand that already publishes should not be nagged again.
+	client.TikTokOpenID = strPtr("open-1")
+	client.TikTokAccessToken = strPtr("tok-1")
+	tg.rowsHistory = nil
+	if err := uc.sendFirstPostSaved(ctx, 601, "en", *client); err != nil {
+		t.Fatalf("sendFirstPostSaved: %v", err)
+	}
+	for _, row := range tg.rowsHistory[0] {
+		for _, b := range row {
+			if strings.HasPrefix(b.CallbackData, cbClientConnectTikTok+":") {
+				t.Fatal("offered to connect TikTok to a brand that already has it")
+			}
+		}
+	}
+}
+
+func strPtr(s string) *string { return &s }

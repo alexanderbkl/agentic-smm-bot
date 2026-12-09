@@ -1009,7 +1009,17 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		return u.replyClientNotFound(chatID, lang, err)
 	}
 
-	rows := [][]ports.InlineButton{
+	rows := [][]ports.InlineButton{}
+	// A brand with no publishing account gets that one step first: generating
+	// content is worthless until there is somewhere to send it, and these
+	// buttons used to sit at rows 14-16 of 17 where nobody found them.
+	if !client.HasInstagramCredentials() && !client.HasTikTokCredentials() {
+		rows = append(rows, []ports.InlineButton{
+			{Text: i18n.T(lang, "button.connect_tiktok"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectTikTok, client.ID)},
+			{Text: i18n.T(lang, "button.connect_instagram"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectInstagram, client.ID)},
+		})
+	}
+	rows = append(rows, [][]ports.InlineButton{
 		{{Text: i18n.T(lang, "button.generate_content"), CallbackData: fmt.Sprintf("%s:%d", cbClientGenerate, client.ID)}},
 		{{Text: i18n.T(lang, "button.content_plan"), CallbackData: fmt.Sprintf("%s:start:%d", cbPlan, client.ID)}},
 		{{Text: i18n.T(lang, "button.newsjack") + priceSuffix(estimateTextCostUSD("")), CallbackData: fmt.Sprintf("%s:%d", cbClientNewsjack, client.ID)}},
@@ -1027,7 +1037,7 @@ func (u *BotUseCase) sendClientMenu(ctx context.Context, chatID int64, tgUser Te
 		{{Text: i18n.T(lang, "button.connect_tiktok"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectTikTok, client.ID)}},
 		{{Text: i18n.T(lang, "button.connect_linkedin"), CallbackData: fmt.Sprintf("%s:%d", cbClientConnectLinkedIn, client.ID)}},
 		{{Text: i18n.T(lang, "button.back_to_clients"), CallbackData: cbClientList}},
-	}
+	}...)
 
 	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "client.menu_prompt", client.Name), rows)
 }
@@ -1119,10 +1129,38 @@ func (u *BotUseCase) startFirstPostGeneration(ctx context.Context, chatID int64,
 		log.Printf("first post: auto-save draft for client %d: %v", client.ID, err)
 		return nil
 	}
-	if err := u.tg.SendMessage(chatID, i18n.T(lang, "create_post.first_saved")); err != nil {
-		return err
+	return u.sendFirstPostSaved(ctx, chatID, lang, *client)
+}
+
+// sendFirstPostSaved closes the onboarding loop with the one step that decides
+// whether the product can ever deliver: connecting an account to publish to.
+// It was row 14 of the 17-button brand menu, which is why 0 of 56 registered
+// users ever reached the publishing screen. Every comparable product
+// (Buffer, Publer, Metricool, Postiz) asks for the account first.
+//
+// TikTok is offered as one tap because it is real OAuth. Instagram is not
+// offered here on purpose: its connect flow asks for a Graph API business
+// account ID and a hand-generated long-lived token, which is developer work,
+// not onboarding.
+func (u *BotUseCase) sendFirstPostSaved(ctx context.Context, chatID int64, lang i18n.Language, client domain.Client) error {
+	rows := make([][]ports.InlineButton, 0, 3)
+	if !client.HasTikTokCredentials() && !tiktokConnectPaused {
+		rows = append(rows, []ports.InlineButton{{
+			Text:         i18n.T(lang, "onboarding.connect_tiktok"),
+			CallbackData: fmt.Sprintf("%s:%d", cbClientConnectTikTok, client.ID),
+		}})
 	}
-	return nil
+	rows = append(rows,
+		[]ports.InlineButton{{
+			Text:         i18n.T(lang, "button.view_posts"),
+			CallbackData: fmt.Sprintf("%s:%d", cbClientPosts, client.ID),
+		}},
+		[]ports.InlineButton{{
+			Text:         i18n.T(lang, "onboarding.full_menu"),
+			CallbackData: fmt.Sprintf("%s:%d", cbClientMenu, client.ID),
+		}},
+	)
+	return u.tg.SendMessageWithInlineKeyboard(chatID, i18n.T(lang, "create_post.first_saved"), rows)
 }
 
 func (u *BotUseCase) startPostWizard(chatID int64, client *domain.Client, lang i18n.Language, llmName string) error {

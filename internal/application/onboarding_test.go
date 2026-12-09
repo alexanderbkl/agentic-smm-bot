@@ -71,8 +71,8 @@ func TestOnboardingCallbackStartsClientWizard(t *testing.T) {
 	if len(tg.messages) <= before {
 		t.Fatal("client wizard did not prompt for the first field")
 	}
-	if !strings.Contains(tg.messages[len(tg.messages)-1], "name") {
-		t.Fatalf("expected the first wizard field (name), got %q", tg.messages[len(tg.messages)-1])
+	if !strings.Contains(tg.messages[len(tg.messages)-1], "What do you post about") {
+		t.Fatalf("expected the one-question wizard prompt, got %q", tg.messages[len(tg.messages)-1])
 	}
 }
 
@@ -107,15 +107,14 @@ func TestWizardCompletionOffersFirstPosts(t *testing.T) {
 		t.Fatalf("start wizard: %v", err)
 	}
 
-	answers := []string{"Rosy Coffee", "specialty coffee in Barcelona", "sell beans online", "instagram", "en"}
-	for i, answer := range answers {
-		handled, err := uc.HandleWizardText(ctx, 781, answer)
-		if err != nil {
-			t.Fatalf("field %d: %v", i, err)
-		}
-		if !handled {
-			t.Fatalf("field %d was not handled by the wizard", i)
-		}
+	// One answer now completes the brand: 35 of 56 registered users never
+	// sent the six messages the five-question wizard required.
+	handled, err := uc.HandleWizardText(ctx, 781, "specialty coffee in Barcelona")
+	if err != nil {
+		t.Fatalf("wizard answer: %v", err)
+	}
+	if !handled {
+		t.Fatal("the single wizard answer was not handled")
 	}
 
 	if len(tg.rowsHistory) == 0 {
@@ -128,7 +127,7 @@ func TestWizardCompletionOffersFirstPosts(t *testing.T) {
 	}
 
 	last := tg.messages[len(tg.messages)-1]
-	if !strings.Contains(last, "Rosy Coffee") {
+	if !strings.Contains(last, "specialty coffee in Barcelona") {
 		t.Fatalf("nudge should name the new brand, got %q", last)
 	}
 }

@@ -49,6 +49,12 @@ type clientWizardState struct {
 	mode       clientWizardMode
 	fieldIndex int
 	draft      domain.Client
+	// quick marks the one-question first-run wizard: the user describes what
+	// they post about and the remaining fields take sensible defaults, so a
+	// brand costs one reply instead of five. 35 of 56 registered users never
+	// sent the six messages the full wizard needs, and none of them created a
+	// brand. The five-field form is still reachable through Edit client.
+	quick bool
 	// lang is the language the wizard's prompts/replies are rendered in,
 	// captured from the user's preference when the wizard started.
 	lang i18n.Language
@@ -141,9 +147,12 @@ const (
 	cbClientList = "client_list"
 	// cbNewClient starts the client wizard from an inline button (first-run
 	// onboarding), where there is no menu text to match.
-	cbNewClient           = "client_new"
-	cbClientMenu          = "client_menu"
-	cbClientGenerate      = "client_generate"
+	cbNewClient      = "client_new"
+	cbClientMenu     = "client_menu"
+	cbClientGenerate = "client_generate"
+	// cbBatchConfirm runs the "generate N posts" offer made when a user types a
+	// bare number outside the post wizard.
+	cbBatchConfirm        = "batch_confirm"
 	cbClientProfile       = "client_profile"
 	cbClientEdit          = "client_edit"
 	cbClientRemove        = "client_remove"
@@ -307,13 +316,12 @@ func (u *BotUseCase) HandleNewClientButton(ctx context.Context, chatID int64, tg
 	lang := i18n.Normalize(user.PreferredLanguage)
 	u.setWizard(chatID, &clientWizardState{
 		mode:  wizardModeCreate,
-		draft: domain.Client{UserID: user.ID, Status: domain.ClientStatusActive},
+		draft: domain.Client{UserID: user.ID, Status: domain.ClientStatusActive, Language: string(lang)},
 		lang:  lang,
+		quick: true,
 	})
 
-	prompt := i18n.T(lang, "wizard.start_new_client") + "\n\n" + fieldPrompt(lang, fieldName) +
-		"\n\n" + i18n.T(lang, "wizard.skip_hint")
-	return u.tg.SendMessage(chatID, prompt)
+	return u.tg.SendMessage(chatID, i18n.T(lang, "wizard.quick_prompt"))
 }
 
 // HandleMyClientsButton lists the requesting user's clients as an inline
@@ -328,6 +336,19 @@ func (u *BotUseCase) HandleMyClientsButton(ctx context.Context, chatID int64, tg
 }
 
 func (u *BotUseCase) HandleCreatePostCommand(ctx context.Context, chatID int64, tgUser TelegramUser) error {
+	// "Create Post" is the first button a new user reaches for, and with no
+	// brand it used to answer "you have no clients yet, press New Client" —
+	// a menu button pointing at another menu button. Replayed in
+	// funnel_replay_test.go as the exact dead end user 5880295525 hit. Start
+	// the brand wizard directly instead.
+	user, _, err := u.getOrCreateUser(ctx, tgUser)
+	if err != nil {
+		return fmt.Errorf("get or create user: %w", err)
+	}
+	clients, err := u.clients.ListByUserID(ctx, user.ID)
+	if err == nil && len(clients) == 0 {
+		return u.HandleNewClientButton(ctx, chatID, tgUser)
+	}
 	return u.HandleMyClientsButton(ctx, chatID, tgUser)
 }
 
@@ -341,6 +362,17 @@ func (u *BotUseCase) HandleWizardText(ctx context.Context, chatID int64, text st
 		if strings.EqualFold(trimmed, "/cancel") {
 			u.clearWizard(chatID)
 			return true, u.tg.SendMessage(chatID, i18n.T(state.lang, "wizard.cancelled"))
+		}
+
+		if state.quick {
+			// One answer describes the brand; everything else is a default.
+			u.clearWizard(chatID)
+			value := trimmed
+			if value == "" || strings.EqualFold(value, "/skip") {
+				value = clientFieldDefault(fieldMaterial, state.lang)
+			}
+			applyClientField(&state.draft, fieldMaterial, value)
+			return true, u.finishWizard(ctx, chatID, state)
 		}
 
 		field := wizardFieldOrder[state.fieldIndex]
@@ -599,6 +631,9 @@ func (u *BotUseCase) finishTikTokWizard(ctx context.Context, chatID int64, state
 
 func (u *BotUseCase) finishWizard(ctx context.Context, chatID int64, state *clientWizardState) error {
 	if state.mode == wizardModeCreate {
+		if state.quick {
+			applyQuickWizardDefaults(&state.draft, state.lang)
+		}
 		if err := u.clients.Create(ctx, &state.draft); err != nil {
 			return fmt.Errorf("create client: %w", err)
 		}
@@ -672,6 +707,24 @@ func (u *BotUseCase) HandleCallbackQuery(ctx context.Context, cb CallbackQuery) 
 			break
 		}
 		err = u.sendClientGenerate(ctx, cb.ChatID, cb.TelegramUser, id)
+	case cbBatchConfirm:
+		// payload is "<count>:<clientID>"
+		countStr, clientStr, ok := strings.Cut(payload, ":")
+		if !ok {
+			err = fmt.Errorf("malformed batch confirm payload %q", cb.Data)
+			break
+		}
+		count, countErr := strconv.Atoi(countStr)
+		if countErr != nil || count < 2 || count > maxBatchPosts {
+			err = fmt.Errorf("invalid batch count in %q", cb.Data)
+			break
+		}
+		id, parseErr := parseClientIDFromPayload(clientStr, cb.Data)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		err = u.confirmBatchPosts(ctx, cb.ChatID, cb.TelegramUser, count, id)
 	case cbClientProfile:
 		id, parseErr := parseClientIDFromPayload(payload, cb.Data)
 		if parseErr != nil {
@@ -1054,6 +1107,20 @@ func (u *BotUseCase) startFirstPostGeneration(ctx context.Context, chatID int64,
 	// give the user the button that starts it over.
 	if _, ok := u.getGeneratedPostIdeas(chatID); !ok {
 		return u.sendFirstPostNudge(chatID, lang, client.ID, client.Name)
+	}
+	// Persist the first variation instead of leaving three options and a row
+	// of buttons. Ten of the eleven users who ever saw generated variations
+	// saved none of them, so they ended the session with nothing they owned —
+	// no draft, nothing to publish, nothing to come back to. A draft costs
+	// nothing and is deletable, so the first post is saved automatically.
+	// createPostDraftFromCache is idempotent: tapping Save on variation 1
+	// later reuses this row rather than duplicating it.
+	if _, err := u.createPostDraftFromCache(ctx, chatID, client.UserID, client.ID, 0); err != nil {
+		log.Printf("first post: auto-save draft for client %d: %v", client.ID, err)
+		return nil
+	}
+	if err := u.tg.SendMessage(chatID, i18n.T(lang, "create_post.first_saved")); err != nil {
+		return err
 	}
 	return nil
 }
@@ -3069,6 +3136,51 @@ func fieldPrompt(lang i18n.Language, field clientWizardField) string {
 // wizard step. Defaults are deliberately generic but valid: a brand with
 // "general content" still generates usable posts, whereas a brand named
 // "/skip" or with content language "/skip" does not.
+// applyQuickWizardDefaults fills whatever the one-question first-run wizard did
+// not ask about. The brand name is derived from the description so the chat does
+// not end up with five clients all called "My brand"; it stays editable from the
+// brand menu.
+func applyQuickWizardDefaults(draft *domain.Client, lang i18n.Language) {
+	if strings.TrimSpace(draft.Name) == "" {
+		// Skipping the question leaves the generic material default, which
+		// would make a brand literally called "general content".
+		if strings.EqualFold(strings.TrimSpace(draft.Material), clientFieldDefault(fieldMaterial, lang)) {
+			draft.Name = clientFieldDefault(fieldName, lang)
+		} else {
+			draft.Name = brandNameFromMaterial(draft.Material, lang)
+		}
+	}
+	if strings.TrimSpace(draft.Goals) == "" {
+		draft.Goals = clientFieldDefault(fieldGoals, lang)
+	}
+	if strings.TrimSpace(draft.Platform) == "" {
+		// The two platforms the bot can actually publish to. Picking a
+		// platform the user cannot connect is a worse default than this.
+		draft.Platform = "instagram tiktok"
+	}
+	if strings.TrimSpace(draft.Language) == "" {
+		draft.Language = string(lang)
+	}
+}
+
+// brandNameFromMaterial turns "I sell specialty coffee beans in Madrid" into a
+// short label for the brand. Falls back to the localized default when there is
+// nothing usable.
+func brandNameFromMaterial(material string, lang i18n.Language) string {
+	fields := strings.Fields(strings.TrimSpace(material))
+	if len(fields) == 0 {
+		return clientFieldDefault(fieldName, lang)
+	}
+	name := strings.Join(fields, " ")
+	if r := []rune(name); len(r) > 40 {
+		name = strings.TrimSpace(string(r[:40]))
+	}
+	if name == "" {
+		return clientFieldDefault(fieldName, lang)
+	}
+	return name
+}
+
 func clientFieldDefault(field clientWizardField, lang i18n.Language) string {
 	switch field {
 	case fieldName:

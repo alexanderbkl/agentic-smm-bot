@@ -557,9 +557,70 @@ func (u *BotUseCase) HandleUnrecognizedText(ctx context.Context, chatID int64, t
 	}
 
 	lang := i18n.Normalize(user.PreferredLanguage)
-	msg := i18n.T(lang, "message.no_valid_response", text)
-	buttons := u.menuButtonsFor(ctx, user, tgUser, lang)
-	return u.tg.SendMessageWithKeyboard(chatID, msg, buttons)
+
+	// A bare number outside any wizard is a request for that many posts. The
+	// 2026-12-04 churn replay showed the whole failure mode: a user created a
+	// brand, received three variations, typed "25", and was answered
+	// "Не удалось получить корректный ответ на: 25" — the last message he ever
+	// received, with 87% of his credit unspent. Numbers are the one input a
+	// new user reliably tries, so they get the thing they asked for.
+	if count, ok := parseBatchPostCount(text); ok {
+		handled, err := u.implicitBatchPosts(ctx, chatID, user, lang, count)
+		if handled || err != nil {
+			return err
+		}
+	}
+
+	msg := i18n.T(lang, "message.didnt_understand")
+	rows := [][]ports.InlineButton{{
+		{Text: i18n.T(lang, "button.create_post"), CallbackData: cbClientList},
+		{Text: i18n.T(lang, "onboarding.first_run_button"), CallbackData: cbNewClient},
+	}}
+	return u.tg.SendMessageWithInlineKeyboard(chatID, msg, rows)
+}
+
+// implicitBatchPosts turns a bare number typed outside the post wizard into an
+// offer to generate that many posts for the user's most recent brand. It asks
+// for one confirmation tap rather than spending credit on a guess — "25" is
+// ambiguous, and a batch costs a visible slice of the $1 signup credit — but it
+// always replies, which is the part the old bot got wrong.
+//
+// Returns handled=false when the user has no brand to generate for, so the
+// caller can fall back to its own reply.
+func (u *BotUseCase) implicitBatchPosts(ctx context.Context, chatID int64, user *domain.User, lang i18n.Language, count int) (bool, error) {
+	clients, err := u.clients.ListByUserID(ctx, user.ID)
+	if err != nil || len(clients) == 0 {
+		return false, nil
+	}
+	client := clients[0] // ListByUserID is newest-first
+	estimate := estimateTextCostUSD("") * float64(batchCalls(count))
+	msg := i18n.T(lang, "create_post.batch_confirm", count, client.Name, formatCostUSD(estimate))
+	rows := [][]ports.InlineButton{
+		{
+			{Text: i18n.T(lang, "button.generate_posts", count), CallbackData: fmt.Sprintf("%s:%d:%d", cbBatchConfirm, count, client.ID)},
+		},
+		{
+			{Text: i18n.T(lang, "button.create_post"), CallbackData: fmt.Sprintf("%s:%d", cbClientGenerate, client.ID)},
+		},
+	}
+	return true, u.tg.SendMessageWithInlineKeyboard(chatID, msg, rows)
+}
+
+// confirmBatchPosts runs the batch a cbBatchConfirm tap asked for.
+func (u *BotUseCase) confirmBatchPosts(ctx context.Context, chatID int64, tgUser TelegramUser, count int, clientID int64) error {
+	client, lang, err := u.loadOwnedClient(ctx, tgUser, clientID)
+	if err != nil {
+		return err
+	}
+	state := &postWizardState{
+		userID:      client.UserID,
+		clientID:    client.ID,
+		clientName:  client.Name,
+		sysprompt:   buildClientSystemPrompt(*client),
+		lang:        lang,
+		contentLang: client.Language,
+	}
+	return u.startBatchPosts(ctx, chatID, state, count)
 }
 
 func (u *BotUseCase) HandleIncomingMessage(ctx context.Context, message domain.UserMessage) error {

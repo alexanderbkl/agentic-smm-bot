@@ -143,8 +143,11 @@ func TestFirstPostGenerationSkipsProviderAndTopic(t *testing.T) {
 	if !strings.Contains(joined, "Variation 1") {
 		t.Fatalf("expected the three variations, got %q", tg.messages)
 	}
-	if drafts, _ := postDrafts.ListByClientID(ctx, client.ID); len(drafts) != 0 {
-		t.Fatalf("generation alone should not save a draft, got %d", len(drafts))
+	// The first post is persisted automatically: the funnel showed users
+	// generating variations and saving none, so they left with nothing they
+	// owned. See TestFirstPostIsSavedAutomatically.
+	if drafts, _ := postDrafts.ListByClientID(ctx, client.ID); len(drafts) != 1 {
+		t.Fatalf("first generation should auto-save exactly one draft, got %d", len(drafts))
 	}
 }
 
@@ -161,14 +164,13 @@ func TestBrandWizardSkipUsesDefaults(t *testing.T) {
 	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 502, TelegramUser: tgUser, Data: cbNewClient}); err != nil {
 		t.Fatalf("start wizard: %v", err)
 	}
-	for i := 0; i < len(wizardFieldOrder); i++ {
-		handled, err := uc.HandleWizardText(ctx, 502, "/skip")
-		if err != nil {
-			t.Fatalf("skip field %d: %v", i, err)
-		}
-		if !handled {
-			t.Fatalf("skip field %d was not handled", i)
-		}
+	// The one-question wizard takes a single /skip for the description.
+	handled, err := uc.HandleWizardText(ctx, 502, "/skip")
+	if err != nil {
+		t.Fatalf("skip: %v", err)
+	}
+	if !handled {
+		t.Fatal("skip was not handled")
 	}
 
 	user := users.usersByTelegramID[502]
@@ -180,11 +182,11 @@ func TestBrandWizardSkipUsesDefaults(t *testing.T) {
 		t.Fatalf("list clients: %v", err)
 	}
 	if len(brands) != 1 {
-		t.Fatalf("expected 1 brand after 5 skips, got %d", len(brands))
+		t.Fatalf("expected 1 brand after one skip, got %d", len(brands))
 	}
 	got := brands[0]
 	if got.Name != "My brand" || got.Material != "general content" ||
-		got.Goals != "grow the audience and engagement" || got.Platform != "instagram" || got.Language != "en" {
+		got.Goals != "grow the audience and engagement" || got.Platform != "instagram tiktok" || got.Language != "en" {
 		t.Fatalf("unexpected defaults: %+v", got)
 	}
 	if strings.Contains(strings.Join(tg.messages, "\n"), "/skip\"") {
@@ -305,15 +307,19 @@ func TestReturningUserWithUnfinishedBrandGetsNudge(t *testing.T) {
 	if err := uc.HandleStart(ctx, 505, tgUser, ""); err != nil {
 		t.Fatalf("first HandleStart: %v", err)
 	}
-	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{ChatID: 505, TelegramUser: tgUser, Data: cbNewClient}); err != nil {
-		t.Fatalf("start wizard: %v", err)
-	}
-	for _, answer := range []string{"Rosy Coffee", "coffee", "sell beans", "instagram", "en"} {
-		if _, err := uc.HandleWizardText(ctx, 505, answer); err != nil {
-			t.Fatalf("wizard answer: %v", err)
-		}
-	}
+	// Seed the brand directly: the wizard now auto-generates and auto-saves a
+	// first post, so a brand with zero drafts only comes from a generation
+	// that failed (or from before the auto-save existed) — which is exactly
+	// the cohort this nudge is for.
 	user := users.usersByTelegramID[505]
+	if user == nil {
+		t.Fatal("user was not created")
+	}
+	clients.clientsByID[1] = &domain.Client{
+		ID: 1, UserID: user.ID, Name: "Rosy Coffee", Material: "coffee",
+		Goals: "sell beans", Platform: "instagram", Language: "en",
+		Status: domain.ClientStatusActive,
+	}
 	if user == nil {
 		t.Fatal("user was not created")
 	}

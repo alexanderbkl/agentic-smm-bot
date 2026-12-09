@@ -1496,6 +1496,17 @@ func TestInstagramWizard_ConnectsCredentialsAndEnablesPublish(t *testing.T) {
 		t.Fatalf("expected account id text to be handled by the instagram wizard")
 	}
 
+	// The token is no longer asked for directly: it belongs to the app owner,
+	// so the wizard offers "add my account for me" (a support request) and an
+	// explicit "I already have a token" path. Take the token path here.
+	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{
+		ChatID:       chatID,
+		TelegramUser: tgUser,
+		Data:         cbInstaToken,
+	}); err != nil {
+		t.Fatalf("HandleCallbackQuery (have token): %v", err)
+	}
+
 	handled, err = uc.HandleWizardText(ctx, chatID, "test-access-token")
 	if err != nil {
 		t.Fatalf("HandleWizardText (access token): %v", err)

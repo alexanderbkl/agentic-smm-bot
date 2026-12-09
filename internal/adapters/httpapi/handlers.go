@@ -307,12 +307,14 @@ func (s *Server) handlePublishPost(w http.ResponseWriter, r *http.Request, userI
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	mediaID, err := s.webUseCase.PublishDraft(r.Context(), userID, id, req.Platform)
+	mediaID, private, err := s.webUseCase.PublishDraft(r.Context(), userID, id, req.Platform)
 	if err != nil {
 		writeError(w, statusForPublishErr(err), err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, publishResponse{MediaID: mediaID})
+	// `private` means the post exists but only the author can see it (TikTok
+	// keeps unaudited apps on SELF_ONLY). Additive field: old clients ignore it.
+	writeJSON(w, http.StatusOK, publishResponse{MediaID: mediaID, Private: private})
 }
 
 func (s *Server) handleSchedulePost(w http.ResponseWriter, r *http.Request, userID int64) {

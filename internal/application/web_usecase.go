@@ -544,10 +544,10 @@ func (w *WebUseCase) checkPublishable(ctx context.Context, userID, draftID int64
 // mirroring BotUseCase.publishPostDraft: it resolves a publicly reachable
 // media URL (via ports.ObjectStorage), calls the platform's
 // ports.SocialPublisher, and marks the draft published.
-func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, platform string) (publishedMediaID string, err error) {
+func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, platform string) (publishedMediaID string, private bool, err error) {
 	target, err := w.checkPublishable(ctx, userID, draftID, platform)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	draft, client, platform, publisher := target.draft, target.client, target.platform, target.publisher
 	videos, images := target.videos, target.images
@@ -556,13 +556,13 @@ func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, pl
 	if len(videos) > 0 {
 		videoURL, err := w.resolvePublicVideoURL(ctx, videos[0])
 		if err != nil {
-			return "", fmt.Errorf("resolve public video url: %w", err)
+			return "", false, fmt.Errorf("resolve public video url: %w", err)
 		}
 		opts.VideoURL = videoURL
 	} else if len(images) > 0 {
 		imageURL, err := w.resolvePublicImageURL(ctx, images[0])
 		if err != nil {
-			return "", fmt.Errorf("resolve public image url: %w", err)
+			return "", false, fmt.Errorf("resolve public image url: %w", err)
 		}
 		opts.ImageURL = imageURL
 	}
@@ -572,14 +572,18 @@ func (w *WebUseCase) PublishDraft(ctx context.Context, userID, draftID int64, pl
 	opts.Caption = draft.CaptionFor(platform)
 
 	mediaID, err := publisher.PublishPost(ctx, client, opts)
-	if err != nil {
-		return "", fmt.Errorf("publish post to %s: %w", platform, err)
+	// A restricted-visibility publish succeeded; report it so the web UI can
+	// say the post is private instead of claiming a public post that the
+	// author's followers cannot see.
+	var privateVis *ports.PrivateVisibilityError
+	if err != nil && !errors.As(err, &privateVis) {
+		return "", false, fmt.Errorf("publish post to %s: %w", platform, err)
 	}
 
 	if err := w.postDrafts.UpdateStatus(ctx, draft.ID, domain.PostDraftStatusPublished); err != nil {
-		return "", fmt.Errorf("update post draft status: %w", err)
+		return "", false, fmt.Errorf("update post draft status: %w", err)
 	}
-	return mediaID, nil
+	return mediaID, privateVis != nil, nil
 }
 
 // ScheduleDraft queues a saved post draft for later publishing via the

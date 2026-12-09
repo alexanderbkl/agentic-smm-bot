@@ -264,8 +264,19 @@ func TestTikTokPublishProblemExplainsBusinessErrors(t *testing.T) {
 
 	msg, ok := uc.tiktokPublishProblem(i18n.English,
 		&codedPublishError{code: "unaudited_client_can_only_post_to_private_accounts"})
-	if !ok || !strings.Contains(msg, "unaudited") {
-		t.Fatalf("unaudited code not explained: ok=%v msg=%q", ok, msg)
+	if !ok {
+		t.Fatalf("unaudited code not explained: %q", msg)
+	}
+	// The user cannot fix this, so the copy must not send them to the TikTok
+	// developer portal or ask for anything to be configured, and it must offer
+	// the action that works today.
+	for _, bad := range []string{"developer portal", "Apply", "audit"} {
+		if strings.Contains(msg, bad) {
+			t.Fatalf("copy still asks the user to do developer work (%q): %q", bad, msg)
+		}
+	}
+	if !strings.Contains(msg, "download") {
+		t.Fatalf("copy should tell the user they can upload it manually: %q", msg)
 	}
 
 	msg, ok = uc.tiktokPublishProblem(i18n.English, &codedPublishError{code: "scope_not_authorized"})

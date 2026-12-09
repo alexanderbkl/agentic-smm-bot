@@ -111,12 +111,18 @@ export function GalleryGrid() {
   const publishPost = async (postId: number, platform: "instagram" | "tiktok" | "linkedin") => {
     setPublishingKey(`${postId}-${platform}`);
     try {
-      const response = await apiFetch<{ media_id?: string }>(`/posts/${postId}/publish`, {
+      const response = await apiFetch<{ media_id?: string; private?: boolean }>(`/posts/${postId}/publish`, {
         method: "POST",
         body: JSON.stringify({ platform }),
       });
       const platformLabel = { instagram: "Instagram", tiktok: "TikTok", linkedin: "LinkedIn" }[platform];
-      notify(t("post.published", { platform: platformLabel, id: response?.media_id ?? "" }), "success");
+      // A private publish is a success with a caveat: TikTok keeps unaudited
+      // apps on SELF_ONLY, so saying just "published" would be misleading.
+      if (response?.private) {
+        notify(t("post.publishedPrivate", { platform: platformLabel }), "success");
+      } else {
+        notify(t("post.published", { platform: platformLabel, id: response?.media_id ?? "" }), "success");
+      }
     } catch (caughtError) {
       notify(caughtError instanceof ApiError ? caughtError.message : t("post.publishFailed"), "error");
     } finally {

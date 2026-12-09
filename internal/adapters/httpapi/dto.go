@@ -271,6 +271,9 @@ type publishRequest struct {
 
 type publishResponse struct {
 	MediaID string `json:"media_id"`
+	// Private reports that the post was created but is visible only to the
+	// account owner (TikTok keeps unaudited apps on SELF_ONLY visibility).
+	Private bool `json:"private,omitempty"`
 }
 
 type scheduleRequest struct {

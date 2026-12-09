@@ -104,19 +104,19 @@ func (a *TikTokAdapter) PublishPost(ctx context.Context, client *domain.Client, 
 	}
 	accessToken := *client.TikTokAccessToken
 
-	publish := func() (string, error) {
+	publish := func(level string) (string, error) {
 		// Prefer a direct upload: PULL_FROM_URL only works for domains verified
 		// in the TikTok developer portal, and the generated clips live on object
 		// storage (see tiktok_upload.go).
 		if len(opts.VideoData) > 0 {
-			publishID, err := a.publishFromData(ctx, client, accessToken, a.postInfo(opts.Caption), opts.VideoData)
+			publishID, err := a.publishFromData(ctx, client, accessToken, a.postInfo(opts.Caption, level), opts.VideoData)
 			if err != nil {
 				return "", fmt.Errorf("failed to upload video to tiktok: %w", err)
 			}
 			return publishID, nil
 		}
 
-		publishID, err := a.initVideoPost(ctx, accessToken, opts)
+		publishID, err := a.initVideoPost(ctx, accessToken, opts, level)
 		if err != nil {
 			return "", fmt.Errorf("failed to init tiktok video post: %w", err)
 		}
@@ -126,16 +126,23 @@ func (a *TikTokAdapter) PublishPost(ctx context.Context, client *domain.Client, 
 		return publishID, nil
 	}
 
-	publishID, err := publish()
-	if err == nil || !isPrivacyRejection(err) || a.privacyLevel == "SELF_ONLY" {
+	level := a.privacyLevel
+	publishID, err := publish(level)
+	if err == nil || !isPrivacyRejection(err) || level == "SELF_ONLY" {
 		return publishID, err
 	}
 
-	// The app is not audited for public posting: publish privately rather than
-	// failing the user's request outright, and say so in the log.
-	log.Printf("tiktok: privacy_level %q rejected, retrying as SELF_ONLY: %v", a.privacyLevel, err)
-	a.privacyLevel = "SELF_ONLY"
-	return publish()
+	// The app is not audited for public posting, so TikTok refuses the public
+	// level. Publish privately rather than failing the request outright, and
+	// return PrivateVisibilityError so the caller tells the user the post
+	// exists but only they can see it. The level is a local: mutating the
+	// adapter field made every later client publish as SELF_ONLY too.
+	log.Printf("tiktok: privacy_level %q rejected, retrying as SELF_ONLY: %v", level, err)
+	id, retryErr := publish("SELF_ONLY")
+	if retryErr != nil {
+		return id, retryErr
+	}
+	return id, &ports.PrivateVisibilityError{Platform: "TikTok", Visibility: "SELF_ONLY"}
 }
 
 // isPrivacyRejection reports whether TikTok refused the post because of
@@ -151,10 +158,10 @@ func isPrivacyRejection(err error) bool {
 // initVideoPost performs POST /post/publish/video/init/, returning the
 // resulting publish_id TikTok will process asynchronously.
 // postInfo builds the post_info block shared by both upload sources.
-func (a *TikTokAdapter) postInfo(caption string) map[string]any {
+func (a *TikTokAdapter) postInfo(caption, level string) map[string]any {
 	return map[string]any{
 		"title":                    textlimit.TruncateUTF16(caption, textlimit.TikTokTitle),
-		"privacy_level":            a.privacyLevel,
+		"privacy_level":            level,
 		"disable_duet":             false,
 		"disable_comment":          false,
 		"disable_stitch":           false,
@@ -162,9 +169,9 @@ func (a *TikTokAdapter) postInfo(caption string) map[string]any {
 	}
 }
 
-func (a *TikTokAdapter) initVideoPost(ctx context.Context, accessToken string, opts ports.PublishOptions) (string, error) {
+func (a *TikTokAdapter) initVideoPost(ctx context.Context, accessToken string, opts ports.PublishOptions, level string) (string, error) {
 	body := map[string]any{
-		"post_info": a.postInfo(opts.Caption),
+		"post_info": a.postInfo(opts.Caption, level),
 		"source_info": map[string]any{
 			"source":    "PULL_FROM_URL",
 			"video_url": opts.VideoURL,

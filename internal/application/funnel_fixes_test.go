@@ -229,3 +229,67 @@ func TestFirstPostSavedOffersConnectStep(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// fakeSupportRepo captures the request the Instagram connect flow files.
+type fakeSupportRepo struct {
+	created []string
+	nextID  int64
+}
+
+func (f *fakeSupportRepo) Create(_ context.Context, _ int64, message string) (*domain.SupportRequest, error) {
+	f.nextID++
+	f.created = append(f.created, message)
+	return &domain.SupportRequest{ID: f.nextID, Message: message}, nil
+}
+func (f *fakeSupportRepo) List(context.Context, string, int, int) ([]domain.SupportRequest, int64, error) {
+	return nil, 0, nil
+}
+func (f *fakeSupportRepo) Get(context.Context, int64) (*domain.SupportRequest, error) {
+	return nil, domain.ErrSupportRequestNotFound
+}
+func (f *fakeSupportRepo) SetStatus(context.Context, int64, string, string) error { return nil }
+
+// Adding an account to the Meta app is the owner's job, so "Connect Instagram"
+// must end in a request to the owner rather than a demand for a token the user
+// cannot generate.
+func TestInstagramConnectFilesRequestForTheOwner(t *testing.T) {
+	llm := &fakeIdeasLLM{}
+	uc, tg, clients, _, _, _, _ := newActivationBot(t, llm)
+	ctx := context.Background()
+	tgUser := TelegramUser{TelegramID: 701, Username: "ana", FirstName: "Ana", LanguageCode: "en"}
+	_, client := seedBrand(t, uc, clients, tgUser)
+
+	support := &fakeSupportRepo{}
+	uc.SetSupportRepository(support)
+
+	if err := uc.startInstagramWizard(ctx, 701, tgUser, client.ID); err != nil {
+		t.Fatalf("startInstagramWizard: %v", err)
+	}
+	if _, err := uc.HandleWizardText(ctx, 701, "17841400000000000"); err != nil {
+		t.Fatalf("account id: %v", err)
+	}
+	if len(support.created) != 0 {
+		t.Fatal("a request was filed before the user asked for one")
+	}
+
+	if err := uc.HandleCallbackQuery(ctx, CallbackQuery{
+		ChatID: 701, TelegramUser: tgUser, Data: cbInstaAuthRequest,
+	}); err != nil {
+		t.Fatalf("request authorization: %v", err)
+	}
+	if len(support.created) != 1 {
+		t.Fatalf("support requests = %d, want 1", len(support.created))
+	}
+	body := support.created[0]
+	for _, want := range []string{"17841400000000000", client.Name, "ana"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("request body missing %q: %q", want, body)
+		}
+	}
+	if _, ok := uc.getInstagramWizard(701); ok {
+		t.Fatal("the wizard should be cleared once the request is filed")
+	}
+	if !strings.Contains(strings.Join(tg.messages, "\n"), "Request #1") {
+		t.Fatalf("user was not told the request was sent: %q", tg.messages)
+	}
+}

@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/alexanderbkl/agentic-smm-bot/internal/domain"
 )
@@ -26,6 +27,22 @@ type PublishOptions struct {
 	// needs a public URL and ignores this field.
 	VideoData []byte
 	Caption   string
+}
+
+// PrivateVisibilityError reports that a post WAS created, but only at a
+// restricted visibility the account owner has to change by hand. It is not a
+// failure: the caller should keep the post marked as published and tell the
+// user what actually happened, because "published" on its own is a lie when
+// only the author can see it.
+type PrivateVisibilityError struct {
+	// Platform is the human name of the network ("TikTok").
+	Platform string
+	// Visibility is the level the post ended up at ("SELF_ONLY").
+	Visibility string
+}
+
+func (e *PrivateVisibilityError) Error() string {
+	return fmt.Sprintf("%s published the post as %s only", e.Platform, e.Visibility)
 }
 
 // SocialPublisher is the hexagonal port for publishing a generated post to

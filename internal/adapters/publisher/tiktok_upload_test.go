@@ -3,6 +3,7 @@ package publisher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -185,11 +186,23 @@ func TestTikTokFallsBackToPrivateWhenPrivacyRejected(t *testing.T) {
 	id, err := adapter.PublishPost(context.Background(), client, ports.PublishOptions{
 		VideoData: []byte("video"), Caption: "x",
 	})
-	if err != nil {
-		t.Fatalf("PublishPost should fall back to SELF_ONLY, got %v", err)
+	// The fallback succeeds, but the caller must be told the post is private:
+	// silently reporting success made users believe a post only they can see
+	// was public.
+	var private *ports.PrivateVisibilityError
+	if !errors.As(err, &private) {
+		t.Fatalf("PublishPost should fall back to SELF_ONLY and report it, got %v", err)
+	}
+	if private.Visibility != "SELF_ONLY" {
+		t.Fatalf("visibility = %q, want SELF_ONLY", private.Visibility)
 	}
 	if id != "pub-2" {
 		t.Fatalf("publish id = %q", id)
+	}
+	// The adapter's default level must survive the fallback: it used to be
+	// overwritten in place, so every later client published privately too.
+	if got := adapter.privacyLevel; got != "PUBLIC_TO_EVERYONE" {
+		t.Fatalf("adapter privacyLevel mutated to %q", got)
 	}
 	if len(levels) != 2 || levels[0] == "SELF_ONLY" || levels[1] != "SELF_ONLY" {
 		t.Fatalf("privacy levels attempted = %v, want [public, SELF_ONLY]", levels)

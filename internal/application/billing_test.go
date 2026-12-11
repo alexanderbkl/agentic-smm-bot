@@ -13,13 +13,13 @@ import (
 )
 
 type fakeStripeRepo struct {
-	credited  bool
-	calls     int
-	lastUser  int64
-	lastAmt   int64
-	lastCur   string
-	lastUSA   float64
-	lastSess  string
+	credited bool
+	calls    int
+	lastUser int64
+	lastAmt  int64
+	lastCur  string
+	lastUSA  float64
+	lastSess string
 }
 
 func (f *fakeStripeRepo) AddStripePayment(_ context.Context, userID int64, sessionID string, amountCents int64, currency string, creditUSD float64) (bool, error) {

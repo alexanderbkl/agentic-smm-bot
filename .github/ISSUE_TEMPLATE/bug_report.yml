@@ -1,0 +1,50 @@
+name: Bug report
+description: Something behaves differently from what the docs say
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The Telegram conversation *is* the product, so the exact messages matter more than a summary.
+        If this is a security issue, close this and use the private reporting in SECURITY.md.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Include the messages you sent, in order, and what the bot/web replied.
+      placeholder: |
+        /start
+        ✍️ Create Post
+        "25"
+        → replied "Could not get a valid response for: 25"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      options:
+        - Telegram bot
+        - Web app
+        - Self-hosted (from source)
+        - API
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Output of `git rev-parse --short HEAD`, or the date you saw it
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: |
+        `journalctl -u smm-bot-main` or the process output. **Remove tokens, chat IDs and email addresses first.**
+      render: shell

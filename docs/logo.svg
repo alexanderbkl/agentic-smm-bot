@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="104" viewBox="0 0 520 104" role="img" aria-label="Agentic SMM">
+  <defs>
+    <style>
+      .mark { fill: #0d7f63; }
+      .word { fill: #111111; font: 600 40px ui-sans-serif, -apple-system, "Segoe UI", Inter, sans-serif; letter-spacing: -1.2px; }
+      .tag  { fill: #6b7280; font: 400 15px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1.4px; }
+      @media (prefers-color-scheme: dark) {
+        .word { fill: #f4f4f5; }
+        .tag  { fill: #9ca3af; }
+        .mark { fill: #6ee8ba; }
+      }
+    </style>
+  </defs>
+  <!-- The mark is four squares read as a plus: the same 3x3 pixel grid the
+       landing page draws. Simple enough to stay crisp at 16px. -->
+  <g class="mark">
+    <rect x="10" y="30" width="12" height="12" opacity=".55"/>
+    <rect x="26" y="30" width="12" height="12"/>
+    <rect x="18" y="22" width="12" height="12" opacity=".8"/>
+    <rect x="18" y="38" width="12" height="12" opacity=".8"/>
+    <rect x="18" y="54" width="12" height="12" opacity=".45"/>
+  </g>
+  <text class="word" x="62" y="56">Agentic SMM</text>
+  <text class="tag" x="63" y="86">social media on autopilot</text>
+</svg>

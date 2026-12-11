@@ -1,56 +1,221 @@
-# agentic-smm-bot
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
+    <img alt="Agentic SMM" src="docs/logo-light.png" width="420">
+  </picture>
+</p>
 
-Golang boilerplate for a Telegram SMM bot built with hexagonal architecture.
+<p align="center">
+  <a href="https://github.com/alexanderbkl/agentic-smm-bot/blob/main/LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-0d7f63"></a>
+  <img alt="Go 1.24" src="https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white">
+  <img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white">
+  <img alt="Telegram bot" src="https://img.shields.io/badge/Telegram-bot-26A5E4?logo=telegram&logoColor=white">
+</p>
 
-## Includes
+<h3 align="center">Your social media, on autopilot — from a Telegram chat.</h3>
 
-- Telegram bot entrypoint (`cmd/bot`)
-- PostgreSQL connection boilerplate with GORM (`internal/adapters/postgres`)
-- Database-first GORM Gen generator (`make gen` via isolated `tools/gen` module)
-- SQL migration boilerplate (`database/migrations`)
-- SQL seed boilerplate (`database/seeds`)
-- Environment config with `.env` and `.env.example`
-- Multi-language support (English, Spanish, Russian, German) via `internal/infrastructure/i18n`, with each user's language preference stored in the `users.preferred_language` column and switchable at any time via the `/language` command or the "🌐 Language" menu button
-- TikTok publishing via the Content Posting API with an OAuth (Login Kit) connect flow: **🔗 Connect TikTok** sends an authorization link, `cmd/webapi` handles the callback and tokens are refreshed automatically (see `TIKTOK_CONNECTION.md`)
-- Instagram publishing via Meta's Graph API (`internal/adapters/publisher/instagram.go`): connect a client's account/access token with the **🔗 Connect Instagram** button, then publish a saved post's image with **🚀 Publish to Instagram**
-- Creative tools (Telegram client menu + web content engine): **⚡ Newsjack** turns a trending URL/tweet/headline into on-brand posts, **🔥 Roast My Draft** critiques draft text or images as the client's target audience, and **🗓 One-Click Month** generates 10–15 posts with images in the background and auto-schedules them 2–3 days apart in the user's timezone
-- LinkedIn publishing (text, image or video via the LinkedIn REST API): **🔗 Connect LinkedIn** runs an OpenID Connect OAuth flow (`LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_REDIRECT_URI`), then **🚀 Publish to LinkedIn** posts `caption_linkedin`; tokens last ~60 days
-- Omni-channel captions: each post carries Instagram-, TikTok- and LinkedIn-specific copy (`caption_instagram`, `caption_tiktok`, `caption_linkedin`), and publishers use the one for their platform
-- Video Studio (bot `/video` + web `/video-studio`): long-form uploads get transcribed, captioned in four languages and cut into vertical shorts. Users choose the shorts length (Auto, < 30 s, 30 s–1 min, 1–2 min for TikTok monetization, 2–3 min) and count (Auto or 1–5). Moments are picked from speech plus an audio/motion/scene-cut activity curve, so low-narration videos (fights, sports) also work. A cheap vision model ranks frame grids of the candidates (`VIDEO_VISION_PROVIDER`, `VIDEO_VISION_MODEL`; defaults to `gemini-2.5-flash-lite` when `GEMINI_API_KEY` is set). Each short opens with a title overlay in the caption style.
-- Web UI settings page for timezone and interface language (English, Spanish, Russian, German), shared with the bot
-- Public web pages (no login): the `/docs` developer hub (Fumadocs MDX in `web/content/docs`: quickstart, authentication, API tokens, endpoints, errors, Telegram/web guides; ⌘K search), `/terms` and `/privacy` (the Terms/Privacy URLs required by TikTok's app audit); `/login` links to the Telegram bot (`NEXT_PUBLIC_TELEGRAM_BOT_USERNAME`, default `agentic_smm_bot`)
-- Web REST API (`cmd/webapi`, `internal/adapters/httpapi`) backing a Next.js web frontend (`web/`): JWT-authenticated, reusing the same business rules (`internal/application/web_usecase.go`) as the Telegram bot. Log in to the web UI via the bot's **🌐 Web UI Login** button/`/weblogin` command, which mints a one-time login link. External integrations can call the same API with personal `smm_live_…` API tokens created via `/api/v1/settings/tokens` (see `API.md`).
+<p align="center">
+  Describe your brand once. Get post ideas, images and video, including captioned
+  shorts cut from your long recordings — then publish to Instagram, TikTok and LinkedIn.
+  <br><br>
+  <a href="https://autosmm.app"><strong>Try it →</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://t.me/AgenticSMMBot"><strong>Telegram bot</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://autosmm.app/docs"><strong>Docs</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#quick-start-self-host"><strong>Self-host</strong></a>
+</p>
+
+<br>
+
+<p align="center">
+  <a href="https://autosmm.app">
+    <img alt="Agentic SMM landing page" src="docs/screenshots/landing.png" width="880">
+  </a>
+</p>
+
+## What this is
+
+An open-source AI social media manager that lives where you already talk: Telegram.
+You describe a brand in one line, and it writes the posts, makes the images and video,
+and publishes them on a schedule. There is also a full web app for the same account.
+
+Most social schedulers ask you to fill a calendar. This one asks what your brand is
+and does the rest — which makes it useful for the people who never had time for a
+scheduler in the first place: solo founders, small agencies, anyone running five
+accounts from a phone.
+
+- **Agentic, not a form.** One line about the brand is enough to produce a month of content.
+- **Media, not just text.** Images, image-to-video, and long recordings cut into captioned vertical shorts.
+- **Telegram-native.** No install, no dashboard to learn. The bot *is* the interface; the web app is there when you want a bigger screen.
+
+## Features
+
+| | |
+|---|---|
+| 🧠 **One-line onboarding** | Describe what you post about. It derives the brand, picks sensible defaults and generates the first post — no five-field form |
+| ✍️ **Post generation & bulk** | Three variations per request, or a bare "25" for a batch. Every post carries Instagram-, TikTok- and LinkedIn-specific copy |
+| 🎨 **Image generation** | Per-variation images, image editing, and "generate from examples" |
+| 🎬 **Video generation** | Image-to-video with scene-aware prompts: a request that changes the scene regenerates the still first |
+| ✂️ **Long video → shorts** | Upload a 40-minute recording; it transcribes, captions in four languages, picks the strongest moments from speech plus audio/motion/scene-cut activity, and cuts vertical shorts with a title overlay |
+| 🗓 **One-Click Month** | 10–15 posts with images, generated in the background and auto-scheduled 2–3 days apart in your timezone |
+| ⚡ **Newsjack** | Drop a trending link, tweet or headline; get on-brand posts about it |
+| 🔥 **Roast My Draft** | A critique of your copy or image, written as your target audience |
+| 📤 **Publishing** | Instagram (Graph API), TikTok (Content Posting API, direct upload), LinkedIn (text, image or video) |
+| 🔁 **Scheduling** | Durable job queue (River) with per-user timezones |
+| 🌍 **Four languages** | English, Spanish, Russian, German — bot and web, switchable at any time |
+| 🔌 **API for agents** | Personal `smm_live_…` tokens, an OpenAPI 3.1 spec at `/openapi.json`, and `/llms.txt` for AI crawlers |
+
+<p align="center">
+  <img alt="Video Studio landing page" src="docs/screenshots/shorts.png" width="430">
+  <img alt="Developer docs" src="docs/screenshots/docs.png" width="430">
+</p>
+
+## How it works
+
+```
+                    ┌──────────────────┐        ┌──────────────────┐
+   Telegram  ──────▶│  cmd/bot         │        │  web/ (Next.js)  │◀────── browser
+                    │  update dispatch │        │  app, marketing  │
+                    └────────┬─────────┘        └────────┬─────────┘
+                             │                           │
+                             ▼                           ▼
+                    ┌──────────────────────────────────────────────┐
+                    │  internal/application                        │
+                    │  bot use cases · web use cases · billing     │
+                    └───────┬───────────────┬──────────────┬───────┘
+                            │               │              │
+              ┌─────────────▼──┐   ┌────────▼───────┐  ┌───▼──────────────┐
+              │ internal/ports │   │ adapters       │  │ internal/domain  │
+              │ (interfaces)   │   │ postgres · llm │  │ pure types       │
+              └────────────────┘   │ telegram · x   │  └──────────────────┘
+                                   │ publisher ·jobs│
+                                   └────────────────┘
+```
+
+Hexagonal architecture: the application layer never imports an adapter. Every outbound
+dependency (LLM, image, video, publisher, queue, storage) is a port with two
+implementations — the real one and a test fake — which is why the entire bot
+conversation surface is tested without touching a network.
+
+**Stack:** Go 1.24 · PostgreSQL · River (job queue) · Next.js 16 · Tailwind ·
+OpenAI / Gemini / DeepSeek for text, fal and xAI for video, Whisper for transcription.
+
+## Quick start (self-host)
+
+> [!IMPORTANT]
+> Self-hosting means creating **your own developer apps** for each platform you want
+> to publish to. Meta, TikTok and LinkedIn each run an approval process that can take
+> days to weeks. Generation, media and scheduling work immediately without them.
+
+**Requirements:** Go 1.24+, Node 22+, PostgreSQL 14+ (developed against 18),
+`golang-migrate`, `ffmpeg`, and Python 3.11+ for the video pipeline.
+
+```bash
+git clone https://github.com/alexanderbkl/agentic-smm-bot.git
+cd agentic-smm-bot
+
+# 1. Configuration
+cp .env.example .env
+$EDITOR .env                      # TELEGRAM_BOT_TOKEN, DATABASE_URL, and one LLM key
+
+# 2. Database
+createdb agentic_smm_bot
+export DATABASE_URL="postgres://localhost:5432/agentic_smm_bot?sslmode=disable"
+make migration-up
+
+# 3. Run the bot
+make run                          # cmd/bot
+
+# 4. Run the API and the web app (separate terminals)
+make run-webapi                   # cmd/webapi, listens on WEB_API_PORT
+cd web && npm install && npm run dev
+```
+
+The minimum for a bot that answers and generates posts is `TELEGRAM_BOT_TOKEN`,
+`DATABASE_URL` and one of `OPENAI_API_KEY` / `GEMINI_API_KEY` /
+`REFUSELESS_AI_API_KEY`. Publishing, images and video light up as you add the
+matching keys.
+
+### Configuration
+
+| Variable | What it enables |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Required. From [@BotFather](https://t.me/BotFather) |
+| `DATABASE_URL` | Required. PostgreSQL DSN; migrations read it too |
+| `OPENAI_API_KEY` / `GEMINI_API_KEY` / `REFUSELESS_AI_API_KEY` | Text generation — pick one; the DeepSeek-compatible endpoint is the cheapest |
+| `FAL_KEY` | Image and video generation |
+| `XAI_API_KEY` | Alternative video provider |
+| `WHISPER_CLI_PATH`, `VIDEOFORGE_*` | Long-video transcription and shorts |
+| `INSTAGRAM_*`, `TIKTOK_*`, `LINKEDIN_*` | Publishing to each platform |
+| `WEB_UI_BASE_URL`, `JWT_SECRET` | Web login links and sessions |
+| `S3_*` | Object storage for media that must be publicly reachable |
+
+The full list, with comments, is in [`.env.example`](.env.example).
+
+## Hosted vs. self-hosted
+
+|  | **autosmm.app** (hosted) | **Self-hosted** |
+|---|---|---|
+| Setup | Sign in with Telegram, $1 credit | Clone, configure, migrate |
+| Platform apps | Already approved and maintained | You create them and get them approved |
+| AI keys | Included in the credit model | You bring your own |
+| Cost | Pay-as-you-go, from $2 | Your infrastructure plus your API spend |
+| Data | Our servers | Yours; never leaves |
+| Source | — | Full code, AGPL-3.0 |
+
+Both run the same code. Nothing is gated behind the hosted version.
+
+## Project status
+
+Young, and actively developed by one person. The sharp edges, honestly:
+
+- **TikTok** publishing is live, but while TikTok reviews the app, posts may land as
+  **private** (visible only to you). The bot says so when it happens, and public
+  posting turns on by itself once the review clears.
+- **Instagram** requires the account to be authorised in the Meta app by whoever runs
+  the deployment. The bot files that request for you instead of asking for a token you
+  cannot mint.
+- **LinkedIn** is the smoothest of the three.
+- The API surface is stable enough to build on; the UI is not frozen yet.
+
+Issues and ideas are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Repository layout
+
+```
+cmd/bot           Telegram entrypoint: update dispatch, one ordered queue per chat
+cmd/webapi        REST API behind the web app
+internal/domain   Pure types and rules, no dependencies
+internal/ports    Interfaces the application depends on
+internal/application  Use cases: bot conversations, web, billing, publishing
+internal/adapters     Postgres, LLM, Telegram, publishers, jobs, video
+internal/infrastructure  Config, i18n, image/video storage
+database/         SQL migrations and seeds
+web/              Next.js app, docs site, OpenAPI generator
+tools/videoforge  Python video pipeline (transcribe, cut, caption, render)
+```
 
 ## Documentation
 
-- [`INSTAGRAM_CONNECTION.md`](./INSTAGRAM_CONNECTION.md) — how to get the Instagram account ID and long-lived token the bot asks for.
-- [`TIKTOK_CONNECTION.md`](./TIKTOK_CONNECTION.md) — what TikTok's `open_id` is, how to obtain it and an access token from your client key/secret, and the remaining backend work (OAuth callback, token refresh).
-- [`ENDPOINTS.md`](./ENDPOINTS.md) — a full reference of every currently implemented Telegram command, menu button, callback action, and wizard step, with their outcomes and nested options.
-- [`API.md`](./API.md) — a full reference of the REST API backing the web frontend (`web/`).
-- [`web/public/openapi.json`](./web/public/openapi.json) — OpenAPI 3.1 spec served at `/openapi.json`, generated by `cd web && npm run openapi` (`web/scripts/generate-openapi.mjs`); `TestOpenAPISpecMatchesRoutes` fails if it drifts from the registered routes. AI crawlers get `/llms.txt` and `/llms-full.txt`.
-- [`ROADMAP.md`](./ROADMAP.md) — the planned command map and architecture, showing which items are already implemented and which are still upcoming.
+- [`API.md`](API.md) — every REST endpoint
+- [`ENDPOINTS.md`](ENDPOINTS.md) — every Telegram command, button and wizard step
+- [`TIKTOK_CONNECTION.md`](TIKTOK_CONNECTION.md) · [`INSTAGRAM_CONNECTION.md`](INSTAGRAM_CONNECTION.md) — platform setup
+- [`ROADMAP.md`](ROADMAP.md) — what comes next
+- Live docs: <https://autosmm.app/docs>
 
-> **Keep these in sync:** whenever a Telegram bot command, menu button, or callback action is added, renamed, or changed, update `ENDPOINTS.md` accordingly in the same change. Whenever a REST route/shape changes, update `API.md`, `web/scripts/generate-openapi.mjs` (then `npm run openapi`) and the matching page in `web/content/docs`. Likewise, whenever an item in `ROADMAP.md` is completed, update its checkbox and mark it as implemented (e.g. `— [x] Implemented`) in the same change.
+## Contributing
 
-## Make targets
+Bug reports, platform adapters and translations are the most useful contributions.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). `make test` must stay green — it runs
+the Go suites plus the Python video tests.
 
-- `make deps` - install/update Go module dependencies
-- `make gen` - run GORM Gen with database-first introspection
-- `GEN_DATABASE_URL=... make gen` - optionally use a generation-specific database URL instead of `DATABASE_URL`
-- `make run` - run Telegram bot
-- `make run-webapi` - run the web REST API server (`JWT_SECRET` required; see `API.md`)
-- `make test` - run tests
-- `make migration-new NAME=create_users_table` - create the next sequential migration pair and a matching seed file
-- `make migration-up` - apply migrations (`DATABASE_URL` required)
-- `make migration-down` - rollback one migration (`DATABASE_URL` required)
-- `make seed` - run SQL seed file (`DATABASE_URL` required)
+If this saves you time, a ⭐ helps other people find it. That is genuinely how a
+project like this gets discovered.
 
-## Creating migrations
+## License
 
-Use `make migration-new NAME=add_users_table` to create:
-
-- `database/migrations/00000N_add_users_table.up.sql`
-- `database/migrations/00000N_add_users_table.down.sql`
-- `database/seeds/00000N_seed_add_users_table.sql`
-
-The `NAME` value is normalized to lowercase snake case. The numeric prefix is the next shared six-digit sequence across both migrations and seeds.
+[AGPL-3.0](LICENSE). Use it, self-host it, modify it. If you run a modified version as
+a network service, publish your changes.
